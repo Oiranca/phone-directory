@@ -2,6 +2,8 @@
 
 #[allow(dead_code)]
 mod data_paths;
+#[allow(dead_code)]
+mod fs_json;
 
 fn main() {
     tauri::Builder::default()

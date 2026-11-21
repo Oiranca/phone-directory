@@ -1,0 +1,11 @@
+[package]
+name = "hospiagenda-fs-json-windows-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+cap-std = "=3.4.6"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
