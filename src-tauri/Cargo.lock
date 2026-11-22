@@ -1273,8 +1273,11 @@ name = "hospiagenda"
 version = "0.5.0"
 dependencies = [
  "cap-std",
+ "regex",
+ "serde_json",
  "tauri",
  "tauri-build",
+ "url",
  "windows-sys 0.61.2",
 ]
 

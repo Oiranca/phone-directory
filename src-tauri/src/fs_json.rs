@@ -75,16 +75,28 @@ pub fn ensure_private_directory(directory: &Path) -> FileAccessResult<()> {
 }
 
 pub fn read_file(path: &Path) -> FileAccessResult<Vec<u8>> {
+    read_file_up_to(path, usize::MAX)
+}
+
+pub fn read_file_up_to(path: &Path, maximum_bytes: usize) -> FileAccessResult<Vec<u8>> {
     let (parent, name) = open_verified_parent(path, false)?;
     let file = parent
         .open(&name)
         .map_err(|error| filesystem_error("read file", path, error))?;
     assert_relative_path_matches_open_file(&parent, &name, &file)
         .map_err(|error| filesystem_error("read file", path, error))?;
-    let mut file = file.into_std();
+    let file = file.into_std();
     let mut contents = Vec::new();
-    file.read_to_end(&mut contents)
+    file.take(maximum_bytes.saturating_add(1) as u64)
+        .read_to_end(&mut contents)
         .map_err(|error| filesystem_error("read file", path, error))?;
+    if contents.len() > maximum_bytes {
+        return Err(filesystem_error(
+            "read file",
+            path,
+            io::Error::from(io::ErrorKind::FileTooLarge),
+        ));
+    }
     Ok(contents)
 }
 
@@ -436,7 +448,7 @@ fn filesystem_error(operation: &'static str, path: &Path, error: io::Error) -> F
 #[cfg(test)]
 mod tests {
     use super::{
-        read_file, retry_transient_replace, write_file_atomically,
+        read_file, read_file_up_to, retry_transient_replace, write_file_atomically,
         write_file_atomically_with_replace_and_write,
     };
     #[cfg(unix)]
@@ -530,6 +542,19 @@ mod tests {
 
         assert_eq!(fs::read(&path).unwrap(), b"updated");
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        remove_test_directory(&directory);
+    }
+
+    #[test]
+    fn rejects_files_larger_than_the_requested_read_limit() {
+        let directory = test_directory();
+        let path = directory.join("contacts.json");
+        fs::create_dir(&directory).unwrap();
+        fs::write(&path, b"12345").unwrap();
+
+        let error = read_file_up_to(&path, 4).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
         remove_test_directory(&directory);
     }
 
