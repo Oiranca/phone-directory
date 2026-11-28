@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "HospiAgenda",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "identifier": "com.oiranca.phone-directory",
   "build": {
     "beforeDevCommand": "pnpm run dev:renderer",
@@ -27,6 +27,6 @@
   },
   "bundle": {
     "active": false,
-    "icon": ["../build-resources/icon.png"]
+    "icon": ["../build-resources/icon.png", "../build-resources/icon.ico"]
   }
 }

@@ -47,9 +47,19 @@ impl From<FileAccessError> for ContactsSettingsError {
 }
 
 pub fn read_contacts(path: &Path) -> Result<ContactsDataset, ContactsSettingsError> {
-    let mut contacts = read_json(path)?;
-    normalize_contacts(&mut contacts, file_name(path)?)?;
-    validate_contacts(&contacts, file_name(path)?)?;
+    parse_contacts_bytes(&read_file_up_to(path, MAX_JSON_FILE_SIZE_BYTES)?, path)
+}
+
+pub fn parse_contacts_bytes(contents: &[u8], path: &Path) -> Result<ContactsDataset, ContactsSettingsError> {
+    let file_name = file_name(path)?;
+    if contents.len() > MAX_JSON_FILE_SIZE_BYTES {
+        return Err(ContactsSettingsError::InvalidData { file_name, reason: "file is too large" });
+    }
+    let mut contacts = serde_json::from_slice(contents)
+        .map_err(|_| ContactsSettingsError::InvalidJson { file_name: file_name.clone() })?;
+    assert_bounded_structure(&contacts, &file_name)?;
+    normalize_contacts(&mut contacts, file_name.clone())?;
+    validate_contacts(&contacts, file_name)?;
     Ok(contacts)
 }
 
@@ -109,6 +119,16 @@ pub fn editable_settings(settings: &AppSettings) -> AppSettings {
 }
 
 pub fn bootstrap(paths: &ManagedPaths) -> Result<Value, ContactsSettingsError> {
+    bootstrap_with_contacts_reader(paths, read_contacts)
+}
+
+fn bootstrap_with_contacts_reader<F>(
+    paths: &ManagedPaths,
+    read_configured_contacts: F,
+) -> Result<Value, ContactsSettingsError>
+where
+    F: Fn(&Path) -> Result<ContactsDataset, ContactsSettingsError>,
+{
     ensure_private_directory(&paths.data_directory)?;
     ensure_private_directory(&paths.backup_directory)?;
 
@@ -119,9 +139,54 @@ pub fn bootstrap(paths: &ManagedPaths) -> Result<Value, ContactsSettingsError> {
         write_settings(&paths.settings_file_path, &default_settings(paths))?;
     }
 
-    let settings = read_managed_settings(paths)?;
-    let contacts = read_configured_contacts(paths)?;
-    Ok(serde_json::json!({ "contacts": contacts, "settings": editable_settings(&settings) }))
+    let (contacts_path, _, settings) = configured_paths(paths)?;
+    match read_configured_contacts(&contacts_path) {
+        Ok(contacts) => Ok(serde_json::json!({ "contacts": contacts, "settings": editable_settings(&settings) })),
+        Err(error) if is_recoverable_contacts_error(&error) => Ok(serde_json::json!({
+            "recovery": {
+                "reason": "invalid-contacts-json",
+                "contactsFilePath": contacts_path,
+                "message": recovery_message(&error),
+                "details": recovery_details(&error),
+            },
+            "settings": editable_settings(&settings)
+        })),
+        Err(error) => Err(error),
+    }
+}
+
+fn is_recoverable_contacts_error(error: &ContactsSettingsError) -> bool {
+    match error {
+        ContactsSettingsError::InvalidJson { .. } | ContactsSettingsError::InvalidData { .. } => true,
+        ContactsSettingsError::File(file_error) => matches!(
+            file_error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory | io::ErrorKind::FileTooLarge
+        ),
+    }
+}
+
+fn recovery_message(error: &ContactsSettingsError) -> &'static str {
+    match error {
+        ContactsSettingsError::File(file_error) if file_error.kind() == io::ErrorKind::NotFound =>
+            "El archivo de datos configurado no existe o ya no está disponible.",
+        ContactsSettingsError::File(file_error) if matches!(file_error.kind(), io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory) =>
+            "La ruta de datos configurada no apunta a un archivo utilizable.",
+        _ => "El archivo local contacts.json está dañado o tiene un formato no válido.",
+    }
+}
+
+fn recovery_details(error: &ContactsSettingsError) -> &'static str {
+    match error {
+        ContactsSettingsError::File(file_error) if file_error.kind() == io::ErrorKind::FileTooLarge =>
+            "El archivo supera el tamaño máximo permitido.",
+        ContactsSettingsError::InvalidData { .. } =>
+            "El archivo tiene una estructura inválida. Utiliza la plantilla oficial para importar contactos.",
+        ContactsSettingsError::File(file_error) if file_error.kind() == io::ErrorKind::NotFound =>
+            "El archivo configurado no existe. Importa una copia JSON válida o restablece un directorio vacío para volver a trabajar.",
+        ContactsSettingsError::File(file_error) if matches!(file_error.kind(), io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory) =>
+            "La ruta configurada no apunta a un archivo JSON válido. Corrige la ruta o restablece un directorio vacío para volver a trabajar.",
+        _ => "El archivo no es un JSON válido. Verifica que el archivo no esté corrupto.",
+    }
 }
 
 pub fn read_managed_contacts(paths: &ManagedPaths) -> Result<ContactsDataset, ContactsSettingsError> {
@@ -138,26 +203,34 @@ pub fn read_managed_settings(paths: &ManagedPaths) -> Result<AppSettings, Contac
 }
 
 pub fn read_configured_contacts(paths: &ManagedPaths) -> Result<ContactsDataset, ContactsSettingsError> {
+    let (data_file_path, _, _) = configured_paths(paths)?;
+    read_contacts(&data_file_path)
+}
+
+pub fn configured_paths(paths: &ManagedPaths) -> Result<(std::path::PathBuf, std::path::PathBuf, AppSettings), ContactsSettingsError> {
     let settings = read_managed_settings(paths)?;
-    let data_file_path = settings
-        .get("dataFilePath")
-        .and_then(Value::as_str)
-        .map(Path::new)
-        .ok_or(ContactsSettingsError::InvalidData {
-            file_name: file_name(&paths.settings_file_path)?,
-            reason: "dataFilePath must be absolute",
-        })?;
+    let configured_data_path = required_absolute_path(&settings, "dataFilePath", &paths.settings_file_path)?;
+    let configured_backup_path = required_absolute_path(&settings, "backupDirectoryPath", &paths.settings_file_path)?;
+    let data_file_path = if settings["managedPaths"]["dataFilePath"].as_bool().unwrap_or(false) {
+        paths.contacts_file_path.clone()
+    } else {
+        configured_data_path
+    };
+    let backup_directory = if settings["managedPaths"]["backupDirectoryPath"].as_bool().unwrap_or(false) {
+        paths.backup_directory.clone()
+    } else {
+        configured_backup_path
+    };
+    Ok((data_file_path, backup_directory, settings))
+}
 
-    let is_managed = settings["managedPaths"]["dataFilePath"].as_bool().unwrap_or(false);
-    let data_file_path = if is_managed { &paths.contacts_file_path } else { data_file_path };
-    if !data_file_path.is_absolute() {
-        return Err(ContactsSettingsError::InvalidData {
-            file_name: file_name(&paths.settings_file_path)?,
-            reason: "dataFilePath must be absolute",
-        });
+fn required_absolute_path(settings: &AppSettings, field: &str, settings_path: &Path) -> Result<std::path::PathBuf, ContactsSettingsError> {
+    let path = settings.get(field).and_then(Value::as_str).map(std::path::PathBuf::from).ok_or(
+        ContactsSettingsError::InvalidData { file_name: file_name(settings_path)?, reason: "managed path must be absolute" },
+    )?;
+    if path.is_absolute() { Ok(path) } else {
+        Err(ContactsSettingsError::InvalidData { file_name: file_name(settings_path)?, reason: "managed path must be absolute" })
     }
-
-    read_contacts(data_file_path)
 }
 
 pub fn rebase_managed_settings(settings: &AppSettings, paths: &ManagedPaths) -> Result<AppSettings, ContactsSettingsError> {
@@ -606,7 +679,7 @@ fn required_iso_datetime(object: &serde_json::Map<String, Value>, field: &str, f
     invalid_data(file_name.to_owned(), "required date-time field is missing or invalid")
 }
 
-fn is_rfc3339_without_leap_second(value: &str) -> bool {
+pub(crate) fn is_rfc3339_without_leap_second(value: &str) -> bool {
     static ZOD_DATE: OnceLock<Regex> = OnceLock::new();
     static ZOD_QUALIFIED_TIME: OnceLock<Regex> = OnceLock::new();
     let Some((date, time)) = value.split_once('T') else { return false; };
@@ -668,7 +741,7 @@ mod tests {
     use crate::data_paths::{managed_paths, resolve_portable_data_root};
 
     use super::{
-        bootstrap, default_settings, editable_settings, read_configured_contacts, read_contacts, read_managed_settings,
+        bootstrap, bootstrap_with_contacts_reader, default_settings, editable_settings, read_configured_contacts, read_contacts, read_managed_settings,
         read_settings, rebase_managed_settings, write_contacts, write_settings,
     };
 
@@ -769,6 +842,57 @@ mod tests {
         let loaded = bootstrap(&paths).unwrap();
 
         assert_eq!(loaded["contacts"]["records"][0]["displayName"], "Existing contact");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn bootstrap_returns_recovery_for_a_corrupt_configured_contacts_file() {
+        let directory = temporary_directory();
+        let paths = managed_paths(&directory);
+        let custom_contacts = directory.join("custom").join("contacts.json");
+        fs::create_dir_all(&paths.data_directory).unwrap();
+        fs::create_dir_all(&paths.backup_directory).unwrap();
+        fs::create_dir_all(custom_contacts.parent().unwrap()).unwrap();
+        fs::write(&custom_contacts, b"{ bad json").unwrap();
+        let mut settings = default_settings(&paths);
+        settings["dataFilePath"] = Value::String(custom_contacts.to_string_lossy().into_owned());
+        settings["managedPaths"]["dataFilePath"] = Value::Bool(false);
+        write_settings(&paths.settings_file_path, &settings).unwrap();
+        write_contacts(&paths.contacts_file_path, &contacts()).unwrap();
+
+        let result = bootstrap(&paths).unwrap();
+
+        assert_eq!(result["recovery"]["reason"], "invalid-contacts-json");
+        assert_eq!(result["recovery"]["contactsFilePath"], custom_contacts.to_string_lossy().as_ref());
+        assert!(result.get("contacts").is_none());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn bootstrap_returns_permission_errors_without_recovery_or_overwrite() {
+        let directory = temporary_directory();
+        let paths = managed_paths(&directory);
+        let custom_contacts = directory.join("custom").join("contacts.json");
+        fs::create_dir_all(&paths.data_directory).unwrap();
+        fs::create_dir_all(&paths.backup_directory).unwrap();
+        fs::create_dir_all(custom_contacts.parent().unwrap()).unwrap();
+        let original = serde_json::to_vec(&contacts()).unwrap();
+        fs::write(&custom_contacts, &original).unwrap();
+        let mut settings = default_settings(&paths);
+        settings["dataFilePath"] = Value::String(custom_contacts.to_string_lossy().into_owned());
+        settings["managedPaths"]["dataFilePath"] = Value::Bool(false);
+        write_settings(&paths.settings_file_path, &settings).unwrap();
+        write_contacts(&paths.contacts_file_path, &contacts()).unwrap();
+
+        let error = bootstrap_with_contacts_reader(&paths, |path| {
+            Err(crate::contacts_settings::ContactsSettingsError::from(
+                crate::fs_json::filesystem_error("read file", path, std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+            ))
+        })
+        .unwrap_err();
+
+        assert!(matches!(error, crate::contacts_settings::ContactsSettingsError::File(error) if error.kind() == std::io::ErrorKind::PermissionDenied));
+        assert_eq!(fs::read(&custom_contacts).unwrap(), original);
         fs::remove_dir_all(directory).unwrap();
     }
 

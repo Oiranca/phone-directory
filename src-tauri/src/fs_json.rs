@@ -13,9 +13,9 @@ use cap_std::{
 };
 
 #[cfg(unix)]
-use cap_std::fs::{DirBuilderExt as CapDirBuilderExt, OpenOptionsExt as CapOpenOptionsExt};
+use cap_std::fs::{DirBuilderExt as CapDirBuilderExt, MetadataExt as CapMetadataExt, OpenOptionsExt as CapOpenOptionsExt};
 #[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt as StdMetadataExt, PermissionsExt};
 
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const SENSITIVE_FILE_MODE: u32 = 0o600;
@@ -28,11 +28,31 @@ pub struct FileAccessError {
     operation: &'static str,
     file_name: String,
     kind: io::ErrorKind,
+    raw_os_error: Option<i32>,
 }
 
 impl FileAccessError {
     pub fn kind(&self) -> io::ErrorKind {
         self.kind
+    }
+
+    pub fn is_transient(&self) -> bool {
+        if matches!(self.kind, io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) {
+            return true;
+        }
+
+        #[cfg(unix)]
+        return matches!(self.raw_os_error, Some(16 | 23 | 24));
+
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::{ERROR_BUSY, ERROR_TOO_MANY_OPEN_FILES};
+
+            return matches!(self.raw_os_error, Some(code) if code == ERROR_BUSY as i32 || code == ERROR_TOO_MANY_OPEN_FILES as i32);
+        }
+
+        #[cfg(not(any(unix, windows)))]
+        false
     }
 }
 
@@ -74,6 +94,63 @@ pub fn ensure_private_directory(directory: &Path) -> FileAccessResult<()> {
     Ok(())
 }
 
+pub fn open_verified_directory(directory: &Path) -> FileAccessResult<Dir> {
+    open_verified_directory_with(directory, || {})
+}
+
+fn open_verified_directory_with<F>(directory: &Path, before_open: F) -> FileAccessResult<Dir>
+where
+    F: FnOnce(),
+{
+    let (parent, name) = open_verified_parent(directory, false)?;
+    #[cfg(unix)]
+    let expected = parent
+        .symlink_metadata(&name)
+        .map_err(|error| filesystem_error("verify directory", directory, error))?;
+    #[cfg(unix)]
+    if expected.file_type().is_symlink() {
+        return Err(filesystem_error(
+            "verify directory",
+            directory,
+            io::Error::from(io::ErrorKind::InvalidInput),
+        ));
+    }
+    #[cfg(windows)]
+    let expected_identity = windows_path_identity(directory)
+        .map_err(|error| filesystem_error("verify directory", directory, error))?;
+
+    before_open();
+    let opened = parent
+        .open_dir(&name)
+        .map_err(|error| filesystem_error("open directory", directory, error))?;
+    #[cfg(unix)]
+    if !matches_open_directory_metadata(&opened, &expected)
+        .map_err(|error| filesystem_error("open directory", directory, error))?
+    {
+        return Err(filesystem_error(
+            "open directory",
+            directory,
+            io::Error::from(io::ErrorKind::InvalidInput),
+        ));
+    }
+    #[cfg(windows)]
+    if windows_file_identity(&opened.try_clone()
+        .map_err(|error| filesystem_error("open directory", directory, error))?
+        .into_std_file())
+        .map_err(|error| filesystem_error("open directory", directory, error))?
+        != expected_identity
+    {
+        return Err(filesystem_error(
+            "open directory",
+            directory,
+            io::Error::from(io::ErrorKind::InvalidInput),
+        ));
+    }
+    assert_relative_path_matches_open_directory(&parent, &name, &opened)
+        .map_err(|error| filesystem_error("open directory", directory, error))?;
+    Ok(opened)
+}
+
 pub fn read_file(path: &Path) -> FileAccessResult<Vec<u8>> {
     read_file_up_to(path, usize::MAX)
 }
@@ -104,6 +181,29 @@ pub fn write_file_atomically(path: &Path, contents: &[u8]) -> FileAccessResult<(
     let (parent, name) = open_verified_parent(path, true)?;
     write_file_atomically_inner(&parent, &name, contents)
         .map_err(|error| filesystem_error("replace file", path, error))
+}
+
+pub fn write_new_file(path: &Path, contents: &[u8]) -> FileAccessResult<()> {
+    let (parent, name) = open_verified_parent(path, true)?;
+    let mut options = CapOpenOptions::new();
+    options.read(true).write(true).create_new(true);
+
+    #[cfg(unix)]
+    options.mode(SENSITIVE_FILE_MODE);
+
+    let mut file = parent
+        .open_with(&name, &options)
+        .map_err(|error| filesystem_error("create file", path, error))?;
+    let result = (|| {
+        file.write_all(contents)?;
+        file.sync_all()?;
+        assert_relative_path_matches_open_file(&parent, &name, &file)?;
+        sync_parent_directory(&parent)
+    })();
+    if result.is_err() {
+        remove_open_file_if_unchanged(&parent, &name, &file);
+    }
+    result.map_err(|error| filesystem_error("create file", path, error))
 }
 
 fn write_file_atomically_inner(parent: &Dir, name: &Path, contents: &[u8]) -> io::Result<()> {
@@ -371,6 +471,17 @@ fn assert_relative_path_matches_open_file(parent: &Dir, path: &Path, file: &CapF
     Ok(())
 }
 
+fn assert_relative_path_matches_open_directory(parent: &Dir, path: &Path, directory: &Dir) -> io::Result<()> {
+    let metadata = parent.symlink_metadata(path)?;
+    let current = parent.open_dir(path)?;
+
+    if metadata.file_type().is_symlink() || !matches_open_directory(directory, &current)? {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+
+    Ok(())
+}
+
 fn matches_open_file(opened: &CapFile, current: &CapFile) -> io::Result<bool> {
     #[cfg(unix)]
     {
@@ -387,6 +498,30 @@ fn matches_open_file(opened: &CapFile, current: &CapFile) -> io::Result<bool> {
 
     #[cfg(not(any(unix, windows)))]
     Ok(false)
+}
+
+fn matches_open_directory(opened: &Dir, current: &Dir) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        let opened = opened.try_clone()?.into_std_file().metadata()?;
+        let current = current.try_clone()?.into_std_file().metadata()?;
+        return Ok(opened.dev() == current.dev() && opened.ino() == current.ino());
+    }
+
+    #[cfg(windows)]
+    {
+        return Ok(windows_file_identity(&opened.try_clone()?.into_std_file())?
+            == windows_file_identity(&current.try_clone()?.into_std_file())?);
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    Ok(false)
+}
+
+#[cfg(unix)]
+fn matches_open_directory_metadata(directory: &Dir, metadata: &cap_std::fs::Metadata) -> io::Result<bool> {
+    let opened = directory.try_clone()?.into_std_file().metadata()?;
+    Ok(opened.dev() == metadata.dev() && opened.ino() == metadata.ino())
 }
 
 #[cfg(windows)]
@@ -411,6 +546,21 @@ fn windows_file_identity(file: &std::fs::File) -> io::Result<(u32, u64)> {
     Ok((information.dwVolumeSerialNumber, index))
 }
 
+#[cfg(windows)]
+fn windows_path_identity(path: &Path) -> io::Result<(u32, u64)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    windows_file_identity(&file)
+}
+
 fn sync_parent_directory(parent: &Dir) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -432,7 +582,7 @@ fn is_transient_replace_error(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(1 | 17))
 }
 
-fn filesystem_error(operation: &'static str, path: &Path, error: io::Error) -> FileAccessError {
+pub(crate) fn filesystem_error(operation: &'static str, path: &Path, error: io::Error) -> FileAccessError {
     FileAccessError {
         operation,
         file_name: path
@@ -442,13 +592,14 @@ fn filesystem_error(operation: &'static str, path: &Path, error: io::Error) -> F
             .to_string_lossy()
             .into_owned(),
         kind: error.kind(),
+        raw_os_error: error.raw_os_error(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        read_file, read_file_up_to, retry_transient_replace, write_file_atomically,
+        filesystem_error, open_verified_directory_with, read_file, read_file_up_to, retry_transient_replace, write_file_atomically,
         write_file_atomically_with_replace_and_write,
     };
     #[cfg(unix)]
@@ -757,6 +908,35 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn classifies_unix_transient_filesystem_errors() {
+        for code in [16, 23, 24] {
+            let error = filesystem_error("read file", Path::new("audit-log.json"), io::Error::from_raw_os_error(code));
+            assert!(error.is_transient());
+        }
+
+        let permanent = filesystem_error("read file", Path::new("audit-log.json"), io::Error::from_raw_os_error(5));
+
+        assert!(!permanent.is_transient());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn classifies_windows_transient_filesystem_errors() {
+        use windows_sys::Win32::Foundation::{ERROR_BAD_LENGTH, ERROR_BUSY, ERROR_CRC, ERROR_TOO_MANY_OPEN_FILES};
+
+        for code in [ERROR_BUSY, ERROR_TOO_MANY_OPEN_FILES] {
+            let error = filesystem_error("read file", Path::new("audit-log.json"), io::Error::from_raw_os_error(code as i32));
+            assert!(error.is_transient());
+        }
+
+        for code in [ERROR_CRC, ERROR_BAD_LENGTH] {
+            let error = filesystem_error("read file", Path::new("audit-log.json"), io::Error::from_raw_os_error(code as i32));
+            assert!(!error.is_transient());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn rejects_a_symlinked_path_component() {
         let directory = test_directory();
         let real_directory = directory.join("real");
@@ -783,6 +963,50 @@ mod tests {
         let error = ensure_private_directory(&link).unwrap_err();
 
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        remove_test_directory(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_regular_directory_substitution_between_parent_verification_and_open() {
+        let directory = test_directory();
+        let backup_directory = directory.join("backups");
+        let outside_directory = directory.join("outside");
+        let retained_directory = directory.join("retained");
+        fs::create_dir_all(&backup_directory).unwrap();
+        fs::create_dir(&outside_directory).unwrap();
+
+        let error = open_verified_directory_with(&backup_directory, || {
+            fs::rename(&backup_directory, &retained_directory).unwrap();
+            fs::rename(&outside_directory, &backup_directory).unwrap();
+        })
+        .unwrap_err();
+
+        assert!(matches!(error.kind(), io::ErrorKind::InvalidInput | io::ErrorKind::PermissionDenied));
+        assert!(retained_directory.is_dir());
+        assert!(backup_directory.is_dir());
+        remove_test_directory(&directory);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_regular_directory_substitution_between_identity_capture_and_open() {
+        let directory = test_directory();
+        let backup_directory = directory.join("backups");
+        let replacement_directory = directory.join("replacement");
+        let retained_directory = directory.join("retained");
+        fs::create_dir_all(&backup_directory).unwrap();
+        fs::create_dir(&replacement_directory).unwrap();
+
+        let error = open_verified_directory_with(&backup_directory, || {
+            fs::rename(&backup_directory, &retained_directory).unwrap();
+            fs::rename(&replacement_directory, &backup_directory).unwrap();
+        })
+        .unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(retained_directory.is_dir());
+        assert!(backup_directory.is_dir());
         remove_test_directory(&directory);
     }
 

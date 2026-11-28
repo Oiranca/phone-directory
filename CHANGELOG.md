@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.0] - 2026-11-28
+
+### Added
+
+- Add Tauri backups, audit logging, recovery, and automatic backup scheduling.
+
 ## [0.5.0] - 2026-11-21
 
 ### Added

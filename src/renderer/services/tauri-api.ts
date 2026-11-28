@@ -52,6 +52,11 @@ export const TAURI_COMMANDS = {
 } as const satisfies Record<InvokeMethod, string>;
 
 const AUTO_BACKUP_FAILURE_EVENT = "auto_backup_failure";
+const START_AUTO_BACKUP_COMMAND = "start_auto_backup";
+
+const automaticBackupFailure = (error: unknown): AutoBackupFailureEvent => ({
+  message: error instanceof Error ? error.message : "Automatic backup scheduler is unavailable."
+});
 
 const defaultTransport: TauriTransport = {
   invoke,
@@ -123,7 +128,16 @@ const subscribeToAutoBackupFailure = (
     }
 
     unlisten = nextUnlisten;
-  }, () => undefined);
+    void Promise.resolve(transport.invoke<void>(START_AUTO_BACKUP_COMMAND)).catch((error: unknown) => {
+      if (!unsubscribed) {
+        listener(automaticBackupFailure(error));
+      }
+    });
+  }, (error: unknown) => {
+    if (!unsubscribed) {
+      listener(automaticBackupFailure(error));
+    }
+  });
 
   return () => {
     unsubscribed = true;

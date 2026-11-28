@@ -105,4 +105,47 @@ describe("createTauriHospitalDirectoryApi", () => {
 
     expect(listener).not.toHaveBeenCalled();
   });
+
+  it("starts automatic backups only after the failure listener is registered", async () => {
+    const transport = createTransport();
+    let resolveListen: ((unlisten: () => void) => void) | undefined;
+    transport.listen.mockImplementation(() => new Promise((resolve) => { resolveListen = resolve; }));
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    api.onAutoBackupFailure(vi.fn());
+    expect(transport.invoke).not.toHaveBeenCalledWith("start_auto_backup");
+
+    resolveListen?.(vi.fn());
+    await Promise.resolve();
+
+    expect(transport.invoke).toHaveBeenCalledWith("start_auto_backup");
+  });
+
+  it("reports a scheduler start failure through the registered listener", async () => {
+    const transport = createTransport();
+    transport.listen.mockResolvedValue(vi.fn());
+    transport.invoke.mockRejectedValueOnce(new Error("scheduler unavailable"));
+    const listener = vi.fn();
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    api.onAutoBackupFailure(listener);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(listener).toHaveBeenCalledWith({ message: "scheduler unavailable" });
+  });
+
+  it("reports listener registration failure without starting automatic backups", async () => {
+    const transport = createTransport();
+    transport.listen.mockRejectedValueOnce("listener unavailable");
+    const listener = vi.fn();
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    api.onAutoBackupFailure(listener);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(listener).toHaveBeenCalledWith({ message: "Automatic backup scheduler is unavailable." });
+    expect(transport.invoke).not.toHaveBeenCalled();
+  });
 });
