@@ -21,6 +21,16 @@ describe("createTauriHospitalDirectoryApi", () => {
     expect(transport.invoke).toHaveBeenCalledWith(TAURI_COMMANDS.updateRecord, { recordId: "record-1", record });
   });
 
+  it("uses Tauri's camel-case pathType argument", async () => {
+    const transport = createTransport();
+    transport.invoke.mockResolvedValueOnce(null);
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    await api.browseForPath("dataFile");
+
+    expect(transport.invoke).toHaveBeenCalledWith(TAURI_COMMANDS.browseForPath, { pathType: "dataFile" });
+  });
+
   it("uses an empty policy list when importing CSV without a selection", async () => {
     const transport = createTransport();
     transport.invoke.mockResolvedValueOnce({});

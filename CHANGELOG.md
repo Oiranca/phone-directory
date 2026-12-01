@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.7.0] - 2026-12-01
+
+### Added
+
+- Add Tauri-backed contact CRUD, settings migration, duplicate detection, merging, and JSON export.
+
 ## [0.6.0] - 2026-11-28
 
 ### Added
