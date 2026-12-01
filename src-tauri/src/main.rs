@@ -23,6 +23,7 @@ use std::{
 use data_paths::{managed_paths, resolve_portable_data_root, ManagedPaths};
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
+use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 const AUTO_BACKUP_FAILURE_EVENT: &str = "auto_backup_failure";
 static CONTACT_ID_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -332,7 +333,7 @@ fn delete_record(
 }
 
 fn normalized_name(value: &str) -> String {
-    value.trim().to_lowercase().chars().filter(|character| character.is_alphanumeric()).collect()
+    value.trim().nfkd().filter(|character| !is_combining_mark(*character)).flat_map(char::to_lowercase).filter(|character| character.is_alphanumeric()).collect()
 }
 
 fn normalized_phone(value: &str) -> String {
@@ -539,7 +540,7 @@ fn empty_beepers_dataset() -> serde_json::Value {
 
 fn read_beepers_for_export(paths: &ManagedPaths) -> Result<serde_json::Value, String> {
     for path in [&paths.beepers_file_path, &paths.legacy_beepers_file_path] {
-        match fs_json::read_file(path) {
+        match fs_json::read_file_up_to(path, contacts_settings::MAX_JSON_FILE_SIZE_BYTES) {
             Ok(contents) => {
                 let mut dataset: serde_json::Value = serde_json::from_slice(&contents).map_err(|_| "invalid beepers JSON".to_owned())?;
                 let Some(object) = dataset.as_object_mut() else { return Err("invalid beepers dataset".to_owned()); };
@@ -660,6 +661,10 @@ fn export_dataset(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, St
     let Some(file) = app.dialog().file().add_filter("JSON", &["json"]).set_file_name("hospiagenda-export.json").blocking_save_file() else { return Ok(None); };
     let path = file.into_path().map_err(|error| error.to_string())?;
     let paths = current_managed_paths(&app)?;
+    export_dataset_at_paths(&paths, &path).map(Some)
+}
+
+fn export_dataset_at_paths(paths: &ManagedPaths, path: &Path) -> Result<serde_json::Value, String> {
     let mut contacts = contacts_settings::read_configured_contacts(&paths).map_err(|error| error.to_string())?;
     redact_export_metadata_paths(&mut contacts);
     let exported_at = contact_timestamp();
@@ -669,7 +674,7 @@ fn export_dataset(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, St
     let output = serde_json::to_vec_pretty(&serde_json::json!({ "format": "hospiagenda-data", "version": "1.0.0", "exportedAt": exported_at, "contacts": contacts, "beepers": beepers }))
         .map_err(|error| error.to_string())?;
     fs_json::write_file_atomically(&target, &output).map_err(|error| error.to_string())?;
-    Ok(Some(serde_json::json!({ "fileName": target.file_name().and_then(|name| name.to_str()).unwrap_or("hospiagenda-export.json"), "exportedAt": exported_at, "recordCount": contacts["records"].as_array().map_or(0, Vec::len), "beeperRecordCount": beepers["records"].as_array().map_or(0, Vec::len), "importedBeeperRecordCount": beepers["importedRecords"].as_array().map_or(0, Vec::len) })))
+    Ok(serde_json::json!({ "fileName": target.file_name().and_then(|name| name.to_str()).unwrap_or("hospiagenda-export.json"), "exportedAt": exported_at, "recordCount": contacts["records"].as_array().map_or(0, Vec::len), "beeperRecordCount": beepers["records"].as_array().map_or(0, Vec::len), "importedBeeperRecordCount": beepers["importedRecords"].as_array().map_or(0, Vec::len) }))
 }
 
 #[tauri::command]
@@ -1257,6 +1262,24 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_detection_normalizes_accented_precomposed_and_decomposed_names() {
+        let mut records = crate::contacts_settings::default_contacts()["records"].as_array().unwrap().clone();
+        records[0]["id"] = json!("first");
+        records[0]["displayName"] = json!("Juan García");
+        records[1]["id"] = json!("second");
+        records[1]["displayName"] = json!("Juan Garcia");
+        let mut decomposed = records[0].clone();
+        decomposed["id"] = json!("third");
+        decomposed["displayName"] = json!("Juan Garci\u{301}a");
+        records.push(decomposed);
+
+        let detected = super::detect_duplicates_in_records(&records);
+
+        assert_eq!(detected["pairCount"], 3);
+        assert!(detected["pairs"].as_array().unwrap().iter().all(|pair| pair["reasons"].as_array().unwrap().contains(&json!("displayName"))));
+    }
+
+    #[test]
     fn contact_mutations_persist_create_update_and_delete() {
         let paths = initialized_paths();
         let mut record = crate::contacts_settings::default_contacts()["records"][0].clone();
@@ -1328,6 +1351,44 @@ mod tests {
             "teams": [{ "id": "team-1", "name": "UCI", "displayId": "uci" }],
             "teamMemberships": [{ "teamId": "team-1", "beeperId": "bsc_1234abcd" }]
         })
+    }
+
+    fn write_oversized_beepers(path: &Path) {
+        let mut beepers = valid_beepers();
+        beepers["padding"] = json!("x".repeat(crate::contacts_settings::MAX_JSON_FILE_SIZE_BYTES));
+        fs::write(path, serde_json::to_vec(&beepers).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn export_rejects_oversized_current_beepers_without_replacing_destination() {
+        let paths = initialized_paths();
+        let external = std::env::temp_dir().join(format!("hospiagenda-export-{}", SEQUENCE.fetch_add(1, Ordering::Relaxed)));
+        fs::create_dir_all(&external).unwrap();
+        let destination = external.join("export.json");
+        fs::write(&destination, b"keep").unwrap();
+        write_oversized_beepers(&paths.beepers_file_path);
+
+        assert!(super::export_dataset_at_paths(&paths, &destination).is_err());
+        assert_eq!(fs::read(&destination).unwrap(), b"keep");
+
+        fs::remove_dir_all(paths.app_data_root).unwrap();
+        fs::remove_dir_all(external).unwrap();
+    }
+
+    #[test]
+    fn export_rejects_oversized_legacy_beepers_without_replacing_destination() {
+        let paths = initialized_paths();
+        let external = std::env::temp_dir().join(format!("hospiagenda-export-{}", SEQUENCE.fetch_add(1, Ordering::Relaxed)));
+        fs::create_dir_all(&external).unwrap();
+        let destination = external.join("export.json");
+        fs::write(&destination, b"keep").unwrap();
+        write_oversized_beepers(&paths.legacy_beepers_file_path);
+
+        assert!(super::export_dataset_at_paths(&paths, &destination).is_err());
+        assert_eq!(fs::read(&destination).unwrap(), b"keep");
+
+        fs::remove_dir_all(paths.app_data_root).unwrap();
+        fs::remove_dir_all(external).unwrap();
     }
 
     #[test]

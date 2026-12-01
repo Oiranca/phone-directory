@@ -9,7 +9,7 @@ use crate::{
     fs_json::{ensure_private_directory, read_file_up_to, write_file_atomically, FileAccessError},
 };
 
-const MAX_JSON_FILE_SIZE_BYTES: usize = 10 * 1024 * 1024;
+pub(crate) const MAX_JSON_FILE_SIZE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_DATASET_RECORDS: usize = 10_000;
 const MAX_JSON_DEPTH: usize = 20;
 const MAX_JSON_OBJECT_FIELDS: usize = 100;

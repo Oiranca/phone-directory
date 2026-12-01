@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.7.1] - 2026-12-01
+
+### Fixed
+
+- Align Tauri duplicate-name normalization and bound beeper export reads.
+
 ## [0.7.0] - 2026-12-01
 
 ### Added
