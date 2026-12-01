@@ -1,0 +1,161 @@
+import { describe, expect, it, vi } from "vitest";
+import type { AutoBackupFailureEvent, EditableContactRecord } from "../../shared/types/contact.js";
+import type { HospitalDirectoryApi } from "../../shared/ipc/api.js";
+import { createTauriHospitalDirectoryApi, TAURI_COMMANDS, type TauriTransport } from "./tauri-api.js";
+
+const createTransport = () => {
+  const invoke = vi.fn<TauriTransport["invoke"]>();
+  const listen = vi.fn<TauriTransport["listen"]>();
+  return { invoke, listen };
+};
+
+describe("createTauriHospitalDirectoryApi", () => {
+  it("sends record identifiers separately from record payloads", async () => {
+    const transport = createTransport();
+    transport.invoke.mockResolvedValueOnce({});
+    const api = createTauriHospitalDirectoryApi(transport);
+    const record = {} as EditableContactRecord;
+
+    await api.updateRecord("record-1", record);
+
+    expect(transport.invoke).toHaveBeenCalledWith(TAURI_COMMANDS.updateRecord, { recordId: "record-1", record });
+  });
+
+  it("uses Tauri's camel-case pathType argument", async () => {
+    const transport = createTransport();
+    transport.invoke.mockResolvedValueOnce(null);
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    await api.browseForPath("dataFile");
+
+    expect(transport.invoke).toHaveBeenCalledWith(TAURI_COMMANDS.browseForPath, { pathType: "dataFile" });
+  });
+
+  it("uses an empty policy list when importing CSV without a selection", async () => {
+    const transport = createTransport();
+    transport.invoke.mockResolvedValueOnce({});
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    await api.importCsvDataset("csv-token");
+
+    expect(transport.invoke).toHaveBeenCalledWith(TAURI_COMMANDS.importCsvDataset, {
+      importToken: "csv-token",
+      policies: []
+    });
+  });
+
+  it("omits an optional import token when cancelling without one", async () => {
+    const transport = createTransport();
+    transport.invoke.mockResolvedValueOnce(undefined);
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    await api.cancelCsvImportPreview();
+
+    expect(transport.invoke).toHaveBeenCalledWith(TAURI_COMMANDS.cancelCsvImportPreview, undefined);
+  });
+
+  it("keeps merge requests nested", async () => {
+    const transport = createTransport();
+    transport.invoke.mockResolvedValueOnce({});
+    const api = createTauriHospitalDirectoryApi(transport);
+    const request: Parameters<HospitalDirectoryApi["mergeContacts"]>[0] = {
+      keepId: "keep",
+      discardId: "discard",
+      overrides: { displayName: "Survivor" }
+    };
+
+    await api.mergeContacts(request);
+
+    expect(transport.invoke).toHaveBeenCalledWith(TAURI_COMMANDS.mergeContacts, { request });
+  });
+
+  it("propagates command rejections", async () => {
+    const transport = createTransport();
+    const failure = new Error("command failed");
+    transport.invoke.mockRejectedValueOnce(failure);
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    await expect(api.listBeepers()).rejects.toBe(failure);
+  });
+
+  it("unsubscribes after an async listener resolves following cleanup", async () => {
+    const transport = createTransport();
+    let resolveListen: ((unlisten: () => void) => void) | undefined;
+    const unlisten = vi.fn();
+    transport.listen.mockImplementation(
+      () => new Promise((resolve) => {
+        resolveListen = resolve;
+      })
+    );
+    const listener = vi.fn();
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    const unsubscribe = api.onAutoBackupFailure(listener);
+    unsubscribe();
+    resolveListen?.(unlisten);
+    await Promise.resolve();
+
+    expect(unlisten).toHaveBeenCalledOnce();
+  });
+
+  it("does not call an unsubscribed listener after async registration", async () => {
+    const transport = createTransport();
+    let handler: ((event: { payload: AutoBackupFailureEvent }) => void) | undefined;
+    transport.listen.mockImplementation(async (_event, nextHandler) => {
+      handler = nextHandler;
+      return vi.fn();
+    });
+    const listener = vi.fn();
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    const unsubscribe = api.onAutoBackupFailure(listener);
+    unsubscribe();
+    await Promise.resolve();
+    handler?.({ payload: { message: "failed" } });
+
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("starts automatic backups only after the failure listener is registered", async () => {
+    const transport = createTransport();
+    let resolveListen: ((unlisten: () => void) => void) | undefined;
+    transport.listen.mockImplementation(() => new Promise((resolve) => { resolveListen = resolve; }));
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    api.onAutoBackupFailure(vi.fn());
+    expect(transport.invoke).not.toHaveBeenCalledWith("start_auto_backup");
+
+    resolveListen?.(vi.fn());
+    await Promise.resolve();
+
+    expect(transport.invoke).toHaveBeenCalledWith("start_auto_backup");
+  });
+
+  it("reports a scheduler start failure through the registered listener", async () => {
+    const transport = createTransport();
+    transport.listen.mockResolvedValue(vi.fn());
+    transport.invoke.mockRejectedValueOnce(new Error("scheduler unavailable"));
+    const listener = vi.fn();
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    api.onAutoBackupFailure(listener);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(listener).toHaveBeenCalledWith({ message: "scheduler unavailable" });
+  });
+
+  it("reports listener registration failure without starting automatic backups", async () => {
+    const transport = createTransport();
+    transport.listen.mockRejectedValueOnce("listener unavailable");
+    const listener = vi.fn();
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    api.onAutoBackupFailure(listener);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(listener).toHaveBeenCalledWith({ message: "Automatic backup scheduler is unavailable." });
+    expect(transport.invoke).not.toHaveBeenCalled();
+  });
+});

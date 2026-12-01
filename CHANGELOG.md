@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.7.0] - 2026-12-01
+
+### Added
+
+- Add Tauri-backed contact CRUD, settings migration, duplicate detection, merging, and JSON export.
+
+## [0.6.0] - 2026-11-28
+
+### Added
+
+- Add Tauri backups, audit logging, recovery, and automatic backup scheduling.
+
+## [0.5.0] - 2026-11-21
+
+### Added
+
+- Add Rust helpers for JSON file reads and atomic writes.
+
 ## [0.4.2] - 2026-11-15
 
 ### Fixed
