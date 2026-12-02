@@ -16,10 +16,50 @@ The repository currently includes:
 
 - project planning and current scope documents
 - migration tooling from `.ods` to normalized CSV and `contacts.json`
-- React + Electron bootstrap
+- React renderer with Electron and Tauri desktop shells during migration
 - shared types and Zod schemas
 - example dataset and example settings
 - initial renderer pages and Electron filesystem bootstrap
+
+## Tauri Status
+
+Run the Tauri application in development:
+
+```bash
+pnpm tauri:dev
+```
+
+Build its current raw executable:
+
+```bash
+pnpm tauri:build:raw
+```
+
+This does not create a distributable Tauri package. Tauri bundling is disabled,
+and `pnpm run release:usb` still builds the Electron USB package. Do not use
+that command as evidence that a Tauri USB release works.
+
+The `pnpm tauri:build:raw` executable stores default managed data in
+`portable-data/` beside that executable:
+
+```txt
+portable-data/
+  data/contacts.json
+  data/settings.json
+  data/beepers.json
+  data/audit-log.json
+  backups/
+```
+
+The current Tauri UI can create contacts-only backups, but it cannot restore
+them yet. Copy the whole directory before deployment or major data changes for
+a full recovery copy of contacts, settings, buscas, and audit data.
+
+Tauri USB launch, persistence, and recovery have not yet been verified on
+Windows hardware. See [USB_RELEASE_HANDOFF_CHECKLIST.md](./docs/USB_RELEASE_HANDOFF_CHECKLIST.md).
+Debug builds use the operating system's Tauri application-data location, not
+`portable-data/`. A bundled Tauri package can use a different layout; #553
+must verify its data root before release.
 
 ## Documentation
 
@@ -39,6 +79,7 @@ Planning and migration reference files:
 - TypeScript
 - Vite
 - Electron
+- Tauri
 - Tailwind CSS
 - Zustand
 - Zod
@@ -53,6 +94,7 @@ scripts/                 ODS extraction, normalization, validation, and conversi
 src/main/                Electron main process
 src/preload/             Electron preload bridge
 src/renderer/            React application
+src-tauri/               Tauri Rust application
 src/shared/              Shared types, schemas, constants, and fixtures
 tmp/                     Ignored local migration outputs
 ```

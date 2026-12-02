@@ -1,6 +1,34 @@
 # USB Release Handoff Checklist
 
-Use this checklist for every operator-facing USB release.
+This checklist currently covers the Electron USB package. `pnpm run release:usb`
+uses `electron-builder`; it does not build a Tauri package.
+
+## Tauri package status
+
+Use these commands for local Tauri development and its raw executable:
+
+```bash
+pnpm tauri:dev
+pnpm tauri:build:raw
+```
+
+Tauri bundling is disabled. No Tauri USB package, USB launch, persistence, or
+recovery procedure has been verified on Windows hardware. Do not hand off a
+Tauri build as a USB release until #553 and #554 provide that evidence.
+
+The `pnpm tauri:build:raw` executable uses `portable-data/` beside that
+executable for default managed data. Its managed layout has
+`data/contacts.json`, `data/settings.json`, `data/beepers.json`,
+`data/audit-log.json`, and `backups/`. Debug builds use the operating system's
+Tauri application-data location instead. The current Tauri UI can create
+contacts-only backups, but it cannot restore them yet. Keep a separate copy of
+the entire `portable-data/` directory for a full recovery copy of contacts,
+settings, buscas, and audit data. A bundled Tauri package can use a different
+layout; #553 must verify its data root before release.
+
+## Electron USB package
+
+Use the remaining checklist for every operator-facing Electron USB release.
 
 ## 1. Pre-release checks
 
