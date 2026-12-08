@@ -18,6 +18,7 @@ use crate::{
 
 const CONTACTS_PREFIX: &str = "contacts-";
 const AUTO_BACKUP_PREFIX: &str = "auto-backup-";
+const BEEPERS_DELETE_PREFIX: &str = "beepers-before-delete-";
 static BACKUP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
@@ -57,6 +58,16 @@ pub fn create_backup(paths: &ManagedPaths) -> Result<String, BackupError> {
 pub fn create_auto_backup(paths: &ManagedPaths) -> Result<String, BackupError> {
     let (contacts_path, backup_directory, settings) = configured_paths(paths)?;
     create_backup_from(&contacts_path, &backup_directory, AUTO_BACKUP_PREFIX, retention_count(&settings))
+}
+
+pub fn create_beepers_delete_backup(paths: &ManagedPaths) -> Result<String, BackupError> {
+    let (_, backup_directory, settings) = configured_paths(paths)?;
+    create_backup_from(
+        &paths.beepers_file_path,
+        &backup_directory,
+        BEEPERS_DELETE_PREFIX,
+        retention_count(&settings),
+    )
 }
 
 pub fn list_backups(paths: &ManagedPaths) -> Result<Vec<BackupItem>, BackupError> {

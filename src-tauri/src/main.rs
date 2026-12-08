@@ -10,6 +10,8 @@ mod contacts_settings;
 mod audit_log;
 #[allow(dead_code)]
 mod backups;
+#[allow(dead_code)]
+mod beepers;
 
 use std::{
     fs,
@@ -64,6 +66,74 @@ fn get_bootstrap_data(app: tauri::AppHandle) -> Result<serde_json::Value, String
 fn get_settings_defaults(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     let paths = current_managed_paths(&app)?;
     Ok(contacts_settings::editable_settings(&contacts_settings::default_settings(&paths)))
+}
+
+#[tauri::command]
+fn list_beepers(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    beepers::list(&current_managed_paths(&app)?)
+}
+
+#[tauri::command]
+fn add_beeper(app: tauri::AppHandle, record: serde_json::Value, write_lock: State<'_, ContactWriteLock>) -> Result<serde_json::Value, String> {
+    let _guard = write_lock.0.lock().map_err(|_| "beeper write lock failed".to_owned())?;
+    beepers::add(&current_managed_paths(&app)?, &record)
+}
+
+#[tauri::command]
+fn update_beeper(app: tauri::AppHandle, id: String, record: serde_json::Value, write_lock: State<'_, ContactWriteLock>) -> Result<serde_json::Value, String> {
+    let _guard = write_lock.0.lock().map_err(|_| "beeper write lock failed".to_owned())?;
+    beepers::update(&current_managed_paths(&app)?, &id, &record)
+}
+
+#[tauri::command]
+fn delete_beeper(app: tauri::AppHandle, id: String, write_lock: State<'_, ContactWriteLock>) -> Result<(), String> {
+    let _guard = write_lock.0.lock().map_err(|_| "beeper write lock failed".to_owned())?;
+    beepers::delete(&current_managed_paths(&app)?, &id)
+}
+
+#[tauri::command]
+fn list_imported_beepers(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    beepers::list_imported(&current_managed_paths(&app)?)
+}
+
+#[tauri::command]
+fn update_imported_beeper(app: tauri::AppHandle, id: String, record: serde_json::Value, write_lock: State<'_, ContactWriteLock>) -> Result<serde_json::Value, String> {
+    let _guard = write_lock.0.lock().map_err(|_| "beeper write lock failed".to_owned())?;
+    beepers::update_imported(&current_managed_paths(&app)?, &id, &record)
+}
+
+#[tauri::command]
+fn list_beeper_teams(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    beepers::list_teams(&current_managed_paths(&app)?)
+}
+
+#[tauri::command]
+fn list_beeper_team_memberships(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    beepers::list_memberships(&current_managed_paths(&app)?)
+}
+
+#[tauri::command]
+fn add_beeper_team(app: tauri::AppHandle, team: serde_json::Value, write_lock: State<'_, ContactWriteLock>) -> Result<serde_json::Value, String> {
+    let _guard = write_lock.0.lock().map_err(|_| "beeper write lock failed".to_owned())?;
+    beepers::add_team(&current_managed_paths(&app)?, &team)
+}
+
+#[tauri::command]
+fn update_beeper_team(app: tauri::AppHandle, id: String, team: serde_json::Value, write_lock: State<'_, ContactWriteLock>) -> Result<serde_json::Value, String> {
+    let _guard = write_lock.0.lock().map_err(|_| "beeper write lock failed".to_owned())?;
+    beepers::update_team(&current_managed_paths(&app)?, &id, &team)
+}
+
+#[tauri::command]
+fn delete_beeper_team(app: tauri::AppHandle, id: String, write_lock: State<'_, ContactWriteLock>) -> Result<(), String> {
+    let _guard = write_lock.0.lock().map_err(|_| "beeper write lock failed".to_owned())?;
+    beepers::delete_team(&current_managed_paths(&app)?, &id)
+}
+
+#[tauri::command]
+fn set_beeper_team_members(app: tauri::AppHandle, team_id: String, beeper_ids: Vec<String>, write_lock: State<'_, ContactWriteLock>) -> Result<serde_json::Value, String> {
+    let _guard = write_lock.0.lock().map_err(|_| "beeper write lock failed".to_owned())?;
+    beepers::set_team_members(&current_managed_paths(&app)?, &team_id, &beeper_ids)
 }
 
 #[tauri::command]
@@ -944,6 +1014,18 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_bootstrap_data,
             get_settings_defaults,
+            list_beepers,
+            add_beeper,
+            update_beeper,
+            delete_beeper,
+            list_imported_beepers,
+            update_imported_beeper,
+            list_beeper_teams,
+            list_beeper_team_memberships,
+            add_beeper_team,
+            update_beeper_team,
+            delete_beeper_team,
+            set_beeper_team_members,
             save_settings,
             browse_for_path,
             create_record,

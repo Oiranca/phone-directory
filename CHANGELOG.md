@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.0] - 2026-12-02
+
+### Added
+
+- Add Tauri-backed Beeper, imported Beeper, team, and membership storage.
+
 ## [0.7.1] - 2026-12-01
 
 ### Fixed
