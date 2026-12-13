@@ -1,6 +1,53 @@
 # USB Release Handoff Checklist
 
-Use this checklist for every operator-facing USB release.
+This checklist currently covers the Electron USB package. `pnpm run release:usb`
+uses `electron-builder`; it does not build a Tauri package.
+
+## Tauri package status
+
+Use this command for local Tauri development and its raw executable:
+
+```bash
+pnpm tauri:dev
+pnpm tauri:build:raw
+```
+
+Tauri bundling stays disabled by default; the command below builds a local
+macOS app bundle. Windows USB launch, persistence, and offline WebView2 behavior
+remain unverified on target hardware. Do not claim Windows USB support until
+#553 provides that evidence.
+
+Generate a local macOS app bundle for package and data-layout testing:
+
+```bash
+pnpm exec tauri build --bundles app --no-sign --config '{"bundle":{"active":true}}'
+```
+
+The generated bundle is `src-tauri/target/release/bundle/macos/HospiAgenda.app`.
+Copy that `.app` to the USB root, then double-click `HospiAgenda.app` in Finder.
+This unsigned local test bundle is not a distributable release and does not
+verify physical USB or Windows behavior. Its `portable-data/` directory belongs
+beside the bundle.
+
+The raw packaged executable and app bundle use `portable-data/` beside the
+executable container for managed data. Its layout has
+`data/contacts.json`, `data/settings.json`, `data/beepers.json`,
+`data/audit-log.json`, and `backups/`. Debug builds use the operating system's
+Tauri application-data location instead. In **Configuración → Datos e
+importación**, **Crear copia de seguridad** saves contacts only. Tauri's
+**Importar** action is not wired to its Rust command yet (#561), so it cannot
+restore this backup. **Exportar archivo portable** contains contacts and
+buscas, not settings. For full recovery with default managed paths, close the
+app and copy the entire `portable-data/` directory; to restore, close the app
+and replace it from that copy before launch. If **Ruta del archivo de datos**
+or **Ruta de la carpeta de copias de seguridad** under **Configuración →
+Avanzado** points outside `portable-data/`, copy and restore those locations
+too. The managed data path has Rust tests; Windows and physical USB behavior
+remain pending in #553/#554.
+
+## Electron USB package
+
+Use the remaining checklist for every operator-facing Electron USB release.
 
 ## 1. Pre-release checks
 

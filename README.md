@@ -16,10 +16,67 @@ The repository currently includes:
 
 - project planning and current scope documents
 - migration tooling from `.ods` to normalized CSV and `contacts.json`
-- React + Electron bootstrap
+- React renderer with Electron and Tauri desktop shells during migration
 - shared types and Zod schemas
 - example dataset and example settings
 - initial renderer pages and Electron filesystem bootstrap
+
+## Tauri Status
+
+Run the Tauri application in development:
+
+```bash
+pnpm tauri:dev
+```
+
+Build a raw executable without a distributable bundle:
+
+```bash
+pnpm tauri:build:raw
+```
+
+To generate a local macOS app bundle for testing, run:
+
+```bash
+pnpm exec tauri build --bundles app --no-sign --config '{"bundle":{"active":true}}'
+```
+
+The bundle is `src-tauri/target/release/bundle/macos/HospiAgenda.app`. Copy the
+`.app` to the USB root, then double-click `HospiAgenda.app` in Finder. This is
+an unsigned local test bundle, not a distributable release. `portable-data/`
+sits beside the app. The command above generated this bundle on macOS, but it
+does not verify launch from physical USB or create a Windows package. Tauri
+bundling remains disabled in the default config, and `pnpm run release:usb`
+still builds Electron.
+
+The `pnpm tauri:build:raw` executable stores default managed data in
+`portable-data/` beside that executable:
+
+```txt
+portable-data/
+  data/contacts.json
+  data/settings.json
+  data/beepers.json
+  data/audit-log.json
+  backups/
+```
+
+In **Configuración → Datos e importación**, **Crear copia de seguridad** saves
+a local contacts-only backup. The Tauri **Importar** action is not wired to its
+Rust command yet (#561), so it cannot restore this backup. **Exportar archivo
+portable** contains contacts and buscas, not settings. For a full recovery
+copy with default managed paths, close the app and copy the whole
+`portable-data/` directory; it contains contacts, settings, buscas, audit data,
+and backups. To recover, close the app and replace that directory from the copy
+before launching again. If **Ruta del archivo de datos** or **Ruta de la
+carpeta de copias de seguridad** under **Configuración → Avanzado** points
+outside `portable-data/`, copy and restore those external locations too.
+
+Windows USB launch and offline WebView2 behavior still need target-machine
+verification in #553. Debug builds use the operating system's Tauri
+application-data location, not `portable-data/`. The packaged data path is
+covered by Rust path tests; physical USB and Windows persistence remain
+unverified. See [USB_RELEASE_HANDOFF_CHECKLIST.md](./docs/USB_RELEASE_HANDOFF_CHECKLIST.md).
 
 ## Documentation
 
@@ -39,6 +96,7 @@ Planning and migration reference files:
 - TypeScript
 - Vite
 - Electron
+- Tauri
 - Tailwind CSS
 - Zustand
 - Zod
@@ -53,6 +111,7 @@ scripts/                 ODS extraction, normalization, validation, and conversi
 src/main/                Electron main process
 src/preload/             Electron preload bridge
 src/renderer/            React application
+src-tauri/               Tauri Rust application
 src/shared/              Shared types, schemas, constants, and fixtures
 tmp/                     Ignored local migration outputs
 ```
