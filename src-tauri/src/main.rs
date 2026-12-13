@@ -145,8 +145,16 @@ fn save_settings(
 ) -> Result<serde_json::Value, String> {
     let _guard = write_lock.0.lock().map_err(|_| "contact write lock failed".to_owned())?;
     let paths = current_managed_paths(&app)?;
-    let (settings, paths_changed) = save_settings_at_paths(&paths, &settings)?;
-    if paths_changed {
+    save_settings_and_reset_edit_count_at_paths(&paths, &settings, &edit_count)
+}
+
+fn save_settings_and_reset_edit_count_at_paths(
+    paths: &ManagedPaths,
+    settings: &serde_json::Value,
+    edit_count: &EditCount,
+) -> Result<serde_json::Value, String> {
+    let (settings, reset_edit_count) = save_settings_at_paths(paths, settings)?;
+    if reset_edit_count {
         if let Ok(mut count) = edit_count.0.lock() {
             *count = 0;
         }
@@ -156,6 +164,7 @@ fn save_settings(
 
 fn save_settings_at_paths(paths: &ManagedPaths, settings: &serde_json::Value) -> Result<(serde_json::Value, bool), String> {
     let mut current = contacts_settings::read_managed_settings(&paths).map_err(|error| error.to_string())?;
+    let previous_auto_backup = current.pointer("/ui/autoBackup").cloned();
     let editable = settings.as_object().ok_or_else(|| "settings must be an object".to_owned())?;
     let (current_data_path, current_backup_path, _) = contacts_settings::configured_paths(&paths).map_err(|error| error.to_string())?;
     let persisted = current.as_object_mut().ok_or_else(|| "settings must be an object".to_owned())?;
@@ -197,7 +206,14 @@ fn save_settings_at_paths(paths: &ManagedPaths, settings: &serde_json::Value) ->
 
     contacts_settings::write_settings(&paths.settings_file_path, &current).map_err(|error| error.to_string())?;
     let paths_changed = next_data_path != current_data_path || backup_path != current_backup_path;
-    Ok((contacts_settings::editable_settings(&current), paths_changed))
+    let current_auto_backup = current.pointer("/ui/autoBackup");
+    let reset_edit_count = paths_changed
+        || !current_auto_backup.and_then(|backup| backup.get("enabled")).and_then(serde_json::Value::as_bool).unwrap_or(false)
+        || current_auto_backup.and_then(|backup| backup.get("trigger")).and_then(serde_json::Value::as_str) != Some("editCount")
+        || !previous_auto_backup.as_ref().and_then(|backup| backup.get("enabled")).and_then(serde_json::Value::as_bool).unwrap_or(false)
+        || previous_auto_backup.as_ref().and_then(|backup| backup.get("trigger")).and_then(serde_json::Value::as_str) != Some("editCount")
+        || previous_auto_backup.as_ref().and_then(|backup| backup.get("editCountThreshold")) != current_auto_backup.and_then(|backup| backup.get("editCountThreshold"));
+    Ok((contacts_settings::editable_settings(&current), reset_edit_count))
 }
 
 fn contact_timestamp() -> String {
@@ -1513,14 +1529,74 @@ mod tests {
     }
 
     #[test]
-    fn failed_data_path_copy_keeps_previous_settings() {
+    fn saving_auto_backup_settings_resets_edit_count_when_backup_mode_changes() {
         let paths = initialized_paths();
+        let edit_count = super::EditCount(Mutex::new(7));
+        let mut settings = crate::contacts_settings::editable_settings(
+            &crate::contacts_settings::read_managed_settings(&paths).unwrap(),
+        );
+        settings["ui"]["autoBackup"]["enabled"] = Value::Bool(true);
+        settings["ui"]["autoBackup"]["trigger"] = Value::String("editCount".to_owned());
+        settings["ui"]["autoBackup"]["editCountThreshold"] = json!(2);
+
+        super::save_settings_and_reset_edit_count_at_paths(&paths, &settings, &edit_count).unwrap();
+        assert_eq!(*edit_count.0.lock().unwrap(), 0);
+
+        *edit_count.0.lock().unwrap() = 7;
+        settings["editorName"] = json!("Different editor");
+        super::save_settings_and_reset_edit_count_at_paths(&paths, &settings, &edit_count).unwrap();
+        assert_eq!(*edit_count.0.lock().unwrap(), 7);
+
+        *edit_count.0.lock().unwrap() = 7;
+        settings["ui"]["autoBackup"]["trigger"] = Value::String("launch".to_owned());
+        super::save_settings_and_reset_edit_count_at_paths(&paths, &settings, &edit_count).unwrap();
+        assert_eq!(*edit_count.0.lock().unwrap(), 0);
+
+        *edit_count.0.lock().unwrap() = 7;
+        settings["ui"]["autoBackup"]["trigger"] = Value::String("editCount".to_owned());
+        super::save_settings_and_reset_edit_count_at_paths(&paths, &settings, &edit_count).unwrap();
+        assert_eq!(*edit_count.0.lock().unwrap(), 0);
+
+        *edit_count.0.lock().unwrap() = 7;
+        settings["ui"]["autoBackup"]["editCountThreshold"] = json!(3);
+        super::save_settings_and_reset_edit_count_at_paths(&paths, &settings, &edit_count).unwrap();
+        assert_eq!(*edit_count.0.lock().unwrap(), 0);
+
+        *edit_count.0.lock().unwrap() = 7;
+        settings["ui"]["autoBackup"]["enabled"] = Value::Bool(false);
+        super::save_settings_and_reset_edit_count_at_paths(&paths, &settings, &edit_count).unwrap();
+        assert_eq!(*edit_count.0.lock().unwrap(), 0);
+
+        settings["ui"]["autoBackup"]["enabled"] = Value::Bool(true);
+        settings["ui"]["autoBackup"]["trigger"] = Value::String("editCount".to_owned());
+        super::save_settings_and_reset_edit_count_at_paths(&paths, &settings, &edit_count).unwrap();
+        let external = std::env::temp_dir().join(format!("hospiagenda-external-{}", SEQUENCE.fetch_add(1, Ordering::Relaxed)));
+        fs::create_dir_all(&external).unwrap();
+        settings["dataFilePath"] = json!(external.join("contacts.json"));
+        *edit_count.0.lock().unwrap() = 7;
+        super::save_settings_and_reset_edit_count_at_paths(&paths, &settings, &edit_count).unwrap();
+        assert_eq!(*edit_count.0.lock().unwrap(), 0);
+
+        fs::remove_dir_all(paths.app_data_root).unwrap();
+        fs::remove_dir_all(external).unwrap();
+    }
+
+    #[test]
+    fn failed_settings_save_keeps_edit_count_and_previous_data() {
+        let paths = initialized_paths();
+        let edit_count = super::EditCount(Mutex::new(7));
         let previous = crate::contacts_settings::read_managed_settings(&paths).unwrap();
+        let contacts = crate::contacts_settings::read_contacts(&paths.contacts_file_path).unwrap();
         let mut settings = crate::contacts_settings::editable_settings(&previous);
         settings["dataFilePath"] = json!(paths.app_data_root.join("missing").join("contacts.json"));
+        settings["ui"]["autoBackup"]["enabled"] = Value::Bool(true);
+        settings["ui"]["autoBackup"]["trigger"] = Value::String("editCount".to_owned());
+        settings["ui"]["autoBackup"]["editCountThreshold"] = json!(2);
 
-        assert!(super::save_settings_at_paths(&paths, &settings).is_err());
+        assert!(super::save_settings_and_reset_edit_count_at_paths(&paths, &settings, &edit_count).is_err());
+        assert_eq!(*edit_count.0.lock().unwrap(), 7);
         assert_eq!(crate::contacts_settings::read_managed_settings(&paths).unwrap(), previous);
+        assert_eq!(crate::contacts_settings::read_contacts(&paths.contacts_file_path).unwrap(), contacts);
         fs::remove_dir_all(paths.app_data_root).unwrap();
     }
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.1] - 2026-12-13
+
+### Fixed
+
+- Reset the Tauri automatic backup edit count after backup settings or data paths change.
+
 ## [0.8.0] - 2026-12-02
 
 ### Added
