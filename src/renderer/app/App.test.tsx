@@ -110,7 +110,10 @@ describe("App recovery flow", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows the automatic backup failure reason in the toast", async () => {
+  const NEXT_STEP_TOAST =
+    "No se pudo crear la copia de seguridad automática. Revisa el espacio en disco y los permisos de la carpeta de copias, o crea una copia manual desde Ajustes.";
+
+  const renderWithAutoBackupFailure = async (message: string) => {
     let notify: (event: { message: string }) => void = () => undefined;
     window.hospitalDirectory.onAutoBackupFailure = vi.fn((listener) => {
       notify = listener;
@@ -123,31 +126,33 @@ describe("App recovery flow", () => {
 
     renderApp();
     await waitFor(() => expect(window.hospitalDirectory.onAutoBackupFailure).toHaveBeenCalled());
-    act(() => notify({ message: "create directory failed for backups" }));
+    act(() => notify({ message }));
+  };
 
-    expect(
-      await screen.findByText(
-        "No se pudo crear la copia de seguridad automática. Motivo: create directory failed for backups"
-      )
-    ).toBeInTheDocument();
+  it("replaces an internal English backup error with Spanish copy and a next step", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await renderWithAutoBackupFailure("create backup failed for backups");
+
+    expect(await screen.findByText(NEXT_STEP_TOAST)).toBeInTheDocument();
+    expect(screen.queryByText(/create backup failed/)).not.toBeInTheDocument();
+    expect(consoleError).toHaveBeenCalledWith("Automatic backup failed:", "create backup failed for backups");
+    consoleError.mockRestore();
   });
 
-  it("falls back to the generic automatic backup message when the failure carries no reason", async () => {
-    let notify: (event: { message: string }) => void = () => undefined;
-    window.hospitalDirectory.onAutoBackupFailure = vi.fn((listener) => {
-      notify = listener;
-      return () => undefined;
-    });
-    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
-      contacts: defaultContacts,
-      settings: editableSettings
-    });
+  it("shows a Spanish backend sentence without its diagnostic path suffix", async () => {
+    await renderWithAutoBackupFailure("No hay espacio suficiente en el disco. Ruta afectada: /Users/x/backups");
 
-    renderApp();
-    await waitFor(() => expect(window.hospitalDirectory.onAutoBackupFailure).toHaveBeenCalled());
-    act(() => notify({ message: "  " }));
+    expect(await screen.findByText("No hay espacio suficiente en el disco.")).toBeInTheDocument();
+  });
 
-    expect(await screen.findByText("No se pudo crear la copia de seguridad automática.")).toBeInTheDocument();
+  it("uses the next-step copy when the failure carries no reason", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await renderWithAutoBackupFailure("  ");
+
+    expect(await screen.findByText(NEXT_STEP_TOAST)).toBeInTheDocument();
+    consoleError.mockRestore();
   });
 
   it("blocks normal navigation and shows recovery actions when bootstrap returns recovery data", async () => {

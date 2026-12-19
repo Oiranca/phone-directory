@@ -13,9 +13,11 @@ import { AppShell } from "../components/layout/AppShell";
 import { useToast } from "../components/feedback/ToastRegion";
 import { useDirectoryUpdateCheck } from "../hooks/useDirectoryUpdateCheck";
 import { useAppStore } from "../store/useAppStore";
+import { userFacingMessage } from "../utils/backendMessage";
 import { toCompactToastMessage } from "../utils/toastMessage";
 
-const AUTO_BACKUP_FAILURE_MESSAGE = "No se pudo crear la copia de seguridad automática.";
+const AUTO_BACKUP_FAILURE_MESSAGE =
+  "No se pudo crear la copia de seguridad automática. Revisa el espacio en disco y los permisos de la carpeta de copias, o crea una copia manual desde Ajustes.";
 
 const RecoveryPanel = () => {
   const { recovery, settings, initialize, initializeRecovery } = useAppStore();
@@ -238,12 +240,13 @@ export const App = () => {
     }
 
     return window.hospitalDirectory.onAutoBackupFailure(({ message }) => {
-      const reason = message.trim();
+      // Internal backend errors are English diagnostics: keep them out of the
+      // toast and in the console; a Spanish backend sentence is shown as-is.
+      const userMessage = userFacingMessage(message, "");
+      if (!userMessage) console.error("Automatic backup failed:", message);
       pushToast({
         type: "error",
-        message: reason
-          ? `${AUTO_BACKUP_FAILURE_MESSAGE} Motivo: ${reason}`
-          : AUTO_BACKUP_FAILURE_MESSAGE
+        message: toCompactToastMessage(new Error(userMessage), AUTO_BACKUP_FAILURE_MESSAGE)
       });
     });
   }, [pushToast]);
