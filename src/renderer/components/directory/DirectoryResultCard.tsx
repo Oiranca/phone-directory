@@ -6,7 +6,7 @@ import {
   isComposedHealthCenterName,
   isDuplicateOfDisplayName
 } from "../../utils/directory-display";
-import { getDistinctPhones, getPhoneExtensionsToShow } from "../../utils/phone-display";
+import { getDistinctPhoneValues } from "../../utils/phone-display";
 
 interface DirectoryResultCardProps {
   record: ContactRecord;
@@ -19,8 +19,7 @@ export const DirectoryResultCard = ({ record, isSelected = false, onSelect }: Di
   const primaryPhone = getPreferredResultPhone(record);
   // The read-only variant shows every phone number; the list card shows the preferred one.
   const readOnly = !onSelect;
-  const shownPhones = readOnly ? getDistinctPhones(record.contactMethods.phones) : primaryPhone ? [primaryPhone] : [];
-  const extensions = getPhoneExtensionsToShow(shownPhones);
+  const phoneValues = getDistinctPhoneValues(readOnly ? record.contactMethods.phones : primaryPhone ? [primaryPhone] : []);
   const listContext = [record.organization.department, buildLocationTitleFallback(record.location)]
     .filter((value, contextIndex, values) => Boolean(value?.trim()) && values.indexOf(value) === contextIndex)
     .join(" · ");
@@ -52,13 +51,8 @@ export const DirectoryResultCard = ({ record, isSelected = false, onSelect }: Di
           would still add its top margin as a blank gap. */}
       {subtitle && <p className={`mt-2 ${textWrap} text-sm text-slate-600`}>{subtitle}</p>}
       <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-        {shownPhones.length > 0 ? (
-          shownPhones.map((phone) => (
-            <span key={phone.id} className="flex flex-wrap items-center gap-2">
-              <span className="font-medium text-slate-700">{phone.number}</span>
-              {extensions.has(phone.id) && <span className="font-medium text-slate-700">{extensions.get(phone.id)}</span>}
-            </span>
-          ))
+        {phoneValues.length > 0 ? (
+          phoneValues.map((value) => <span key={value} className="font-medium text-slate-700">{value}</span>)
         ) : (
           <span className="font-medium text-slate-700">Sin teléfono</span>
         )}

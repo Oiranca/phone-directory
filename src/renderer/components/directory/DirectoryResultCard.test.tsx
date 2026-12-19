@@ -112,4 +112,22 @@ describe("DirectoryResultCard", () => {
 
     expect(screen.getAllByText("1234")).toHaveLength(1);
   });
+
+  it("keeps both extensions of one number on the card", () => {
+    const twoExtensions: ContactRecord = {
+      ...record,
+      contactMethods: {
+        ...record.contactMethods,
+        phones: [
+          { id: "p1", label: "General", number: "928000000", extension: "101", kind: "internal", isPrimary: true },
+          { id: "p2", label: "General", number: "928000000", extension: "102", kind: "internal", isPrimary: false }
+        ]
+      }
+    };
+    render(<ul><DirectoryResultCard record={twoExtensions} /></ul>);
+
+    expect(screen.getAllByText("928000000")).toHaveLength(1);
+    expect(screen.getByText("101")).toBeInTheDocument();
+    expect(screen.getByText("102")).toBeInTheDocument();
+  });
 });

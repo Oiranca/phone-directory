@@ -12,41 +12,53 @@ export const withoutLegacyPhoneFlags = <T extends PhoneContact | EditablePhoneCo
 };
 
 /**
- * Phones of one card without a repeated number, compared digit-normalised.
- * The first phone with a given number wins.
+ * Identity of a printed value. Plain numbers compare by their digits, so
+ * "928 11 12 22" and "928111222" are one value; anything with letters
+ * ("Recepción", "12A") compares as trimmed lowercase text.
  */
-export const getDistinctPhones = (phones: PhoneContact[]): PhoneContact[] => {
-  const seen = new Set<string>();
-
-  return phones.filter((phone) => {
-    const digits = normalizePhoneForDedup(phone.number);
-    if (!digits) {
-      return true;
-    }
-    if (seen.has(digits)) {
-      return false;
-    }
-    seen.add(digits);
-    return true;
-  });
+const PLAIN_NUMBER = /^[\d\s().+-]+$/;
+const valueKey = (value: string): string => {
+  const text = value.trim();
+  const digits = normalizePhoneForDedup(text);
+  return digits && PLAIN_NUMBER.test(text) ? digits : text.toLocaleLowerCase("es");
 };
 
 /**
- * Extensions worth printing next to the phones shown together on one card or
- * panel, keyed by phone id. An extension is left out when its digits equal a
- * number already shown there or an extension printed before it.
+ * Every distinct value (numbers and extensions) of the phones shown together
+ * on a list or modal card, once each, in order.
+ */
+export const getDistinctPhoneValues = (phones: PhoneContact[]): string[] => {
+  const seen = new Set<string>();
+  const values: string[] = [];
+
+  for (const phone of phones) {
+    for (const value of [phone.number, phone.extension ?? ""]) {
+      const text = value.trim();
+      if (text && !seen.has(valueKey(text))) {
+        seen.add(valueKey(text));
+        values.push(text);
+      }
+    }
+  }
+
+  return values;
+};
+
+/**
+ * Extensions worth printing next to the phones shown together on the detail
+ * panel, keyed by phone id. An extension is left out when it equals a number
+ * shown there or an extension printed before it.
  */
 export const getPhoneExtensionsToShow = (phones: PhoneContact[]): Map<string, string> => {
-  const shown = new Set(phones.map((phone) => normalizePhoneForDedup(phone.number)).filter(Boolean));
+  const shown = new Set(phones.map((phone) => valueKey(phone.number)).filter(Boolean));
   const extensions = new Map<string, string>();
 
   for (const phone of phones) {
     const extension = phone.extension?.trim();
-    const digits = extension ? normalizePhoneForDedup(extension) : "";
-    if (!extension || !digits || shown.has(digits)) {
+    if (!extension || shown.has(valueKey(extension))) {
       continue;
     }
-    shown.add(digits);
+    shown.add(valueKey(extension));
     extensions.set(phone.id, extension);
   }
 

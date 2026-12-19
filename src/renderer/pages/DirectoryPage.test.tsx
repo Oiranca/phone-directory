@@ -1466,6 +1466,20 @@ describe("DirectoryPage", () => {
     expect(within(detail).getAllByText("55102")).toHaveLength(1);
   });
 
+  it("does not show a Corto or Largo stored label as a phone heading in the detail panel", async () => {
+    const contacts = structuredClone(defaultContacts);
+    contacts.records[0]!.contactMethods.phones[0]!.label = "Corto";
+    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
+      contacts,
+      settings: { editorName: "", dataFilePath: "/tmp/data/contacts.json", backupDirectoryPath: "/tmp/backups", ui: { showInactiveByDefault: false } }
+    });
+
+    renderPage();
+
+    const detail = await screen.findByRole("region", { name: "Detalle del registro seleccionado" });
+    expect(within(detail).queryByText(/^corto$/i)).not.toBeInTheDocument();
+  });
+
   it("caps visible results to ten per page and exposes pagination", async () => {
     const contacts = structuredClone(defaultContacts);
 
