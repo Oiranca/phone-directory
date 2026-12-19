@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -19,10 +19,19 @@ describe("Tauri security policy", () => {
 });
 
 describe("Tauri webview permissions", () => {
-  it("grants no plugin permissions to the webview before an issue needs them", () => {
-    const capabilitiesDirectory = resolve(process.cwd(), "src-tauri/capabilities");
+  const capabilitiesDirectory = resolve(process.cwd(), "src-tauri/capabilities");
 
+  it("keeps the capability set to the single main-window file", () => {
     expect(config.app.security.capabilities).toBeUndefined();
-    expect(existsSync(capabilitiesDirectory) ? readdirSync(capabilitiesDirectory) : []).toEqual([]);
+    expect(readdirSync(capabilitiesDirectory)).toEqual(["main.json"]);
+  });
+
+  it("grants the main window only the event permissions the auto-backup listener needs", () => {
+    const capability = JSON.parse(readFileSync(resolve(capabilitiesDirectory, "main.json"), "utf8"));
+
+    expect(capability.windows).toEqual(["main"]);
+    expect(capability.permissions).toEqual(["core:event:allow-listen", "core:event:allow-unlisten"]);
+    expect(capability.remote).toBeUndefined();
+    expect(capability.webviews).toBeUndefined();
   });
 });
