@@ -1239,11 +1239,14 @@ try {
   const visibility = JSON.parse(browserCommand("eval", `(() => {
     const card = document.querySelector('[data-record-id="cnt_chip_1"]')?.innerText || '';
     const phone = document.querySelector('[data-testid="contact-phone-ph_chip_1"]')?.innerText || '';
-    return { card, phone, page: document.body.innerText };
+    const detail = document.querySelector('[aria-label="Detalle del registro seleccionado"]')?.innerText || '';
+    return { card, phone, detail, page: document.body.innerText };
   })()`));
+  const occurrences = (text, value) => text.split(value).length - 1;
   const hiddenPhoneText = /Confidencial|No facilitar|No pacientes|Ver teléfono|Número corto|Corto:/;
   if (!visibility.card.includes("80099") || !visibility.phone.includes("80099") ||
-    hiddenPhoneText.test(visibility.page) || visibility.page.split("4411").length - 1 !== 1) {
+    hiddenPhoneText.test(visibility.page) ||
+    occurrences(visibility.card, "4411") !== 1 || occurrences(visibility.detail, "4411") !== 1) {
     throw new Error(`Phone number visibility failed: ${JSON.stringify(visibility)}`);
   }
   browserCommand("click", 'a[aria-label^="Editar: Consulta Antigua"]');
