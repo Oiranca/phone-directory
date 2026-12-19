@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultContacts } from "../../../shared/fixtures/defaultContacts";
@@ -227,8 +227,7 @@ describe("DataManagementSection (Configuración data section)", () => {
     // The fetched backup inventory now only drives the single
     // "Última copia de seguridad" date indicator — no per-backup list.
     expect(await screen.findByText(/Última copia de seguridad:/)).toBeInTheDocument();
-    expect(screen.getByText("Registros totales en memoria")).toBeInTheDocument();
-    expect(screen.getByText(String(defaultContacts.records.length))).toBeInTheDocument();
+    expect(screen.getByText("Registros totales en memoria").nextElementSibling).toHaveTextContent(String(defaultContacts.records.length));
     expect(screen.getByText("Última actualización del directorio")).toBeInTheDocument();
   });
 
@@ -664,6 +663,82 @@ describe("DataManagementSection (Configuración data section)", () => {
     });
     expect(useAppStore.getState().contacts?.records[0]?.displayName).toBe("Directorio CSV");
     expect(await screen.findByText("Importación completada. 1 alta y 1 actualización.")).toBeInTheDocument();
+  });
+
+  describe("import steps and backup notice", () => {
+    const currentStep = (scope: HTMLElement | Document = document) =>
+      Array.from(scope.querySelectorAll('ol[aria-label="Pasos de la importación"] [aria-current="step"]')).map((item) => item.textContent);
+
+    it("starts on the first step", async () => {
+      renderPage();
+
+      await screen.findByText("Datos e importación");
+
+      expect(currentStep()).toEqual([expect.stringContaining("Elegir archivo")]);
+    });
+
+    it("moves to review when a spreadsheet preview opens and to confirm when the dialog opens", async () => {
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+      await screen.findByText("Vista previa importación");
+
+      expect(currentStep()).toEqual([expect.stringContaining("Revisar")]);
+
+      fireEvent.click(screen.getByRole("button", { name: /Confirmar importación/ }));
+      const dialog = await screen.findByRole("dialog");
+
+      expect(currentStep(dialog)).toEqual([expect.stringContaining("Confirmar")]);
+    });
+
+    it("shows the confirm step in the JSON dialog, which already states the backup", async () => {
+      window.hospitalDirectory.pickAndImportDataset = vi.fn().mockResolvedValue({
+        kind: "json-preview",
+        preview: { importToken: "contacts-json", fileName: "contacts.json", detectedType: "contacts", recordCount: 1, currentRecordCount: 2 }
+      });
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+
+      const dialog = await screen.findByRole("dialog");
+
+      expect(currentStep(dialog)).toEqual([expect.stringContaining("Confirmar")]);
+      expect(dialog).toHaveTextContent("Se creará una copia de seguridad antes de aplicar los cambios.");
+    });
+
+    it("tells where the backup is and links to the recovery instructions after a successful import", async () => {
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+      fireEvent.click(await screen.findByRole("button", { name: /Confirmar importación/ }));
+      fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
+
+      const notice = await screen.findByRole("status", { name: "Copia de seguridad de la importación" });
+
+      expect(notice).toHaveTextContent("Antes de importar se guardó una copia de seguridad");
+      expect(notice).toHaveTextContent("backups");
+      expect(currentStep()).toEqual([expect.stringContaining("Elegir archivo")]);
+
+      fireEvent.click(within(notice).getByRole("button", { name: "Ver cómo recuperar la copia" }));
+
+      expect(screen.getByText("Recuperación avanzada").closest("details")).toHaveAttribute("open");
+    });
+
+    it("clears the backup notice when another file is picked", async () => {
+      window.hospitalDirectory.pickAndImportDataset = vi.fn()
+        .mockResolvedValueOnce({ kind: "csv-preview", preview: { ...defaultCsvPreview, conflictCount: 0, conflictedRecords: [], policiesResolved: true } })
+        .mockResolvedValueOnce({ kind: "cancelled" });
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+      fireEvent.click(await screen.findByRole("button", { name: /Confirmar importación/ }));
+      fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
+      await screen.findByRole("status", { name: "Copia de seguridad de la importación" });
+
+      await openImportPicker();
+
+      await waitFor(() => expect(screen.queryByRole("status", { name: "Copia de seguridad de la importación" })).not.toBeInTheDocument());
+    });
   });
 
   it("keeps focus on the spreadsheet import status while the confirmation is applying", async () => {

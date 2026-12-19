@@ -2,6 +2,8 @@ import { startTransition, useCallback, useEffect, useRef, useState } from "react
 import type { BackupListItem, CsvImportCounts, CsvImportPolicySelection, CsvImportPreviewWithConflicts, JsonImportPreview, MergePolicy } from "../../../shared/types/contact";
 import { ConfirmDialog } from "../feedback/ConfirmDialog";
 import { CsvImportPreviewPanel, type CountsError } from "../feedback/CsvImportPreviewPanel";
+import { ImportSteps, type ImportStep } from "../feedback/ImportSteps";
+import { PathDisplay } from "../feedback/PathDisplay";
 import { LoadingStatus } from "../feedback/LoadingStatus";
 import { useToast } from "../feedback/ToastRegion";
 import { useAppStore } from "../../store/useAppStore";
@@ -86,6 +88,10 @@ export const DataManagementSection = () => {
   const [isImportingCsv, setIsImportingCsv] = useState(false);
   const [csvPreview, setCsvPreview] = useState<CsvImportPreviewWithConflicts | null>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
+  // True from the moment an import is applied until the next file is picked: the
+  // backup taken before it is still there to recover from.
+  const [showImportBackupNotice, setShowImportBackupNotice] = useState(false);
+  const recoveryDetailsRef = useRef<HTMLDetailsElement>(null);
   const csvPreviewRef = useRef<CsvImportPreviewWithConflicts | null>(null);
   const jsonPreviewRef = useRef<JsonImportPreview | null>(null);
   const confirmationInFlightRef = useRef(false);
@@ -239,6 +245,7 @@ export const DataManagementSection = () => {
   const handlePickAndImport = async () => {
     try {
       setIsImporting(true);
+      setShowImportBackupNotice(false);
       // The open preview is replaced: nothing from it may land on the next one.
       policyUpdateSequenceRef.current += 1;
       const previous = csvPreviewRef.current;
@@ -301,6 +308,7 @@ export const DataManagementSection = () => {
         initialize({ contacts, settings: response.settings });
       }
       await refreshBackups();
+      setShowImportBackupNotice(true);
       pushToast({ type: "success", message: "Importación completada." });
     } catch (error) {
       pushToast({ type: "error", message: toCompactToastMessage(error, "No se pudo importar el archivo seleccionado.") });
@@ -364,6 +372,7 @@ export const DataManagementSection = () => {
       });
       await refreshBackups();
       setCsvPreview(null);
+      setShowImportBackupNotice(true);
       if (result.recordFailed) {
         pushToast({
           type: "warning",
@@ -635,6 +644,16 @@ export const DataManagementSection = () => {
     return new Date(backup.createdAt).getTime() > new Date(latest).getTime() ? backup.createdAt : latest;
   }, null);
 
+  // Both import dialogs are the confirm step; the spreadsheet preview panel is the review step.
+  const importStep: ImportStep = pendingConfirmation && pendingConfirmation.kind !== "recover-audit-log" ? 3 : csvPreview ? 2 : 1;
+
+  const openRecoveryInstructions = () => {
+    const details = recoveryDetailsRef.current;
+    if (!details) return;
+    details.open = true;
+    details.querySelector("summary")?.focus();
+  };
+
   return (
     <section className="space-y-6">
       <div>
@@ -722,6 +741,9 @@ export const DataManagementSection = () => {
                 {isImporting ? "Importando…" : "Importar"}
               </button>
             </div>
+            <div className="mt-4">
+              <ImportSteps current={importStep} />
+            </div>
           </div>
         </div>
 
@@ -742,6 +764,30 @@ export const DataManagementSection = () => {
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
             </svg>
             <span>Seleccionando y analizando el archivo, por favor espera…</span>
+          </div>
+        )}
+
+        {showImportBackupNotice && (
+          <div
+            role="status"
+            aria-label="Copia de seguridad de la importación"
+            className="mt-6 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950"
+          >
+            <p className="font-semibold">Importación aplicada.</p>
+            <p className="mt-1">
+              Antes de importar se guardó una copia de seguridad en la carpeta de copias. Si necesitas deshacer
+              la importación, importa esa copia desde «Importar».
+            </p>
+            <PathDisplay path={settings.backupDirectoryPath} className="mt-2" />
+            <div className="mt-3">
+              <button
+                type="button"
+                onClick={openRecoveryInstructions}
+                className="focus-ring rounded-full border border-emerald-300 bg-white px-3 py-1 text-sm font-semibold text-emerald-900"
+              >
+                Ver cómo recuperar la copia
+              </button>
+            </div>
           </div>
         )}
 
@@ -806,7 +852,7 @@ export const DataManagementSection = () => {
               Última copia de seguridad: <span>{formatTimestamp(lastBackupAt)}</span>
             </p>
           )}
-          <details className="mt-6 border-t border-slate-200 pt-4">
+          <details ref={recoveryDetailsRef} className="mt-6 border-t border-slate-200 pt-4">
             <summary className="focus-ring cursor-pointer rounded-2xl px-4 py-3 text-sm font-semibold text-scs-blueDark">
               Recuperación avanzada
             </summary>
@@ -866,7 +912,9 @@ export const DataManagementSection = () => {
           }
           setPendingConfirmation(null);
         }}
-      />
+      >
+        {importStep === 3 && <ImportSteps current={3} />}
+      </ConfirmDialog>
     </section>
   );
 };

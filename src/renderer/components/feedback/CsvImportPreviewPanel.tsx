@@ -543,6 +543,27 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
         </div>
       )}
 
+      {/* Review summary: the three numbers the operator decides on, in plain
+          words, taken straight from the preview. */}
+      <div
+        role="group"
+        aria-label="Resumen de la revisión"
+        className="mt-5 grid gap-3 sm:grid-cols-3"
+      >
+        <div className="rounded-2xl border border-emerald-200 bg-white p-4">
+          <p className="text-sm font-semibold text-emerald-900">Registros nuevos</p>
+          <p className="mt-2 text-3xl font-semibold text-emerald-950">{preview.createdCount}</p>
+        </div>
+        <div className="rounded-2xl border border-emerald-200 bg-white p-4">
+          <p className="text-sm font-semibold text-emerald-900">Repetidos que se ignorarán</p>
+          <p className="mt-2 text-3xl font-semibold text-emerald-950">{unchangedCount}</p>
+        </div>
+        <div className="rounded-2xl border border-emerald-200 bg-white p-4">
+          <p className="text-sm font-semibold text-emerald-900">Filas dudosas o rechazadas</p>
+          <p className="mt-2 text-3xl font-semibold text-emerald-950">{preview.invalidRowCount}</p>
+        </div>
+      </div>
+
       {/* Summary stats */}
       <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-2xl bg-white/80 p-4">
@@ -1088,6 +1109,9 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
                   : "No se pudieron recalcular los recuentos. Cierra la vista previa y elige el archivo de nuevo."}
               </p>
             )}
+            <p className="text-xs text-slate-600">
+              Antes de importar se crea una copia de seguridad automática.
+            </p>
             <button
               type="button"
               onClick={onConfirm}

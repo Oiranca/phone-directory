@@ -63,6 +63,21 @@ afterEach(() => {
 });
 
 describe("CsvImportPreviewPanel", () => {
+  it("summarises the review as new, repeated-and-ignored and rejected rows from the preview", () => {
+    renderPanel({ ...basePreview, validRowCount: 6, createdCount: 4, unchangedCount: 2, invalidRowCount: 3 });
+
+    const summary = screen.getByRole("group", { name: "Resumen de la revisión" });
+    expect(within(summary).getByText("Registros nuevos").parentElement).toHaveTextContent("4");
+    expect(within(summary).getByText("Repetidos que se ignorarán").parentElement).toHaveTextContent("2");
+    expect(within(summary).getByText("Filas dudosas o rechazadas").parentElement).toHaveTextContent("3");
+  });
+
+  it("states that an automatic backup is made before importing", () => {
+    renderPanel({ ...basePreview, validRowCount: 1 });
+
+    expect(screen.getByText("Antes de importar se crea una copia de seguridad automática.")).toBeInTheDocument();
+  });
+
   it("announces recomputed update and unchanged counts in one polite status region", () => {
     const props = {
       isImporting: false,
