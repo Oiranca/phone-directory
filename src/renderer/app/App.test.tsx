@@ -140,6 +140,29 @@ describe("App recovery flow", () => {
     consoleError.mockRestore();
   });
 
+  it("keeps the failure in the store so Settings can show a fixed notice", async () => {
+    useAppStore.setState({ autoBackupFailure: null });
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await renderWithAutoBackupFailure("No hay espacio suficiente en el disco. Ruta afectada: /Users/x/backups");
+
+    expect(useAppStore.getState().autoBackupFailure).toEqual({
+      message: "No hay espacio suficiente en el disco.",
+      failedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/)
+    });
+    consoleError.mockRestore();
+  });
+
+  it("keeps no reason in the stored failure when the backend error is an internal diagnostic", async () => {
+    useAppStore.setState({ autoBackupFailure: null });
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await renderWithAutoBackupFailure("create backup failed for backups");
+
+    expect(useAppStore.getState().autoBackupFailure?.message).toBe("");
+    consoleError.mockRestore();
+  });
+
   it("shows a Spanish backend sentence without its diagnostic path suffix", async () => {
     await renderWithAutoBackupFailure("No hay espacio suficiente en el disco. Ruta afectada: /Users/x/backups");
 

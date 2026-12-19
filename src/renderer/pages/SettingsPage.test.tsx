@@ -55,6 +55,45 @@ const renderPage = () =>
     </ToastProvider>
   );
 
+describe("SettingsPage automatic backup notice", () => {
+  beforeEach(() => {
+    resetStore();
+    useAppStore.setState({ contacts: defaultContacts, settings: editableSettings as never, isLoading: false, bootstrapStatus: "success" });
+    Object.defineProperty(window, "hospitalDirectory", {
+      configurable: true,
+      value: {
+        getBootstrapData: vi.fn(),
+        getSettingsDefaults: vi.fn().mockResolvedValue(editableSettings),
+        createBackup: vi.fn().mockResolvedValue(undefined),
+        listBackups: vi.fn().mockResolvedValue([])
+      }
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    useAppStore.setState({ autoBackupFailure: null });
+  });
+
+  it("shows the failure as the first thing on the page, ahead of the settings", () => {
+    useAppStore.setState({ autoBackupFailure: { message: "No hay espacio suficiente en el disco.", failedAt: "2026-12-01T10:00:00.000Z" } });
+
+    renderPage();
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("La copia de seguridad automática ha fallado");
+    const firstSection = screen.getByRole("heading", { name: "Configuración básica" });
+    expect(alert.compareDocumentPosition(firstSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows no notice when no backup has failed", () => {
+    renderPage();
+
+    expect(screen.queryByRole("alert", { name: /copia de seguridad automática/i })).not.toBeInTheDocument();
+    expect(screen.queryByText("La copia de seguridad automática ha fallado")).not.toBeInTheDocument();
+  });
+});
+
 describe("SettingsPage", () => {
   beforeEach(() => {
     resetStore();

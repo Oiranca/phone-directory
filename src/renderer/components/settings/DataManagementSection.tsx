@@ -73,6 +73,7 @@ type PendingConfirmation =
  */
 export const DataManagementSection = () => {
   const { contacts, settings, initialize, isLoading: storeIsLoading, bootstrapStatus, bootstrapError, ensureBootstrapLoaded } = useAppStore();
+  const clearAutoBackupFailure = useAppStore((state) => state.clearAutoBackupFailure);
   const { pushToast } = useToast();
   const [backups, setBackups] = useState<BackupListItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -185,6 +186,7 @@ export const DataManagementSection = () => {
     try {
       setIsCreatingBackup(true);
       await window.hospitalDirectory.createBackup();
+      clearAutoBackupFailure();
       await refreshBackups();
       pushToast({
         type: "success",

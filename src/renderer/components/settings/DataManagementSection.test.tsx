@@ -231,6 +231,16 @@ describe("DataManagementSection (Configuración data section)", () => {
     expect(screen.getByText("Última actualización del directorio")).toBeInTheDocument();
   });
 
+  it("clears a pending automatic backup failure once a manual backup succeeds", async () => {
+    useAppStore.setState({ autoBackupFailure: { message: "Sin espacio.", failedAt: "2026-12-01T10:00:00.000Z" } });
+    renderPage();
+    await screen.findByText("Datos e importación");
+
+    fireEvent.click(screen.getByRole("button", { name: "Crear copia de seguridad" }));
+
+    await waitFor(() => expect(useAppStore.getState().autoBackupFailure).toBeNull());
+  });
+
   it("distinguishes local contact backups from the portable combined export", async () => {
     renderPage();
 
