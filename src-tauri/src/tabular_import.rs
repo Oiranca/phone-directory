@@ -536,10 +536,10 @@ mod tests {
         let broken = workspace.directory.join("broken.csv");
         fs::write(&broken, "type,displayName,legacyDesk\nperson,Ana,1\n").unwrap();
         let oversized = workspace.directory.join("big.csv");
-        fs::write(&oversized, vec![b'a'; csv_import::MAX_CSV_FILE_SIZE_BYTES + 1]).unwrap();
+        fs::write(&oversized, vec![b'a'; 5 * 1024 * 1024 + 1]).unwrap();
 
         assert!(workspace.preview(&broken).unwrap_err().contains("no pertenecen a la plantilla oficial"));
-        assert_eq!(workspace.preview(&oversized).unwrap_err(), csv_import::too_large());
+        assert_eq!(workspace.preview(&oversized).unwrap_err(), "El CSV supera el tamaño máximo permitido de 5 MB. Divide el archivo antes de importarlo.");
         assert_eq!(workspace.preview(&workspace.directory.join("missing.csv")).unwrap_err(), "No se pudo acceder al archivo seleccionado.");
 
         workspace.assert_untouched(&before);
@@ -611,11 +611,31 @@ mod tests {
         let workspace = workspace();
         let before = workspace.contacts_bytes();
         let (_, preview) = workspace.previewed(&[NEW_ROW]);
-        workspace.pending.0.lock().unwrap().as_mut().unwrap().created = Instant::now() - PENDING_IMPORT_TTL - Duration::from_secs(1);
+        workspace.pending.0.lock().unwrap().as_mut().unwrap().created = Instant::now() - Duration::from_secs(5 * 60 + 1);
 
         assert_eq!(workspace.counts(&token(&preview), &json!([])).unwrap_err(), STALE_IMPORT);
         assert_eq!(workspace.confirm(&token(&preview), &json!([])).unwrap_err(), STALE_IMPORT);
         workspace.assert_untouched(&before);
+    }
+
+    #[test]
+    fn a_preview_stays_valid_until_five_minutes_have_passed() {
+        let workspace = workspace();
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+        workspace.pending.0.lock().unwrap().as_mut().unwrap().created = Instant::now() - Duration::from_secs(5 * 60 - 30);
+
+        assert!(workspace.confirm(&token(&preview), &json!([])).is_ok());
+    }
+
+    #[test]
+    fn a_file_of_exactly_five_megabytes_is_previewed() {
+        let workspace = workspace();
+        let mut contents = format!("{HEADER}\n{NEW_ROW}\n").into_bytes();
+        contents.resize(5 * 1024 * 1024, b'\n');
+        let source = workspace.directory.join("exact.csv");
+        fs::write(&source, contents).unwrap();
+
+        assert_eq!(workspace.preview(&source).unwrap()["totalRowCount"], 1);
     }
 
     #[test]

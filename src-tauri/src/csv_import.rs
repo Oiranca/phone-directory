@@ -169,7 +169,7 @@ mod tests {
     fn accepts_exactly_the_row_limit_and_rejects_one_more() {
         let file = |rows: usize| format!("type,displayName,phone1Number\n{}", "person,Ana,1\n".repeat(rows));
 
-        assert_eq!(parse(&file(MAX_CSV_IMPORT_ROWS)).unwrap().preview["totalRowCount"], MAX_CSV_IMPORT_ROWS);
-        assert_eq!(error(&file(MAX_CSV_IMPORT_ROWS + 1)), "El CSV supera el límite máximo de 5000 filas. Divide el archivo e importa en lotes.");
+        assert_eq!(parse(&file(5000)).unwrap().preview["totalRowCount"], 5000);
+        assert_eq!(error(&file(5001)), "El CSV supera el límite máximo de 5000 filas. Divide el archivo e importa en lotes.");
     }
 }
