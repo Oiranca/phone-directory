@@ -680,7 +680,7 @@ mod tests {
     fn rejects_unknown_malformed_oversized_and_deeply_nested_files() {
         assert_eq!(kind_of(&json!({ "hello": "world" })), Err(INVALID_STRUCTURE.to_owned()));
         assert_eq!(parse_json_import(b"{ nope").unwrap_err(), INVALID_JSON);
-        assert_eq!(parse_json_import(&vec![b' '; MAX_JSON_FILE_SIZE_BYTES + 1]).unwrap_err(), too_large());
+        assert_eq!(parse_json_import(&vec![b' '; 10 * 1024 * 1024 + 1]).unwrap_err(), "El archivo JSON supera el tamaño máximo permitido de 10 MB.");
         let nested = format!("{}1{}", "[".repeat(25), "]".repeat(25));
         assert_eq!(parse_json_import(nested.as_bytes()).unwrap_err(), too_deep());
     }
@@ -816,7 +816,7 @@ mod tests {
         let workspace = workspace();
         let source = workspace.source("agenda.json", &contacts_with_one_record());
         let token = token(&workspace.preview(&source).unwrap());
-        workspace.pending.0.lock().unwrap().as_mut().unwrap().created = Instant::now() - PENDING_IMPORT_TTL - Duration::from_secs(1);
+        workspace.pending.0.lock().unwrap().as_mut().unwrap().created = Instant::now() - Duration::from_secs(5 * 60 + 1);
 
         assert_eq!(workspace.confirm(&token).unwrap_err(), STALE_IMPORT);
     }
