@@ -29,6 +29,10 @@ it with its golden:
 cargo test --manifest-path src-tauri/Cargo.toml spreadsheet_import
 ```
 
+The preview goldens under `cells/` and `handmade/` were later edited by hand to
+drop the legacy phone flags (#577), so they no longer match the Electron parser
+byte for byte there.
+
 A deliberate difference from the Electron output is listed by file name in
 `parity_tests.rs`; any other mismatch fails the test.
 
