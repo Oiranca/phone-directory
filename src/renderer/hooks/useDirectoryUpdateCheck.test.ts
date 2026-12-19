@@ -1,13 +1,21 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as api from "../services/directory-update-api";
+import { useDirectoryUpdateStatus } from "../store/useDirectoryUpdateStatus";
 import {
   CHECK_INTERVAL_MS,
   RESUME_GAP_MS,
   TICK_MS,
   dueCheckReason,
-  nextPromptState,
+  nextPrompted,
   useDirectoryUpdateCheck
 } from "./useDirectoryUpdateCheck";
+
+vi.mock("../services/directory-update-api", () => ({
+  checkDirectoryUpdate: vi.fn(),
+  deferDirectoryUpdate: vi.fn().mockResolvedValue(undefined),
+  skipDirectoryUpdate: vi.fn().mockResolvedValue(undefined)
+}));
 
 describe("dueCheckReason", () => {
   it("checks at startup before any check has run", () => {
@@ -25,22 +33,52 @@ describe("dueCheckReason", () => {
   it("checks after a gap that only a sleeping machine produces", () => {
     expect(dueCheckReason({ now: RESUME_GAP_MS + 1, lastTick: 0, lastCheck: 0 })).toBe("resume");
   });
+
+  it("reports an interval check when the machine slept past twelve hours", () => {
+    expect(dueCheckReason({ now: CHECK_INTERVAL_MS + 3 * RESUME_GAP_MS, lastTick: 0, lastCheck: 0 })).toBe("interval");
+  });
+});
+
+describe("nextPrompted", () => {
+  it("prompts for an available release", () => {
+    expect(nextPrompted(null, { status: "available", release: "r1" })).toBe("r1");
+  });
+
+  it.each([
+    { status: "up-to-date", release: "r1" },
+    { status: "deferred", release: "r1" },
+    { status: "skipped", release: "r1" },
+    { status: "not-configured" }
+  ] as const)("closes the prompt for %o", (result) => {
+    expect(nextPrompted("r1", result)).toBeNull();
+  });
+
+  it("keeps an open prompt when the source is unreachable", () => {
+    expect(nextPrompted("r1", { status: "unavailable", message: "" })).toBe("r1");
+    expect(nextPrompted(null, { status: "unavailable", message: "" })).toBeNull();
+  });
 });
 
 describe("useDirectoryUpdateCheck", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.mocked(api.deferDirectoryUpdate).mockClear();
+    vi.mocked(api.skipDirectoryUpdate).mockClear();
+    useDirectoryUpdateStatus.setState({ lastCheck: null });
   });
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it("checks at startup and reports the available release", async () => {
-    const check = vi.fn().mockResolvedValue({ status: "available", release: "abc" });
+  const available = { status: "available", release: "abc" } as const;
+
+  it("checks at startup, reports the release and records the result for the settings page", async () => {
+    const check = vi.fn().mockResolvedValue(available);
     const { result } = renderHook(() => useDirectoryUpdateCheck(true, check));
     await act(async () => {});
     expect(check).toHaveBeenCalledTimes(1);
     expect(result.current.release).toBe("abc");
+    expect(useDirectoryUpdateStatus.getState().lastCheck?.result).toEqual(available);
   });
 
   it("does not check when disabled", async () => {
@@ -69,9 +107,32 @@ describe("useDirectoryUpdateCheck", () => {
     expect(check).toHaveBeenCalledTimes(2);
   });
 
-  it("clears the release once the source is up to date or unavailable", async () => {
+  it("does not lose a resume that happens while a check is still running", async () => {
+    let finish: (value: api.DirectoryUpdateCheck) => void = () => {};
     const check = vi.fn()
-      .mockResolvedValueOnce({ status: "available", release: "abc" })
+      .mockReturnValueOnce(new Promise<api.DirectoryUpdateCheck>((resolve) => { finish = resolve; }))
+      .mockResolvedValue({ status: "not-configured" });
+    renderHook(() => useDirectoryUpdateCheck(true, check));
+    vi.setSystemTime(Date.now() + RESUME_GAP_MS + TICK_MS);
+    await act(async () => { vi.advanceTimersByTime(TICK_MS); });
+    expect(check).toHaveBeenCalledTimes(1);
+
+    await act(async () => { finish({ status: "not-configured" }); });
+    await act(async () => { vi.advanceTimersByTime(TICK_MS); });
+    expect(check).toHaveBeenCalledTimes(2);
+  });
+
+  it("checks now when asked, for example after the update source changed", async () => {
+    const check = vi.fn().mockResolvedValue({ status: "not-configured" });
+    renderHook(() => useDirectoryUpdateCheck(true, check));
+    await act(async () => {});
+    await act(async () => { useDirectoryUpdateStatus.getState().checkNow(); });
+    expect(check).toHaveBeenCalledTimes(2);
+  });
+
+  it("closes the prompt once the release is applied elsewhere", async () => {
+    const check = vi.fn()
+      .mockResolvedValueOnce(available)
       .mockResolvedValueOnce({ status: "up-to-date", release: "abc" });
     const { result } = renderHook(() => useDirectoryUpdateCheck(true, check));
     await act(async () => {});
@@ -80,72 +141,74 @@ describe("useDirectoryUpdateCheck", () => {
     expect(result.current.release).toBeNull();
   });
 
-  it("survives a failed check and retries at the next scheduled one", async () => {
+  it("keeps the open prompt when a later check cannot reach the source", async () => {
     const check = vi.fn()
-      .mockRejectedValueOnce(new Error("unreachable"))
-      .mockResolvedValueOnce({ status: "available", release: "abc" });
+      .mockResolvedValueOnce(available)
+      .mockResolvedValueOnce({ status: "unavailable", message: "" });
+    const { result } = renderHook(() => useDirectoryUpdateCheck(true, check));
+    await act(async () => {});
+    await act(async () => { vi.advanceTimersByTime(CHECK_INTERVAL_MS); });
+    expect(result.current.release).toBe("abc");
+  });
+
+  it("survives a failed check and retries at the next scheduled one", async () => {
+    const check = vi.fn().mockRejectedValueOnce(new Error("unreachable")).mockResolvedValueOnce(available);
     const { result } = renderHook(() => useDirectoryUpdateCheck(true, check));
     await act(async () => {});
     expect(result.current.release).toBeNull();
     await act(async () => { vi.advanceTimersByTime(CHECK_INTERVAL_MS); });
     expect(result.current.release).toBe("abc");
   });
-});
 
-describe("nextPromptState", () => {
-  const available = { status: "available", release: "r1" } as const;
-  const idle = { prompted: null, deferred: null };
-
-  it("prompts for a new release", () => {
-    expect(nextPromptState(idle, available, "startup")).toEqual({ prompted: "r1", deferred: null });
-  });
-
-  it("does not prompt twice for the release already being shown", () => {
-    const shown = { prompted: "r1", deferred: null };
-    expect(nextPromptState(shown, available, "interval")).toBe(shown);
-  });
-
-  it("keeps a deferred release quiet on resume and startup-free rechecks", () => {
-    const deferred = { prompted: null, deferred: "r1" };
-    expect(nextPromptState(deferred, available, "resume")).toBe(deferred);
-  });
-
-  it("prompts again for a deferred release at the next twelve-hour check", () => {
-    expect(nextPromptState({ prompted: null, deferred: "r1" }, available, "interval"))
-      .toEqual({ prompted: "r1", deferred: null });
-  });
-
-  it("prompts for a different release even while one is deferred", () => {
-    expect(nextPromptState({ prompted: null, deferred: "r0" }, available, "resume"))
-      .toEqual({ prompted: "r1", deferred: null });
-  });
-
-  it("forgets the deferral once the source is settled but not when it is unreachable", () => {
-    const deferred = { prompted: null, deferred: "r1" };
-    expect(nextPromptState(deferred, { status: "up-to-date", release: "r1" }, "interval").deferred).toBeNull();
-    expect(nextPromptState(deferred, { status: "unavailable", message: "x" }, "interval").deferred).toBe("r1");
-  });
-});
-
-describe("useDirectoryUpdateCheck deferral", () => {
-  beforeEach(() => { vi.useFakeTimers(); });
-  afterEach(() => { vi.useRealTimers(); });
-
-  it("hides a deferred release until the next twelve-hour check", async () => {
-    const check = vi.fn().mockResolvedValue({ status: "available", release: "abc" });
+  it("persists a deferral until twelve hours after the last check and hides the prompt", async () => {
+    const check = vi.fn().mockResolvedValue(available);
     const { result } = renderHook(() => useDirectoryUpdateCheck(true, check));
     await act(async () => {});
-    expect(result.current.release).toBe("abc");
+    const checkedAt = Date.now();
 
     act(() => result.current.defer());
     expect(result.current.release).toBeNull();
+    expect(api.deferDirectoryUpdate).toHaveBeenCalledWith("abc", checkedAt + CHECK_INTERVAL_MS);
+  });
+
+  it("shows a deferred release again at the next twelve-hour check once the backend stops hiding it", async () => {
+    const check = vi.fn()
+      .mockResolvedValueOnce(available)
+      .mockResolvedValueOnce({ status: "deferred", release: "abc" })
+      .mockResolvedValueOnce(available);
+    const { result } = renderHook(() => useDirectoryUpdateCheck(true, check));
+    await act(async () => {});
+    act(() => result.current.defer());
 
     vi.setSystemTime(Date.now() + RESUME_GAP_MS + TICK_MS);
     await act(async () => { vi.advanceTimersByTime(TICK_MS); });
-    expect(check).toHaveBeenCalledTimes(2);
     expect(result.current.release).toBeNull();
 
     await act(async () => { vi.advanceTimersByTime(CHECK_INTERVAL_MS); });
     expect(result.current.release).toBe("abc");
+  });
+
+  it("shows a deferred release again when the machine sleeps past twelve hours", async () => {
+    const check = vi.fn()
+      .mockResolvedValueOnce(available)
+      .mockResolvedValueOnce(available);
+    const { result } = renderHook(() => useDirectoryUpdateCheck(true, check));
+    await act(async () => {});
+    act(() => result.current.defer());
+    expect(result.current.release).toBeNull();
+
+    vi.setSystemTime(Date.now() + CHECK_INTERVAL_MS + 10 * TICK_MS);
+    await act(async () => { vi.advanceTimersByTime(TICK_MS); });
+    expect(result.current.release).toBe("abc");
+  });
+
+  it("persists a skip and hides the prompt", async () => {
+    const check = vi.fn().mockResolvedValue(available);
+    const { result } = renderHook(() => useDirectoryUpdateCheck(true, check));
+    await act(async () => {});
+
+    act(() => result.current.skip());
+    expect(result.current.release).toBeNull();
+    expect(api.skipDirectoryUpdate).toHaveBeenCalledWith("abc");
   });
 });

@@ -302,6 +302,7 @@ export const App = () => {
       <DirectoryUpdatePrompt
         release={directoryUpdate.release}
         onDefer={directoryUpdate.defer}
+        onSkip={directoryUpdate.skip}
         onApplied={directoryUpdate.markApplied}
       />
     </AppShell>

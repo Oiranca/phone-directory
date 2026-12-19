@@ -4,7 +4,10 @@ import { StatusBanner } from "../components/feedback/StatusBanner";
 import { useToast } from "../components/feedback/ToastRegion";
 import { DataManagementSection } from "../components/settings/DataManagementSection";
 import { useAppStore } from "../store/useAppStore";
+import { useDirectoryUpdateStatus } from "../store/useDirectoryUpdateStatus";
+import type { DirectoryUpdateCheck } from "../services/directory-update-api";
 import { toCompactToastMessage } from "../utils/toastMessage";
+import { updateSourceRejection, validateUpdateSourcePath } from "../utils/updateSourcePath";
 
 const clampInteger = (value: string, minimum: number, maximum: number) => {
   const parsed = Math.trunc(Number(value));
@@ -16,6 +19,17 @@ const clampInteger = (value: string, minimum: number, maximum: number) => {
   return Math.min(maximum, Math.max(minimum, parsed));
 };
 
+const checkStatusText = (result: DirectoryUpdateCheck) => {
+  switch (result.status) {
+    case "not-configured": return "no hay un archivo de actualizaciones configurado.";
+    case "unavailable": return "no se pudo leer el archivo de actualizaciones.";
+    case "up-to-date": return "el directorio está al día.";
+    case "available": return "hay una actualización disponible.";
+    case "deferred": return "actualización pospuesta hasta la próxima comprobación.";
+    case "skipped": return "versión omitida.";
+  }
+};
+
 export const SettingsPage = () => {
   const { settings, setSettings, ensureBootstrapLoaded } = useAppStore();
   const { pushToast } = useToast();
@@ -25,6 +39,8 @@ export const SettingsPage = () => {
   const [backupDirectoryPath, setBackupDirectoryPath] = useState("");
   const [updateSourcePath, setUpdateSourcePath] = useState("");
   const [isBrowsingUpdateSource, setIsBrowsingUpdateSource] = useState(false);
+  const [updateSourceError, setUpdateSourceError] = useState("");
+  const lastCheck = useDirectoryUpdateStatus((state) => state.lastCheck);
   const [managedDefaults, setManagedDefaults] = useState<null | {
     dataFilePath: string;
     backupDirectoryPath: string;
@@ -54,6 +70,7 @@ export const SettingsPage = () => {
     setDataFilePath(settings.dataFilePath);
     setBackupDirectoryPath(settings.backupDirectoryPath);
     setUpdateSourcePath(settings.updateSourcePath ?? "");
+    setUpdateSourceError("");
     setAutoBackupEnabled(settings.ui.autoBackup.enabled);
     setAutoBackupTrigger(settings.ui.autoBackup.trigger);
     setAutoBackupIntervalHours(String(settings.ui.autoBackup.intervalHours));
@@ -93,6 +110,7 @@ export const SettingsPage = () => {
     return <LoadingStatus message="Cargando configuración…" className="rounded-3xl bg-white p-6 shadow-panel" busy />;
   }
 
+  const isBrowsingAny = isBrowsingDataFile || isBrowsingBackupDir || isBrowsingUpdateSource;
   const retentionCount = Number(autoBackupRetentionCount);
   const retentionError = Number.isInteger(retentionCount) && retentionCount >= 1 && retentionCount <= 5
     ? ""
@@ -135,6 +153,7 @@ export const SettingsPage = () => {
     setDataFilePath(settings.dataFilePath);
     setBackupDirectoryPath(settings.backupDirectoryPath);
     setUpdateSourcePath(settings.updateSourcePath ?? "");
+    setUpdateSourceError("");
     setAutoBackupEnabled(settings.ui.autoBackup.enabled);
     setAutoBackupTrigger(settings.ui.autoBackup.trigger);
     setAutoBackupIntervalHours(String(settings.ui.autoBackup.intervalHours));
@@ -183,6 +202,7 @@ export const SettingsPage = () => {
       const picked = await window.hospitalDirectory.browseForPath("dataFile");
       if (picked) {
         setUpdateSourcePath(picked);
+        setUpdateSourceError(validateUpdateSourcePath(picked));
         setSaveError("");
       }
     } catch (error) {
@@ -227,6 +247,12 @@ export const SettingsPage = () => {
       return;
     }
 
+    const sourceError = validateUpdateSourcePath(updateSourcePath);
+    setUpdateSourceError(sourceError);
+    if (sourceError) {
+      return;
+    }
+
     setIsSaving(true);
     setSaveError("");
 
@@ -243,7 +269,8 @@ export const SettingsPage = () => {
         editorName,
         dataFilePath,
         backupDirectoryPath,
-        updateSourcePath: updateSourcePath.trim() || undefined,
+        // An empty string is the explicit "clear"; an absent key keeps the saved source.
+        updateSourcePath: updateSourcePath.trim(),
         ui: {
           // The "Mostrar inactivos al iniciar" UI toggle was removed
           // along with the Inactivo feature. showInactiveByDefault is left as
@@ -258,9 +285,16 @@ export const SettingsPage = () => {
         type: "success",
         message: "Configuración guardada."
       });
+      if (updateSourcePath.trim() !== (settings.updateSourcePath ?? "")) {
+        useDirectoryUpdateStatus.getState().checkNow();
+      }
     } catch (error) {
-      const message = toCompactToastMessage(error, "No se pudo guardar la configuración.");
-      setSaveError(message);
+      const sourceRejection = updateSourceRejection(error);
+      if (sourceRejection) {
+        setUpdateSourceError(sourceRejection);
+      } else {
+        setSaveError(toCompactToastMessage(error, "No se pudo guardar la configuración."));
+      }
     } finally {
       setIsSaving(false);
     }
@@ -434,7 +468,7 @@ export const SettingsPage = () => {
                     <button
                       type="button"
                       onClick={() => void handleBrowseDataFile()}
-                      disabled={isBrowsingDataFile || isBrowsingBackupDir || isSaving || isResettingPaths}
+                      disabled={isBrowsingAny || isSaving || isResettingPaths}
                       aria-label={isBrowsingDataFile ? "Examinando archivos…" : "Seleccionar archivo de datos"}
                       aria-busy={isBrowsingDataFile}
                       className="focus-ring shrink-0 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
@@ -462,12 +496,12 @@ export const SettingsPage = () => {
                     <button
                       type="button"
                       onClick={() => void handleBrowseBackupDir()}
-                      disabled={isBrowsingDataFile || isBrowsingBackupDir || isSaving || isResettingPaths}
+                      disabled={isBrowsingAny || isSaving || isResettingPaths}
                       aria-label="Seleccionar carpeta de copias de seguridad"
                       aria-busy={isBrowsingBackupDir}
                       className="focus-ring shrink-0 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      {isBrowsingBackupDir ? "…" : "Examinar"}
+                      {isBrowsingBackupDir ? "Examinando…" : "Examinar"}
                     </button>
                   </div>
                   <p id="settings-backup-directory-path-hint" className="mt-2 text-xs text-slate-500">
@@ -484,26 +518,38 @@ export const SettingsPage = () => {
                       value={updateSourcePath}
                       onChange={(event) => {
                         setUpdateSourcePath(event.target.value);
+                        setUpdateSourceError("");
                         setSaveError("");
                       }}
+                      onBlur={() => setUpdateSourceError(validateUpdateSourcePath(updateSourcePath))}
                       placeholder="/ruta/compartida/directorio-publicado.json"
-                      aria-describedby="settings-update-source-path-hint"
+                      aria-invalid={Boolean(updateSourceError)}
+                      aria-describedby={updateSourceError
+                        ? "settings-update-source-path-hint settings-update-source-path-error"
+                        : "settings-update-source-path-hint"}
                       className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 shadow-xs outline-hidden transition focus-visible:border-scs-blue focus-visible:ring-2 focus-visible:ring-scs-blue/20"
                     />
                     <button
                       type="button"
                       onClick={() => void handleBrowseUpdateSource()}
-                      disabled={isBrowsingUpdateSource || isSaving || isResettingPaths}
-                      aria-label="Seleccionar archivo de actualizaciones"
+                      disabled={isBrowsingAny || isSaving || isResettingPaths}
                       aria-busy={isBrowsingUpdateSource}
                       className="focus-ring shrink-0 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      {isBrowsingUpdateSource ? "…" : "Examinar"}
+                      {isBrowsingUpdateSource ? "Examinando…" : <>Examinar<span className="sr-only"> archivo de actualizaciones</span></>}
                     </button>
                   </div>
                   <p id="settings-update-source-path-hint" className="mt-2 text-xs text-slate-500">
-                    Opcional. Ruta absoluta a un archivo `.json` publicado fuera de la carpeta de copias de seguridad. Déjalo vacío para no buscar actualizaciones.
+                    Opcional. Ruta absoluta a un archivo .json publicado fuera de la carpeta de copias de seguridad. Déjalo vacío para no buscar actualizaciones.
                   </p>
+                  {updateSourceError ? (
+                    <p id="settings-update-source-path-error" role="alert" className="mt-1 text-sm text-rose-700">{updateSourceError}</p>
+                  ) : null}
+                  {lastCheck ? (
+                    <p role="status" className="mt-2 text-xs text-slate-600">
+                      Última comprobación {new Date(lastCheck.at).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}: {checkStatusText(lastCheck.result)}
+                    </p>
+                  ) : null}
                 </div>
               </div>
             </details>

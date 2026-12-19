@@ -5,19 +5,36 @@ export type DirectoryUpdateCheck =
   | { status: "not-configured" }
   | { status: "unavailable"; message: string }
   | { status: "up-to-date"; release: string }
+  | { status: "deferred"; release: string }
+  | { status: "skipped"; release: string }
   | { status: "available"; release: string };
-
-// Tauri-only: directory updates have no Electron counterpart.
-export const checkDirectoryUpdate = (): Promise<DirectoryUpdateCheck> =>
-  invoke<DirectoryUpdateCheck>("check_directory_update");
 
 export interface DirectoryUpdatePreview {
   release: string;
   preview: JsonImportPreview;
 }
 
+// The backend only stages a contacts or combined dataset, so a confirmed
+// directory update always reloads from one of these.
+export type DirectoryUpdateResult = Extract<JsonFileImportResult, { kind: "contacts-import" | "combined-import" }>;
+
+// Tauri-only: directory updates have no Electron counterpart.
+export const checkDirectoryUpdate = (): Promise<DirectoryUpdateCheck> =>
+  invoke<DirectoryUpdateCheck>("check_directory_update");
+
 export const previewDirectoryUpdate = (): Promise<DirectoryUpdatePreview> =>
   invoke<DirectoryUpdatePreview>("preview_directory_update");
 
-export const confirmDirectoryUpdate = (release: string, importToken: string): Promise<JsonFileImportResult> =>
-  invoke<JsonFileImportResult>("confirm_directory_update", { release, importToken });
+export const confirmDirectoryUpdate = (release: string, importToken: string): Promise<DirectoryUpdateResult> =>
+  invoke<DirectoryUpdateResult>("confirm_directory_update", { release, importToken });
+
+export const cancelDirectoryUpdate = (importToken: string): Promise<void> =>
+  invoke<void>("cancel_directory_update", { importToken });
+
+/** Hides `release` until `untilMs` (unix milliseconds), across restarts. */
+export const deferDirectoryUpdate = (release: string, untilMs: number): Promise<void> =>
+  invoke<void>("defer_directory_update", { release, untilMs });
+
+/** Stops offering `release` until a different one is published. */
+export const skipDirectoryUpdate = (release: string): Promise<void> =>
+  invoke<void>("skip_directory_update", { release });
