@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0] - 2026-12-19
+
+### Added
+
+- Detect published directory releases from a configured JSON file at startup, every 12 hours and after resume, and offer to review, defer, skip or apply them through the existing JSON import preview with a backup before writing (Tauri).
+- Add an update source path setting with inline validation and a last-check status line.
+
 ## [0.9.0] - 2026-12-19
 
 ### Added

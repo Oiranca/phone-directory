@@ -208,6 +208,37 @@ describe('ConfirmDialog', () => {
     expect(screen.getByRole('status')).toHaveFocus();
   });
 
+  const busyThenIdle = (extra: Record<string, unknown> = {}) => {
+    const busy = (
+      <ConfirmDialog
+        {...defaultProps}
+        confirmDisabled={true}
+        cancelDisabled={true}
+        busyMessage="Importando el archivo JSON…"
+        {...extra}
+      />
+    );
+    const { rerender } = render(busy);
+    expect(screen.getByRole('status')).toHaveFocus();
+    rerender(<ConfirmDialog {...defaultProps} {...extra} />);
+  };
+
+  it('moves focus to Cancel when the busy status unmounts and the dialog stays open', () => {
+    busyThenIdle();
+    expect(document.body).not.toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toHaveFocus();
+  });
+
+  it('moves focus to Confirm on recovery when the dialog asks for it', () => {
+    busyThenIdle({ focusOnRecover: 'confirm' });
+    expect(screen.getByRole('button', { name: 'Confirmar' })).toHaveFocus();
+  });
+
+  it('falls back to the enabled button when the preferred one is still disabled', () => {
+    busyThenIdle({ focusOnRecover: 'confirm', confirmDisabled: true });
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toHaveFocus();
+  });
+
   it('restores focus to the trigger element when the dialog is closed via Cancel', () => {
     function Wrapper() {
       const [isOpen, setIsOpen] = useState(false);

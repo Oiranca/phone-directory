@@ -1,10 +1,13 @@
-import { ChangeEvent, useEffect, useState } from "react";
+import { ChangeEvent, useEffect, useRef, useState } from "react";
 import { LoadingStatus } from "../components/feedback/LoadingStatus";
 import { StatusBanner } from "../components/feedback/StatusBanner";
 import { useToast } from "../components/feedback/ToastRegion";
 import { DataManagementSection } from "../components/settings/DataManagementSection";
 import { useAppStore } from "../store/useAppStore";
+import { useDirectoryUpdateStatus } from "../store/useDirectoryUpdateStatus";
+import { clearSkippedDirectoryUpdate, type DirectoryUpdateCheck } from "../services/directory-update-api";
 import { toCompactToastMessage } from "../utils/toastMessage";
+import { updateSourceRejection, validateUpdateSourcePath } from "../utils/updateSourcePath";
 
 const clampInteger = (value: string, minimum: number, maximum: number) => {
   const parsed = Math.trunc(Number(value));
@@ -16,6 +19,17 @@ const clampInteger = (value: string, minimum: number, maximum: number) => {
   return Math.min(maximum, Math.max(minimum, parsed));
 };
 
+const checkStatusText = (result: DirectoryUpdateCheck) => {
+  switch (result.status) {
+    case "not-configured": return "no hay un archivo de actualizaciones configurado.";
+    case "unavailable": return "no se pudo leer el archivo de actualizaciones.";
+    case "up-to-date": return "el directorio está al día.";
+    case "available": return "hay una actualización disponible.";
+    case "deferred": return "actualización pospuesta; volveremos a avisarte en unas 12 horas.";
+    case "skipped": return "versión omitida.";
+  }
+};
+
 export const SettingsPage = () => {
   const { settings, setSettings, ensureBootstrapLoaded } = useAppStore();
   const { pushToast } = useToast();
@@ -23,6 +37,16 @@ export const SettingsPage = () => {
   const [hasEditorDraft, setHasEditorDraft] = useState(false);
   const [dataFilePath, setDataFilePath] = useState("");
   const [backupDirectoryPath, setBackupDirectoryPath] = useState("");
+  const [updateSourcePath, setUpdateSourcePath] = useState("");
+  const [isBrowsingUpdateSource, setIsBrowsingUpdateSource] = useState(false);
+  // The client-side check and the backend's rejection are separate so that
+  // leaving the field cannot clear a rejection the user has not yet fixed.
+  const [updateSourceError, setUpdateSourceError] = useState("");
+  const [updateSourceRejected, setUpdateSourceRejected] = useState("");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [sourceFocusRequest, setSourceFocusRequest] = useState(0);
+  const sourceInputRef = useRef<HTMLInputElement>(null);
+  const lastCheck = useDirectoryUpdateStatus((state) => state.lastCheck);
   const [managedDefaults, setManagedDefaults] = useState<null | {
     dataFilePath: string;
     backupDirectoryPath: string;
@@ -42,6 +66,11 @@ export const SettingsPage = () => {
     void ensureBootstrapLoaded();
   }, [ensureBootstrapLoaded]);
 
+  // A bad source inside the collapsed "Avanzado" section must be seen and reachable.
+  useEffect(() => {
+    if (sourceFocusRequest > 0) sourceInputRef.current?.focus();
+  }, [sourceFocusRequest]);
+
   useEffect(() => {
     if (!settings) {
       return;
@@ -51,6 +80,9 @@ export const SettingsPage = () => {
     setHasEditorDraft(false);
     setDataFilePath(settings.dataFilePath);
     setBackupDirectoryPath(settings.backupDirectoryPath);
+    setUpdateSourcePath(settings.updateSourcePath ?? "");
+    setUpdateSourceError("");
+    setUpdateSourceRejected("");
     setAutoBackupEnabled(settings.ui.autoBackup.enabled);
     setAutoBackupTrigger(settings.ui.autoBackup.trigger);
     setAutoBackupIntervalHours(String(settings.ui.autoBackup.intervalHours));
@@ -90,6 +122,8 @@ export const SettingsPage = () => {
     return <LoadingStatus message="Cargando configuración…" className="rounded-3xl bg-white p-6 shadow-panel" busy />;
   }
 
+  const shownSourceError = updateSourceError || updateSourceRejected;
+  const isBrowsingAny = isBrowsingDataFile || isBrowsingBackupDir || isBrowsingUpdateSource;
   const retentionCount = Number(autoBackupRetentionCount);
   const retentionError = Number.isInteger(retentionCount) && retentionCount >= 1 && retentionCount <= 5
     ? ""
@@ -98,6 +132,7 @@ export const SettingsPage = () => {
     (hasEditorDraft && editorName !== settings.editorName) ||
     dataFilePath !== settings.dataFilePath ||
     backupDirectoryPath !== settings.backupDirectoryPath ||
+    updateSourcePath !== (settings.updateSourcePath ?? "") ||
     autoBackupEnabled !== settings.ui.autoBackup.enabled ||
     autoBackupTrigger !== settings.ui.autoBackup.trigger ||
     autoBackupIntervalHours !== String(settings.ui.autoBackup.intervalHours) ||
@@ -130,6 +165,9 @@ export const SettingsPage = () => {
     setHasEditorDraft(false);
     setDataFilePath(settings.dataFilePath);
     setBackupDirectoryPath(settings.backupDirectoryPath);
+    setUpdateSourcePath(settings.updateSourcePath ?? "");
+    setUpdateSourceError("");
+    setUpdateSourceRejected("");
     setAutoBackupEnabled(settings.ui.autoBackup.enabled);
     setAutoBackupTrigger(settings.ui.autoBackup.trigger);
     setAutoBackupIntervalHours(String(settings.ui.autoBackup.intervalHours));
@@ -172,6 +210,24 @@ export const SettingsPage = () => {
     }
   };
 
+  const handleBrowseUpdateSource = async () => {
+    setIsBrowsingUpdateSource(true);
+    try {
+      const picked = await window.hospitalDirectory.browseForPath("dataFile");
+      if (picked) {
+        setUpdateSourcePath(picked);
+        setUpdateSourceError(validateUpdateSourcePath(picked));
+        setSaveError("");
+      }
+    } catch (error) {
+      const message = toCompactToastMessage(error, "No se pudo abrir el selector de archivo.");
+      setSaveError(message);
+      pushToast({ type: "error", message });
+    } finally {
+      setIsBrowsingUpdateSource(false);
+    }
+  };
+
   const handleResetPathsToDefaults = async () => {
     setIsResettingPaths(true);
 
@@ -200,13 +256,36 @@ export const SettingsPage = () => {
     }
   };
 
+  const handleReviewSkipped = async () => {
+    try {
+      await clearSkippedDirectoryUpdate();
+      useDirectoryUpdateStatus.getState().checkNow();
+    } catch (error) {
+      pushToast({ type: "error", message: toCompactToastMessage(error, "No se pudo volver a ofrecer la actualización.") });
+    }
+  };
+
+  const revealUpdateSource = () => {
+    setAdvancedOpen(true);
+    setSourceFocusRequest((request) => request + 1);
+  };
+
   const handleSave = async () => {
     if (!isDirty || retentionError) {
       return;
     }
 
+    const sourceChanged = updateSourcePath.trim() !== (settings.updateSourcePath ?? "");
+    const sourceError = validateUpdateSourcePath(updateSourcePath);
+    setUpdateSourceError(sourceError);
+    if (sourceError) {
+      revealUpdateSource();
+      return;
+    }
+
     setIsSaving(true);
     setSaveError("");
+    setUpdateSourceRejected("");
 
     const normalizedAutoBackupSettings = {
       enabled: autoBackupEnabled,
@@ -221,6 +300,8 @@ export const SettingsPage = () => {
         editorName,
         dataFilePath,
         backupDirectoryPath,
+        // Sent only when it changed: "" clears a saved source, an absent key keeps it.
+        ...(sourceChanged ? { updateSourcePath: updateSourcePath.trim() } : {}),
         ui: {
           // The "Mostrar inactivos al iniciar" UI toggle was removed
           // along with the Inactivo feature. showInactiveByDefault is left as
@@ -235,9 +316,17 @@ export const SettingsPage = () => {
         type: "success",
         message: "Configuración guardada."
       });
+      if (sourceChanged) {
+        useDirectoryUpdateStatus.getState().checkNow();
+      }
     } catch (error) {
-      const message = toCompactToastMessage(error, "No se pudo guardar la configuración.");
-      setSaveError(message);
+      const sourceRejection = updateSourceRejection(error);
+      if (sourceRejection) {
+        setUpdateSourceRejected(sourceRejection);
+        revealUpdateSource();
+      } else {
+        setSaveError(toCompactToastMessage(error, "No se pudo guardar la configuración."));
+      }
     } finally {
       setIsSaving(false);
     }
@@ -391,7 +480,11 @@ export const SettingsPage = () => {
                 they are folded away behind a collapsed "Avanzado" disclosure rather
                 than shown prominently. The underlying settings values are untouched
                 — this only hides the editing UI, it never resets or clears them. */}
-            <details className="rounded-2xl border border-slate-200 bg-white">
+            <details
+              open={advancedOpen}
+              onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+              className="rounded-2xl border border-slate-200 bg-white"
+            >
               <summary className="focus-ring cursor-pointer select-none rounded-2xl px-4 py-3 text-sm font-semibold text-slate-700">
                 Avanzado
               </summary>
@@ -411,7 +504,7 @@ export const SettingsPage = () => {
                     <button
                       type="button"
                       onClick={() => void handleBrowseDataFile()}
-                      disabled={isBrowsingDataFile || isBrowsingBackupDir || isSaving || isResettingPaths}
+                      disabled={isBrowsingAny || isSaving || isResettingPaths}
                       aria-label={isBrowsingDataFile ? "Examinando archivos…" : "Seleccionar archivo de datos"}
                       aria-busy={isBrowsingDataFile}
                       className="focus-ring shrink-0 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
@@ -439,17 +532,74 @@ export const SettingsPage = () => {
                     <button
                       type="button"
                       onClick={() => void handleBrowseBackupDir()}
-                      disabled={isBrowsingDataFile || isBrowsingBackupDir || isSaving || isResettingPaths}
+                      disabled={isBrowsingAny || isSaving || isResettingPaths}
                       aria-label="Seleccionar carpeta de copias de seguridad"
                       aria-busy={isBrowsingBackupDir}
                       className="focus-ring shrink-0 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      {isBrowsingBackupDir ? "…" : "Examinar"}
+                      {isBrowsingBackupDir ? "Examinando…" : "Examinar"}
                     </button>
                   </div>
                   <p id="settings-backup-directory-path-hint" className="mt-2 text-xs text-slate-500">
                     Debe ser una ruta absoluta. La carpeta debe existir y permitir lectura y escritura para crear copias de seguridad.
                   </p>
+                </div>
+
+                <div>
+                  <label htmlFor="settings-update-source-path" className="block text-sm font-semibold text-slate-700">Archivo de actualizaciones del directorio</label>
+                  <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                    <input
+                      id="settings-update-source-path"
+                      ref={sourceInputRef}
+                      type="text"
+                      value={updateSourcePath}
+                      onChange={(event) => {
+                        setUpdateSourcePath(event.target.value);
+                        setUpdateSourceError("");
+                        setUpdateSourceRejected("");
+                        setSaveError("");
+                      }}
+                      onBlur={() => setUpdateSourceError(validateUpdateSourcePath(updateSourcePath))}
+                      placeholder="/ruta/compartida/directorio-publicado.json"
+                      aria-invalid={Boolean(shownSourceError)}
+                      aria-describedby={shownSourceError
+                        ? "settings-update-source-path-hint settings-update-source-path-error"
+                        : "settings-update-source-path-hint"}
+                      className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 shadow-xs outline-hidden transition focus-visible:border-scs-blue focus-visible:ring-2 focus-visible:ring-scs-blue/20"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleBrowseUpdateSource()}
+                      disabled={isBrowsingAny || isSaving || isResettingPaths}
+                      aria-busy={isBrowsingUpdateSource}
+                      className="focus-ring shrink-0 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {isBrowsingUpdateSource ? "Examinando…" : <>Examinar<span className="sr-only"> archivo de actualizaciones</span></>}
+                    </button>
+                  </div>
+                  <p id="settings-update-source-path-hint" className="mt-2 text-xs text-slate-500">
+                    Opcional. Ruta absoluta a un archivo .json publicado fuera de la carpeta de copias de seguridad. Déjalo vacío para no buscar actualizaciones.
+                  </p>
+                  {/* The slot keeps its height so an error does not shift the content below. */}
+                  <div className="mt-1 min-h-5">
+                    {shownSourceError ? (
+                      <p id="settings-update-source-path-error" role="alert" className="text-sm text-rose-700">{shownSourceError}</p>
+                    ) : null}
+                  </div>
+                  {lastCheck ? (
+                    <p role="status" className="mt-2 text-xs text-slate-600">
+                      Última comprobación {new Date(lastCheck.at).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}: {checkStatusText(lastCheck.result)}
+                    </p>
+                  ) : null}
+                  {lastCheck?.result.status === "skipped" ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleReviewSkipped()}
+                      className="focus-ring mt-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      Revisar ahora
+                    </button>
+                  ) : null}
                 </div>
               </div>
             </details>

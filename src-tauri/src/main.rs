@@ -12,6 +12,7 @@ mod audit_log;
 mod backups;
 #[allow(dead_code)]
 mod beepers;
+mod directory_update;
 mod imessage_import;
 mod json_import;
 
@@ -171,8 +172,11 @@ fn save_settings_at_paths(paths: &ManagedPaths, settings: &serde_json::Value) ->
     let (current_data_path, current_backup_path, _) = contacts_settings::configured_paths(&paths).map_err(|error| error.to_string())?;
     let persisted = current.as_object_mut().ok_or_else(|| "settings must be an object".to_owned())?;
 
-    for key in ["editorName", "dataFilePath", "backupDirectoryPath", "ui", "lastImportedAt"] {
+    for key in ["editorName", "dataFilePath", "backupDirectoryPath", "ui", "lastImportedAt", "updateSourcePath"] {
         match editable.get(key) {
+            Some(value) if key == "updateSourcePath" && value.as_str().is_some_and(|path| path.trim().is_empty()) => {
+                persisted.remove(key);
+            }
             Some(value) => { persisted.insert(key.to_owned(), value.clone()); }
             None if key == "lastImportedAt" => { persisted.remove(key); }
             None => {}
@@ -188,6 +192,9 @@ fn save_settings_at_paths(paths: &ManagedPaths, settings: &serde_json::Value) ->
         (Ok(data_path), Ok(settings_path)) if data_path == settings_path
     ) {
         return Err("data file path cannot be the settings file".to_owned());
+    }
+    if let Some(source) = persisted.get("updateSourcePath").and_then(serde_json::Value::as_str) {
+        directory_update::validate_source_path(Path::new(source.trim()), &backup_path)?;
     }
     persisted.insert("managedPaths".to_owned(), serde_json::json!({
         "dataFilePath": data_path == paths.contacts_file_path,
@@ -1037,6 +1044,58 @@ where
     Ok(())
 }
 
+#[tauri::command(async)]
+fn check_directory_update(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    directory_update::check_release(&current_managed_paths(&app)?)
+}
+
+#[tauri::command(async)]
+fn preview_directory_update(
+    app: tauri::AppHandle,
+    pending: State<'_, json_import::PendingJsonImports>,
+    audit_log: State<'_, Mutex<audit_log::AuditLog>>,
+    edit_count: State<'_, EditCount>,
+) -> Result<serde_json::Value, String> {
+    let paths = current_managed_paths(&app)?;
+    let flow = directory_update::JsonImportAdapter { paths: &paths, pending: &pending, audit_log: &audit_log, edit_count: &edit_count };
+    directory_update::preview_release(&paths, &flow)
+}
+
+#[tauri::command(async)]
+fn confirm_directory_update(
+    app: tauri::AppHandle,
+    release: String,
+    import_token: String,
+    pending: State<'_, json_import::PendingJsonImports>,
+    audit_log: State<'_, Mutex<audit_log::AuditLog>>,
+    write_lock: State<'_, ContactWriteLock>,
+    edit_count: State<'_, EditCount>,
+) -> Result<serde_json::Value, String> {
+    let paths = current_managed_paths(&app)?;
+    let flow = directory_update::JsonImportAdapter { paths: &paths, pending: &pending, audit_log: &audit_log, edit_count: &edit_count };
+    directory_update::apply_release(&paths, &write_lock.0, &flow, &release, &import_token)
+}
+
+#[tauri::command]
+fn cancel_directory_update(import_token: String, pending: State<'_, json_import::PendingJsonImports>) {
+    json_import::cancel_json_import(&pending, &import_token);
+}
+
+#[tauri::command(async)]
+fn defer_directory_update(app: tauri::AppHandle, release: String, until_ms: u64, write_lock: State<'_, ContactWriteLock>) -> Result<(), String> {
+    directory_update::defer_release(&current_managed_paths(&app)?, &write_lock.0, &release, until_ms)
+}
+
+#[tauri::command(async)]
+fn clear_skipped_directory_update(app: tauri::AppHandle, write_lock: State<'_, ContactWriteLock>) -> Result<(), String> {
+    directory_update::clear_skipped(&current_managed_paths(&app)?, &write_lock.0)
+}
+
+#[tauri::command(async)]
+fn skip_directory_update(app: tauri::AppHandle, release: String, write_lock: State<'_, ContactWriteLock>) -> Result<(), String> {
+    directory_update::skip_release(&current_managed_paths(&app)?, &write_lock.0, &release)
+}
+
 #[tauri::command]
 fn start_auto_backup(app: tauri::AppHandle, started: State<'_, Mutex<bool>>) -> Result<(), String> {
     start_auto_backup_once(&started, || run_auto_backup(app))?;
@@ -1108,6 +1167,13 @@ fn main() {
             reset_dataset,
             recover_audit_log,
             start_auto_backup,
+            check_directory_update,
+            preview_directory_update,
+            confirm_directory_update,
+            cancel_directory_update,
+            defer_directory_update,
+            skip_directory_update,
+            clear_skipped_directory_update,
             pick_and_import_dataset,
             confirm_json_import,
             cancel_json_import,
