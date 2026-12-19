@@ -389,7 +389,7 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
   return (
     <section
       aria-label="Vista previa de importación"
-      className="mt-6 rounded-3xl border border-emerald-200 bg-emerald-50/60 p-5"
+      className="mt-6 rounded-3xl border border-emerald-200 bg-emerald-50/60 p-5 [&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_select]:scroll-mb-28 [&_summary]:scroll-mb-28"
     >
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -543,24 +543,39 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
         </div>
       )}
 
-      {/* Review summary: the three numbers the operator decides on, in plain
-          words, taken straight from the preview. */}
+      {/* Review summary: the four numbers the operator decides on, in plain
+          words, straight from the preview. Together with the rejected rows they
+          account for the rows read. */}
       <div
         role="group"
         aria-label="Resumen de la revisión"
-        className="mt-5 grid gap-3 sm:grid-cols-3"
+        aria-busy={isRecomputingCounts}
+        className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
       >
         <div className="rounded-2xl border border-emerald-200 bg-white p-4">
-          <p className="text-sm font-semibold text-emerald-900">Registros nuevos</p>
-          <p className="mt-2 text-3xl font-semibold text-emerald-950">{preview.createdCount}</p>
+          <p className="text-sm font-semibold text-emerald-900">Registros nuevos (se añaden)</p>
+          <p className={`mt-2 text-3xl font-semibold text-emerald-950${isRecomputingCounts ? " opacity-60" : ""}`}>{preview.createdCount}</p>
         </div>
         <div className="rounded-2xl border border-emerald-200 bg-white p-4">
-          <p className="text-sm font-semibold text-emerald-900">Repetidos que se ignorarán</p>
-          <p className="mt-2 text-3xl font-semibold text-emerald-950">{unchangedCount}</p>
+          <p className="text-sm font-semibold text-emerald-900">Actualizaciones (se modifican)</p>
+          <p className={`mt-2 text-3xl font-semibold text-emerald-950${isRecomputingCounts ? " opacity-60" : ""}`}>{preview.updatedCount}</p>
         </div>
         <div className="rounded-2xl border border-emerald-200 bg-white p-4">
-          <p className="text-sm font-semibold text-emerald-900">Filas dudosas o rechazadas</p>
-          <p className="mt-2 text-3xl font-semibold text-emerald-950">{preview.invalidRowCount}</p>
+          <p className="text-sm font-semibold text-emerald-900">Sin cambios (se omiten)</p>
+          <p className={`mt-2 text-3xl font-semibold text-emerald-950${isRecomputingCounts ? " opacity-60" : ""}`}>{unchangedCount}</p>
+        </div>
+        <div
+          className={[
+            "rounded-2xl border p-4",
+            !hasRejectedRows
+              ? "border-emerald-200 bg-white text-emerald-950"
+              : hasImportableContent
+                ? "border-amber-200 bg-amber-50 text-amber-900"
+                : "border-red-200 bg-red-50 text-red-800"
+          ].join(" ")}
+        >
+          <p className="text-sm font-semibold">Filas rechazadas (no se importan)</p>
+          <p className={`mt-2 text-3xl font-semibold${isRecomputingCounts ? " opacity-60" : ""}`}>{preview.invalidRowCount}</p>
         </div>
       </div>
 

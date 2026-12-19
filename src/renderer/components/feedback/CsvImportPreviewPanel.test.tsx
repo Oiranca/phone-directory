@@ -63,13 +63,36 @@ afterEach(() => {
 });
 
 describe("CsvImportPreviewPanel", () => {
-  it("summarises the review as new, repeated-and-ignored and rejected rows from the preview", () => {
-    renderPanel({ ...basePreview, validRowCount: 6, createdCount: 4, unchangedCount: 2, invalidRowCount: 3 });
+  it("summarises the review as new, updated, unchanged and rejected rows from the preview", () => {
+    renderPanel({ ...basePreview, validRowCount: 7, createdCount: 4, updatedCount: 1, unchangedCount: 2, invalidRowCount: 3 });
 
     const summary = screen.getByRole("group", { name: "Resumen de la revisión" });
-    expect(within(summary).getByText("Registros nuevos").parentElement).toHaveTextContent("4");
-    expect(within(summary).getByText("Repetidos que se ignorarán").parentElement).toHaveTextContent("2");
-    expect(within(summary).getByText("Filas dudosas o rechazadas").parentElement).toHaveTextContent("3");
+    expect(within(summary).getByText("Registros nuevos (se añaden)").parentElement).toHaveTextContent("4");
+    expect(within(summary).getByText("Actualizaciones (se modifican)").parentElement).toHaveTextContent("1");
+    expect(within(summary).getByText("Sin cambios (se omiten)").parentElement).toHaveTextContent("2");
+    expect(within(summary).getByText("Filas rechazadas (no se importan)").parentElement).toHaveTextContent("3");
+  });
+
+  it("marks the rejected card amber when valid rows remain and red when nothing can be imported", () => {
+    const { rerender } = renderPanel({ ...basePreview, validRowCount: 7, invalidRowCount: 3 });
+    const card = () => screen.getByText("Filas rechazadas (no se importan)").parentElement!;
+
+    expect(card()).toHaveClass("bg-amber-50");
+
+    rerender(
+      <CsvImportPreviewPanel isImporting={false} isMutating={false} onConfirm={vi.fn()} onPoliciesChange={vi.fn()} onClose={vi.fn()}
+        preview={{ ...basePreview, validRowCount: 0, invalidRowCount: 3 }} />
+    );
+
+    expect(card()).toHaveClass("bg-red-50");
+  });
+
+  it("gives the review summary the same busy state as the counts while they are recomputed", () => {
+    renderPanel({ ...basePreview, validRowCount: 1, createdCount: 1 }, { isRecomputingCounts: true });
+
+    const summary = screen.getByRole("group", { name: "Resumen de la revisión" });
+    expect(summary).toHaveAttribute("aria-busy", "true");
+    expect(within(summary).getByText("Registros nuevos (se añaden)").nextElementSibling).toHaveClass("opacity-60");
   });
 
   it("states that an automatic backup is made before importing", () => {
