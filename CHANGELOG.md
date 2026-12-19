@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.17.0] - 2026-12-19
+
+### Security
+
+- Update the Rust dependencies flagged by `cargo audit`: `serde_json` 1.0.157, `url` 2.5.9, `cookie` 0.18.4, and the yanked `serde` family and `pin-project-lite`, so the Rust audit reports no vulnerabilities and no yanked crates.
+
 ## [0.16.0] - 2026-12-19
 
 ### Removed
