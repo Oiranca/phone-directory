@@ -67,16 +67,17 @@ impl CsvText {
         (fields, self.first_error(raw.errors))
     }
 
-    /// The header and every non-blank data row. A row whose column count
-    /// differs from the header is an error for the whole file.
+    /// The first physical row as the header, as Papa Parse reads it, and every
+    /// non-blank row after it. A row whose column count differs from the
+    /// header is an error for the whole file.
     pub(crate) fn records(&self) -> Result<CsvRecords, CsvError> {
         let raw = parse_rows(&self.characters, self.delimiter, self.newline, None);
         if let Some(error) = self.first_error(raw.errors) {
             return Err(error);
         }
-        let mut rows = raw.rows.iter().filter(|row| !is_blank(row)).map(|row| clean_row(row));
-        let header = rows.next().unwrap_or_default();
-        let rows: Vec<Vec<String>> = rows.collect();
+        let mut physical_rows = raw.rows.iter();
+        let header = physical_rows.next().map(|row| clean_row(row)).unwrap_or_default();
+        let rows: Vec<Vec<String>> = physical_rows.filter(|row| !is_blank(row)).map(|row| clean_row(row)).collect();
         match rows.iter().find(|row| row.len() != header.len()) {
             Some(row) => Err(CsvError::FieldCount { expected: header.len(), parsed: row.len() }),
             None => Ok(CsvRecords { header, rows }),
@@ -336,6 +337,18 @@ mod tests {
         let (_, rows) = records("type,displayName,tags\nperson,Ana,uci|planta|noche\nperson,Luis,uci\n").unwrap();
 
         assert_eq!(rows[0], row(&["person", "Ana", "uci|planta|noche"]));
+    }
+
+    #[test]
+    fn reads_pipe_separated_rows() {
+        assert_eq!(records("type|displayName\nperson|Ana\n").unwrap().1, vec![row(&["person", "Ana"])]);
+    }
+
+    #[test]
+    fn takes_the_first_physical_row_as_the_header_even_when_it_is_blank() {
+        // As Papa Parse does: the blank line is the header, so the rows below do not fit it.
+        assert_eq!(records("\ntype,displayName\nperson,Ana\n").unwrap_err(), CsvError::FieldCount { expected: 1, parsed: 2 });
+        assert_eq!(CsvText::new("\ntype,displayName\nperson,Ana\n").header().0, Vec::<String>::new());
     }
 
     #[test]
