@@ -679,44 +679,35 @@ describe("DirectoryPage", () => {
     expect(within(list).getByText("Admisión General · Jefe/a de Servicio")).toBeInTheDocument();
   });
 
-  it("shows a confidential primary phone number on the directory card with its badge", async () => {
+  it("shows the primary phone on the card and no privacy text when stored data still carries the removed flags", async () => {
     const contacts = structuredClone(defaultContacts);
     contacts.records[0]!.contactMethods.phones[0]!.confidential = true;
-    contacts.records[0]!.contactMethods.phones[0]!.noPatientSharing = false;
-
+    contacts.records[0]!.contactMethods.phones[0]!.noPatientSharing = true;
     window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
       contacts,
-      settings: {
-        editorName: "",
-        dataFilePath: "/tmp/data/contacts.json",
-        backupDirectoryPath: "/tmp/backups",
-        ui: { showInactiveByDefault: false }
-      }
+      settings: { editorName: "", dataFilePath: "/tmp/data/contacts.json", backupDirectoryPath: "/tmp/backups", ui: { showInactiveByDefault: false } }
     });
 
     renderPage();
 
-    expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Resultados de la agenda" });
+    const list = await screen.findByRole("list", { name: "Resultados de la agenda" });
     const row = within(list).getByRole("button", { name: /admisión general/i });
     expect(within(row).getByText("70005")).toBeInTheDocument();
-    expect(within(row).getByText("Confidencial")).toBeInTheDocument();
+    expect(within(row).queryByText(/Confidencial|No facilitar|Ver teléfono/)).not.toBeInTheDocument();
+    const detail = screen.getByRole("region", { name: "Detalle del registro seleccionado" });
+    expect(within(detail).getByText("70005")).toBeInTheDocument();
+    expect(within(detail).queryByText(/Confidencial|No facilitar/)).not.toBeInTheDocument();
   });
 
-  it("shows the confidential primary phone on the card when a public secondary number exists", async () => {
+  it("shows only the primary phone on the card when a secondary number exists", async () => {
     const contacts = structuredClone(defaultContacts);
     contacts.records[0]!.contactMethods.phones = [
-      { id: "ph-confidential", label: "Número 1", number: "70005", kind: "internal", isPrimary: true, confidential: true, noPatientSharing: false },
-      { id: "ph-public", label: "Número 2", number: "70006", kind: "internal", isPrimary: false, confidential: false, noPatientSharing: false }
+      { id: "ph-first", label: "Número 1", number: "70005", kind: "internal", isPrimary: true, noPatientSharing: true },
+      { id: "ph-second", label: "Número 2", number: "70006", kind: "internal", isPrimary: false }
     ];
     window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
       contacts,
-      settings: {
-        editorName: "",
-        dataFilePath: "/tmp/data/contacts.json",
-        backupDirectoryPath: "/tmp/backups",
-        ui: { showInactiveByDefault: false }
-      }
+      settings: { editorName: "", dataFilePath: "/tmp/data/contacts.json", backupDirectoryPath: "/tmp/backups", ui: { showInactiveByDefault: false } }
     });
 
     renderPage();
@@ -725,31 +716,25 @@ describe("DirectoryPage", () => {
     const row = within(list).getByRole("button", { name: /admisión general/i });
     expect(await within(row).findByText("70005")).toBeInTheDocument();
     expect(within(row).queryByText("70006")).not.toBeInTheDocument();
-    expect(within(row).getByText("Confidencial")).toBeInTheDocument();
   });
 
-  it("marks only the confidential phone in the detail panel when a record has two phones", async () => {
+  it("lists every phone of the record in the detail panel with only the Principal badge", async () => {
     const contacts = structuredClone(defaultContacts);
     contacts.records[0]!.contactMethods.phones = [
-      { id: "ph-public", label: "Número 1", number: "70006", kind: "internal", isPrimary: true, confidential: false, noPatientSharing: false },
-      { id: "ph-confidential", label: "Número 2", number: "70005", kind: "internal", isPrimary: false, confidential: true, noPatientSharing: false }
+      { id: "ph-public", label: "Número 1", number: "70006", kind: "internal", isPrimary: true },
+      { id: "ph-legacy", label: "Número 2", number: "70005", kind: "internal", isPrimary: false, confidential: true, noPatientSharing: true }
     ];
     window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
       contacts,
-      settings: {
-        editorName: "",
-        dataFilePath: "/tmp/data/contacts.json",
-        backupDirectoryPath: "/tmp/backups",
-        ui: { showInactiveByDefault: false }
-      }
+      settings: { editorName: "", dataFilePath: "/tmp/data/contacts.json", backupDirectoryPath: "/tmp/backups", ui: { showInactiveByDefault: false } }
     });
 
     renderPage();
 
     const detail = await screen.findByRole("region", { name: "Detalle del registro seleccionado" });
-    expect(within(within(detail).getByTestId("contact-phone-ph-confidential")).getByText("Confidencial")).toBeInTheDocument();
-    expect(within(within(detail).getByTestId("contact-phone-ph-public")).queryByText("Confidencial")).not.toBeInTheDocument();
-    expect(within(detail).getAllByText("Confidencial")).toHaveLength(1);
+    expect(within(within(detail).getByTestId("contact-phone-ph-legacy")).getByText("70005")).toBeInTheDocument();
+    expect(within(detail).getAllByText("Principal")).toHaveLength(1);
+    expect(within(detail).queryByText(/Confidencial|No facilitar/)).not.toBeInTheDocument();
   });
 
   it("gives the scroll area room so the first, last and selected cards are not clipped", async () => {
@@ -771,30 +756,6 @@ describe("DirectoryPage", () => {
     for (const button of within(list).getAllByRole("button")) {
       expect(button).toHaveClass("scroll-my-2");
     }
-  });
-
-  it("shows a non-confidential primary phone number on the directory card", async () => {
-    const contacts = structuredClone(defaultContacts);
-    contacts.records[0]!.contactMethods.phones[0]!.confidential = false;
-    contacts.records[0]!.contactMethods.phones[0]!.noPatientSharing = false;
-
-    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
-      contacts,
-      settings: {
-        editorName: "",
-        dataFilePath: "/tmp/data/contacts.json",
-        backupDirectoryPath: "/tmp/backups",
-        ui: { showInactiveByDefault: false }
-      }
-    });
-
-    renderPage();
-
-    expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Resultados de la agenda" });
-    const row = within(list).getByRole("button", { name: /admisión general/i });
-    expect(within(row).getByText("70005")).toBeInTheDocument();
-    expect(within(row).queryByText("Confidencial")).not.toBeInTheDocument();
   });
 
   it("does not render a role line in the list card when organization.role is absent", async () => {
@@ -973,55 +934,6 @@ describe("DirectoryPage", () => {
     expect(within(detail).getByText("Enfermero/a")).toBeInTheDocument();
   });
 
-  it("names both advisory phone flags in the detail header", async () => {
-    const contacts = structuredClone(defaultContacts);
-    contacts.records[0]!.contactMethods.phones[0]!.confidential = true;
-
-    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
-      contacts,
-      settings: {
-        editorName: "",
-        dataFilePath: "/tmp/data/contacts.json",
-        backupDirectoryPath: "/tmp/backups",
-        ui: {
-          showInactiveByDefault: false
-        }
-      }
-    });
-
-    renderPage();
-
-    expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    expect(screen.getAllByText("Confidencial").length).toBeGreaterThan(0);
-    const detail = screen.getByRole("region", { name: "Detalle del registro seleccionado" });
-    expect(within(detail).getAllByText("No facilitar a pacientes").length).toBeGreaterThan(0);
-    expect(screen.queryByText("No pacientes")).not.toBeInTheDocument();
-    expect(screen.queryByText("Trata este registro como información de uso interno y confirma el contexto antes de compartirlo.")).not.toBeInTheDocument();
-    expect(screen.queryByText("Ubicación disponible")).not.toBeInTheDocument();
-  });
-
-  it("shows patient-sharing advice without labeling the phone confidential", async () => {
-    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
-      contacts: defaultContacts,
-      settings: {
-        editorName: "",
-        dataFilePath: "/tmp/data/contacts.json",
-        backupDirectoryPath: "/tmp/backups",
-        ui: { showInactiveByDefault: false }
-      }
-    });
-
-    renderPage();
-    const list = await screen.findByRole("list", { name: "Resultados de la agenda" });
-    const row = within(list).getByRole("button", { name: /admisión general/i });
-    expect(within(row).getByText("No facilitar a pacientes")).toBeInTheDocument();
-    expect(within(row).queryByText("Confidencial")).not.toBeInTheDocument();
-
-    const detail = screen.getByRole("region", { name: "Detalle del registro seleccionado" });
-    expect(within(detail).getAllByText("No facilitar a pacientes").length).toBeGreaterThan(0);
-    expect(within(detail).queryByText("Confidencial")).not.toBeInTheDocument();
-  });
-
   it("does not render the type pill in the detail view header", async () => {
     window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
       contacts: defaultContacts,
@@ -1038,31 +950,6 @@ describe("DirectoryPage", () => {
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
     const detail = screen.getByRole("region", { name: "Detalle del registro seleccionado" });
     // records[0].type is "service" -> label "Servicio" — the pill must be gone.
-    expect(within(detail).queryByText("Servicio")).not.toBeInTheDocument();
-  });
-
-  it("shows the Confidencial marker once in the detail panel, on the phone it describes", async () => {
-    const contacts = structuredClone(defaultContacts);
-    const phone = contacts.records[0]!.contactMethods.phones[0]!;
-    phone.confidential = true;
-
-    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
-      contacts,
-      settings: {
-        editorName: "",
-        dataFilePath: "/tmp/data/contacts.json",
-        backupDirectoryPath: "/tmp/backups",
-        ui: { showInactiveByDefault: false }
-      }
-    });
-
-    renderPage();
-
-    expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const detail = screen.getByRole("region", { name: "Detalle del registro seleccionado" });
-    const markers = within(detail).getAllByText("Confidencial");
-    expect(markers).toHaveLength(1);
-    expect(markers[0]!.closest(`[data-testid="contact-phone-${phone.id}"]`)).not.toBeNull();
     expect(within(detail).queryByText("Servicio")).not.toBeInTheDocument();
   });
 
@@ -1475,49 +1362,6 @@ describe("DirectoryPage", () => {
     expect(locationText.textContent).not.toMatch(/·\s*6\s*·/);
   });
 
-  it("limits result-card risk text to the visible phone while keeping detail warnings", async () => {
-    const contacts = structuredClone(defaultContacts);
-    contacts.records[0]!.contactMethods.phones = [
-      {
-        id: "primary-safe",
-        label: "Principal",
-        number: "70005",
-        kind: "internal",
-        isPrimary: true,
-        confidential: false,
-        noPatientSharing: false
-      },
-      {
-        id: "secondary-sensitive",
-        label: "Interno",
-        number: "70006",
-        kind: "internal",
-        isPrimary: false,
-        confidential: true,
-        noPatientSharing: true
-      }
-    ];
-
-    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
-      contacts,
-      settings: {
-        editorName: "",
-        dataFilePath: "/tmp/data/contacts.json",
-        backupDirectoryPath: "/tmp/backups",
-        ui: {
-          showInactiveByDefault: false
-        }
-      }
-    });
-
-    renderPage();
-
-    expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    expect(screen.queryByText("Número interno confidencial.")).not.toBeInTheDocument();
-    expect(screen.queryByText("No compartir con pacientes.")).not.toBeInTheDocument();
-    expect(screen.queryByText("No compartas este contacto con pacientes ni acompañantes.")).not.toBeInTheDocument();
-  });
-
   it("hides the entire Teléfonos section (heading, counter, empty-state copy) when a record has no phones", async () => {
     const contacts = structuredClone(defaultContacts);
     contacts.records[0]!.contactMethods.phones = [];
@@ -1563,12 +1407,10 @@ describe("DirectoryPage", () => {
     expect(selectedButton).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("renders record actions without visual ordinal or type markers and keeps flagged numbers in detail", async () => {
+  it("renders record actions without visual ordinal or type markers", async () => {
     const contacts = structuredClone(defaultContacts);
     contacts.records[0]!.location = { building: "Hospital General" };
-    contacts.records[0]!.contactMethods.phones[0]!.confidential = true;
-    contacts.records[0]!.contactMethods.phones[0]!.extension = "55102";
-
+    contacts.records[0]!.contactMethods.phones[0]!.noPatientSharing = true;
     window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
       contacts,
       settings: { editorName: "", dataFilePath: "/tmp/data/contacts.json", backupDirectoryPath: "/tmp/backups", ui: { showInactiveByDefault: false } }
@@ -1581,14 +1423,9 @@ describe("DirectoryPage", () => {
     expect(within(row).queryByLabelText("Resultado 1")).not.toBeInTheDocument();
     expect(within(row).queryByLabelText("Servicio")).not.toBeInTheDocument();
     expect(within(row).getByText("Admisión · Hospital General")).toBeInTheDocument();
-    expect(within(row).getByText("Ver teléfono en detalle")).toBeInTheDocument();
-    expect(within(row).getByText("Confidencial")).toBeInTheDocument();
-    expect(within(row).getByText("No facilitar a pacientes")).toBeInTheDocument();
-    expect(within(row).queryByText(contacts.records[0]!.contactMethods.phones[0]!.number)).not.toBeInTheDocument();
+    expect(within(row).getByText(contacts.records[0]!.contactMethods.phones[0]!.number)).toBeInTheDocument();
 
     const detail = screen.getByRole("region", { name: "Detalle del registro seleccionado" });
-    expect(within(detail).queryByText("Extensión 55102")).not.toBeInTheDocument();
-    expect(contacts.records[0]!.contactMethods.phones[0]!.extension).toBe("55102");
     expect(within(detail).queryByRole("button", { name: /Copiar contacto principal/ })).not.toBeInTheDocument();
     expect(within(detail).getByRole("link", { name: `Editar: ${contacts.records[0]!.displayName}` })).toBeInTheDocument();
   });
@@ -1596,7 +1433,6 @@ describe("DirectoryPage", () => {
   it("shows a short number on the result and selected-record detail", async () => {
     const contacts = structuredClone(defaultContacts);
     contacts.records[0]!.contactMethods.phones[0]!.extension = "55102";
-    contacts.records[0]!.contactMethods.phones[0]!.noPatientSharing = false;
     window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
       contacts,
       settings: { editorName: "", dataFilePath: "/tmp/data/contacts.json", backupDirectoryPath: "/tmp/backups", ui: { showInactiveByDefault: false } }
@@ -1606,9 +1442,42 @@ describe("DirectoryPage", () => {
 
     const list = await screen.findByRole("list", { name: "Resultados de la agenda" });
     const row = within(list).getByRole("button", { name: /admisión general/i });
-    expect(within(row).getByText("Corto: 55102")).toBeInTheDocument();
+    expect(within(row).getByText("55102")).toBeInTheDocument();
     const detail = screen.getByRole("region", { name: "Detalle del registro seleccionado" });
-    expect(within(detail).getByText("Número corto: 55102")).toBeInTheDocument();
+    expect(within(detail).getByText("55102")).toBeInTheDocument();
+    expect(screen.queryByText(/Corto/i)).not.toBeInTheDocument();
+  });
+
+  it("does not repeat in the detail panel an extension that is already listed as its own number", async () => {
+    const contacts = structuredClone(defaultContacts);
+    const [first] = contacts.records[0]!.contactMethods.phones;
+    first!.extension = "55102";
+    contacts.records[0]!.contactMethods.phones.push({
+      id: "ph-short", label: "Número 2", number: "55102", kind: "internal", isPrimary: false
+    });
+    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
+      contacts,
+      settings: { editorName: "", dataFilePath: "/tmp/data/contacts.json", backupDirectoryPath: "/tmp/backups", ui: { showInactiveByDefault: false } }
+    });
+
+    renderPage();
+
+    const detail = await screen.findByRole("region", { name: "Detalle del registro seleccionado" });
+    expect(within(detail).getAllByText("55102")).toHaveLength(1);
+  });
+
+  it("does not show a Corto or Largo stored label as a phone heading in the detail panel", async () => {
+    const contacts = structuredClone(defaultContacts);
+    contacts.records[0]!.contactMethods.phones[0]!.label = "Corto";
+    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
+      contacts,
+      settings: { editorName: "", dataFilePath: "/tmp/data/contacts.json", backupDirectoryPath: "/tmp/backups", ui: { showInactiveByDefault: false } }
+    });
+
+    renderPage();
+
+    const detail = await screen.findByRole("region", { name: "Detalle del registro seleccionado" });
+    expect(within(detail).queryByText(/^corto$/i)).not.toBeInTheDocument();
   });
 
   it("caps visible results to ten per page and exposes pagination", async () => {
@@ -2263,73 +2132,6 @@ describe("DirectoryPage", () => {
     expect(screen.queryByText("Correos electrónicos")).not.toBeInTheDocument();
     expect(screen.queryByText("0 disponibles")).not.toBeInTheDocument();
     expect(screen.queryByText("No hay correos registrados.")).not.toBeInTheDocument();
-  });
-
-  it("shows the confidential list-card flag immediately after marking a non-preferred phone confidential", async () => {
-    // Regression test: the badge previously only checked the single "preferred"
-    // (non-sensitive) phone returned by getPreferredResultPhone, so a record
-    // whose ONLY confidential phone is a secondary/non-preferred one never
-    // showed the badge — it looked stale even though the underlying record was
-    // already fully up to date (mirroring the real edit-and-save flow, where
-    // useContactForm calls setContacts(result.contacts) with a freshly built
-    // dataset, no remount or reload involved).
-    const contacts = structuredClone(defaultContacts);
-    contacts.records[0]!.contactMethods.phones = [
-      {
-        id: "primary-safe",
-        label: "Principal",
-        number: "70005",
-        kind: "internal",
-        isPrimary: true,
-        confidential: false,
-        noPatientSharing: false
-      },
-      {
-        id: "secondary-not-yet-confidential",
-        label: "Interno",
-        number: "70006",
-        kind: "internal",
-        isPrimary: false,
-        confidential: false,
-        noPatientSharing: false
-      }
-    ];
-
-    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
-      contacts,
-      settings: {
-        editorName: "",
-        dataFilePath: "/tmp/data/contacts.json",
-        backupDirectoryPath: "/tmp/backups",
-        ui: {
-          showInactiveByDefault: false
-        }
-      }
-    });
-
-    renderPage();
-
-    expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    expect(screen.queryByText("Confidencial")).not.toBeInTheDocument();
-
-    // Simulate the save flow's store update (useContactForm's submit handler
-    // calls setContacts(result.contacts) with the freshly saved dataset — no
-    // page reload, no remount). The edited phone is the SECONDARY (non-preferred)
-    // one, which getPreferredResultPhone would never surface as the displayed
-    // number — the badge must still reflect it.
-    const savedContacts = structuredClone(contacts);
-    savedContacts.records[0]!.contactMethods.phones[1]!.confidential = true;
-    useAppStore.getState().setContacts(savedContacts);
-
-    await waitFor(() => {
-      const list = screen.getByRole("list", { name: "Resultados de la agenda" });
-      const row = within(list).getByRole("button", { name: /admisión general/i });
-      expect(within(row).getByText("Confidencial")).toBeInTheDocument();
-    });
-
-    // The displayed number stays the safe/preferred one — only the aggregate
-    // warning badge should reflect the newly-confidential secondary phone.
-    expect(screen.getAllByText("70005").length).toBeGreaterThan(0);
   });
 
   describe("service modal from the Agenda service rail", () => {

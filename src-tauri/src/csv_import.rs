@@ -105,7 +105,7 @@ mod tests {
         assert_eq!(admission["displayName"], "Admisión de Urgencias");
         assert_eq!(admission["location"], serde_json::json!({ "building": "Hospital General", "floor": "Planta 0", "room": "Mostrador 2", "text": "Entrada principal de Urgencias" }));
         assert_eq!(admission["contactMethods"]["phones"][0]["extension"], "1234");
-        assert_eq!(admission["contactMethods"]["phones"][0]["noPatientSharing"], true);
+        assert!(admission["contactMethods"]["phones"][0].get("noPatientSharing").is_none());
         assert_eq!(admission["contactMethods"]["phones"][1]["kind"], "external");
         assert_eq!(admission["tags"], serde_json::json!(["urgencias", "admisión"]));
         let maria = &parsed.records[1];

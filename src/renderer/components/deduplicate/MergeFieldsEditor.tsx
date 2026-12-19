@@ -4,6 +4,7 @@ import type { ContactRecord, EditablePhoneContact } from "../../../shared/types/
 import { normalizePhoneForMergeDedup } from "../../../shared/utils/matching";
 import { recordTypeOptions } from "../../hooks/useContactForm";
 import { SelectField } from "../inputs/SelectField";
+import { withoutLegacyPhoneFlags } from "../../utils/phone-display";
 import { getVisiblePhoneLabel } from "../../utils/phoneLabel";
 
 export interface MergeFieldsDraft {
@@ -39,7 +40,7 @@ export function buildInitialMergeDraft(
   return {
     displayName: keepRecord.displayName,
     type: keepRecord.type,
-    phones: [...keepRecord.contactMethods.phones, ...extraPhones].map((phone) => ({ ...phone }))
+    phones: [...keepRecord.contactMethods.phones, ...extraPhones].map(withoutLegacyPhoneFlags)
   };
 }
 
@@ -135,7 +136,7 @@ export const MergeFieldsEditor = ({
   const addPhoneFromDiscard = (phone: EditablePhoneContact) => {
     onChange({
       ...draft,
-      phones: [...draft.phones, { ...phone, id: createDraftPhoneId() }]
+      phones: [...draft.phones, { ...withoutLegacyPhoneFlags(phone), id: createDraftPhoneId() }]
     });
   };
 

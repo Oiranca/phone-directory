@@ -3,10 +3,10 @@ import type { ContactRecord } from "../../../shared/types/contact";
 import {
   buildDisplayTitle,
   buildLocationTitleFallback,
-  getPhoneInlinePrivacyFlags,
   isComposedHealthCenterName,
   isDuplicateOfDisplayName
 } from "../../utils/directory-display";
+import { getDistinctPhoneValues } from "../../utils/phone-display";
 
 interface DirectoryResultCardProps {
   record: ContactRecord;
@@ -17,10 +17,9 @@ interface DirectoryResultCardProps {
 
 export const DirectoryResultCard = ({ record, isSelected = false, onSelect }: DirectoryResultCardProps) => {
   const primaryPhone = getPreferredResultPhone(record);
-  // The read-only variant always shows every phone number and no privacy marks.
+  // The read-only variant shows every phone number; the list card shows the preferred one.
   const readOnly = !onSelect;
-  const privacyFlags = readOnly ? [] : getPhoneInlinePrivacyFlags(record.contactMethods.phones);
-  const showPhoneOnCard = Boolean(primaryPhone && !primaryPhone.noPatientSharing);
+  const phoneValues = getDistinctPhoneValues(readOnly ? record.contactMethods.phones : primaryPhone ? [primaryPhone] : []);
   const listContext = [record.organization.department, buildLocationTitleFallback(record.location)]
     .filter((value, contextIndex, values) => Boolean(value?.trim()) && values.indexOf(value) === contextIndex)
     .join(" · ");
@@ -52,34 +51,12 @@ export const DirectoryResultCard = ({ record, isSelected = false, onSelect }: Di
           would still add its top margin as a blank gap. */}
       {subtitle && <p className={`mt-2 ${textWrap} text-sm text-slate-600`}>{subtitle}</p>}
       <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-        {readOnly ? (
-          record.contactMethods.phones.length > 0 ? (
-            record.contactMethods.phones.map((phone) => (
-              <span key={phone.id} className="flex flex-wrap items-center gap-2">
-                <span className="font-medium text-slate-700">{phone.number}</span>
-                {phone.extension && <span className="font-medium text-slate-600">Corto: {phone.extension}</span>}
-              </span>
-            ))
-          ) : (
-            <span className="font-medium text-slate-700">Sin teléfono</span>
-          )
+        {phoneValues.length > 0 ? (
+          phoneValues.map((value) => <span key={value} className="font-medium text-slate-700">{value}</span>)
         ) : (
-          <>
-            <span className="font-medium text-slate-700">{showPhoneOnCard ? primaryPhone?.number : primaryPhone ? "Ver teléfono en detalle" : "Sin teléfono"}</span>
-            {showPhoneOnCard && primaryPhone?.extension && <span className="font-medium text-slate-600">Corto: {primaryPhone.extension}</span>}
-          </>
+          <span className="font-medium text-slate-700">Sin teléfono</span>
         )}
         <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-600">{record.status === "active" ? "Activo" : "Inactivo"}</span>
-        {privacyFlags.map((flag) => (
-          <span
-            key={flag}
-            className={flag === "Confidencial"
-              ? "rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-700"
-              : "rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900"}
-          >
-            {flag}
-          </span>
-        ))}
       </div>
     </div>
   );

@@ -281,6 +281,34 @@ describe("RecordFormPage", () => {
     expect(router.state.location.pathname).toBe("/");
   });
 
+  it("saves a record whose stored phone carries the removed flags without writing them back", async () => {
+    const [first, ...others] = defaultContacts.records;
+    const flagged = {
+      ...first!,
+      contactMethods: {
+        ...first!.contactMethods,
+        phones: first!.contactMethods.phones.map((phone) => ({ ...phone, confidential: true, noPatientSharing: true }))
+      }
+    };
+    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
+      contacts: { ...defaultContacts, records: [flagged, ...others] },
+      settings: editableSettings
+    });
+
+    renderWithRoute(`/contacts/${flagged.id}/edit`);
+    expect(await screen.findByDisplayValue(flagged.displayName)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/nombre visible/i), { target: { value: "Admisión actualizada" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+
+    await waitFor(() => expect(window.hospitalDirectory.updateRecord).toHaveBeenCalledTimes(1));
+    const [, submittedPayload] = (window.hospitalDirectory.updateRecord as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(submittedPayload.contactMethods.phones).toHaveLength(flagged.contactMethods.phones.length);
+    for (const phone of submittedPayload.contactMethods.phones) {
+      expect(phone).not.toHaveProperty("confidential");
+      expect(phone).not.toHaveProperty("noPatientSharing");
+    }
+  });
+
   it("preserves an imported contact with no phones when editing its name", async () => {
     const recordWithoutPhones = loadRecordWithoutPhones();
 
@@ -429,6 +457,25 @@ describe("RecordFormPage", () => {
     const submittedPayload = (window.hospitalDirectory.createRecord as ReturnType<typeof vi.fn>).mock
       .calls[0]![0];
     expect(submittedPayload.contactMethods.phones[0]?.isPrimary).toBe(false);
+  });
+
+  it("offers no hidden-phone control and saves a phone without the removed flags", async () => {
+    renderWithRoute("/contacts/new");
+
+    expect(await screen.findByText("Alta de contacto")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/nombre visible/i), { target: { value: "Sin marcas" } });
+    fireEvent.change(screen.getByLabelText(/número/i), { target: { value: "556677" } });
+
+    expect(screen.queryByRole("checkbox", { name: /confidencial|facilitar/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Crear registro" }));
+    await waitFor(() => {
+      expect(window.hospitalDirectory.createRecord).toHaveBeenCalledTimes(1);
+    });
+
+    const submittedPhone = (window.hospitalDirectory.createRecord as ReturnType<typeof vi.fn>).mock.calls[0]![0].contactMethods.phones[0];
+    expect(submittedPhone).not.toHaveProperty("confidential");
+    expect(submittedPhone).not.toHaveProperty("noPatientSharing");
   });
 
   it("announces and focuses the new phone row when adding a phone", async () => {

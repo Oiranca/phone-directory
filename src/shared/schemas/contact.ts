@@ -25,21 +25,16 @@ export const phoneContactSchema = z.object({
   // Full external numbers linked to this extension without creating duplicate UI entries.
   externalNumbers: z.array(z.object({
     number: z.string(),
-    confidential: z.boolean(),
-    noPatientSharing: z.boolean()
+    // Legacy flags: accepted when present so old data loads, ignored everywhere.
+    confidential: z.boolean().optional(),
+    noPatientSharing: z.boolean().optional()
   })).max(MAX_NESTED_COLLECTION_ITEMS).optional(),
   kind: z.string(),
   isPrimary: z.boolean(),
-  // Advisory presentation marker only — not an enforced access control; records and flagged values
-  // remain fully searchable. See audit plan §4 P1-03 resolution.
-  // NOTE: getPreferredResultPhone() in search.service.ts intentionally deprioritizes confidential
-  // phones when selecting the default displayed number — this is UI convenience, not a security gate.
-  confidential: z.boolean(),
-  // Advisory presentation marker only — not an enforced access control; records and flagged values
-  // remain fully searchable. See audit plan §4 P1-03 resolution.
-  // NOTE: getPreferredResultPhone() in search.service.ts intentionally deprioritizes noPatientSharing
-  // phones when selecting the default displayed number — this is UI convenience, not a security gate.
-  noPatientSharing: z.boolean(),
+  // Legacy flags of the removed hidden-phone behaviour: accepted when present so
+  // old data keeps loading, never shown, searched or written.
+  confidential: z.boolean().optional(),
+  noPatientSharing: z.boolean().optional(),
   notes: z.string().optional()
 });
 
@@ -284,10 +279,11 @@ export const editablePhoneContactSchema = z.object({
   extension: optionalTextField(),
   kind: z.string().trim().min(1, "El tipo de teléfono es obligatorio."),
   isPrimary: z.boolean(),
-  // Advisory presentation marker only — not an enforced access control. See audit plan §4 P1-03 resolution.
-  confidential: z.boolean(),
-  // Advisory presentation marker only — not an enforced access control. See audit plan §4 P1-03 resolution.
-  noPatientSharing: z.boolean(),
+  // Legacy flags of the removed hidden-phone behaviour. Still accepted so the
+  // Electron main process, which is being removed, keeps validating the phones
+  // it stored; the renderer no longer sends them (see withoutLegacyPhoneFlags).
+  confidential: z.boolean().optional(),
+  noPatientSharing: z.boolean().optional(),
   notes: optionalTextField()
 });
 

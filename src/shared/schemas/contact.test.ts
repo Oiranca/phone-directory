@@ -306,9 +306,7 @@ describe("editableContactRecordSchema.customFields", () => {
           id: "ph_001",
           number: "123 456-789",
           kind: "interno",
-          isPrimary: true,
-          confidential: false,
-          noPatientSharing: false
+          isPrimary: true
         }],
         emails: []
       }
@@ -320,6 +318,18 @@ describe("editableContactRecordSchema.customFields", () => {
     }
   });
 
+  it("accepts a phone without the removed hidden-phone flags", () => {
+    const result = editableContactRecordSchema.safeParse({
+      ...baseEditable,
+      contactMethods: {
+        phones: [{ id: "ph_001", number: "123456789", kind: "interno", isPrimary: true }],
+        emails: []
+      }
+    });
+
+    expect(result.success).toBe(true);
+  });
+
   it("rejects phone input that becomes empty after normalization", () => {
     const result = editableContactRecordSchema.safeParse({
       ...baseEditable,
@@ -328,14 +338,31 @@ describe("editableContactRecordSchema.customFields", () => {
           id: "ph_001",
           number: " - . () ",
           kind: "interno",
-          isPrimary: true,
-          confidential: false,
-          noPatientSharing: false
+          isPrimary: true
         }],
         emails: []
       }
     });
 
     expect(result.success).toBe(false);
+  });
+});
+
+describe("phoneContactSchema legacy hidden-phone flags", () => {
+  const phone = { id: "ph_1", number: "70001", kind: "internal", isPrimary: true };
+
+  it("loads a stored phone that has no flags", () => {
+    expect(phoneContactSchema.safeParse(phone).success).toBe(true);
+  });
+
+  it("loads a stored phone that still carries the flags, on the phone and on its external numbers", () => {
+    const result = phoneContactSchema.safeParse({
+      ...phone,
+      confidential: true,
+      noPatientSharing: false,
+      externalNumbers: [{ number: "928000000", confidential: false, noPatientSharing: true }, { number: "928000001" }]
+    });
+
+    expect(result.success).toBe(true);
   });
 });

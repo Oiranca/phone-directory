@@ -190,8 +190,6 @@ describe("useContactForm", () => {
                 extension: "",
                 kind: "external" as const,
                 isPrimary: false,
-                confidential: false,
-                noPatientSharing: false,
                 notes: ""
               }
             ]
@@ -267,8 +265,6 @@ describe("useContactForm", () => {
                 extension: "",
                 kind: "internal" as const,
                 isPrimary: false,
-                confidential: false,
-                noPatientSharing: false,
                 notes: ""
               }
             ]
@@ -307,8 +303,6 @@ describe("useContactForm", () => {
                 extension: "",
                 kind: "internal" as const,
                 isPrimary: false,
-                confidential: false,
-                noPatientSharing: false,
                 notes: ""
               }
             ]

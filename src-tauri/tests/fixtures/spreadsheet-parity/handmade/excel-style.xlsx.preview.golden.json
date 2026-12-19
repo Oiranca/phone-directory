@@ -19,9 +19,7 @@
       "label": "Número 1",
       "number": "71001",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": true
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -57,9 +55,7 @@
       "label": "Número 1",
       "number": "71004",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -95,9 +91,7 @@
       "label": "Número 1",
       "number": "071005",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -132,18 +126,14 @@
       "label": "Número 1",
       "number": "71006",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      },
      {
       "id": "ph_6_2",
       "label": "Número 2",
       "number": "12345711",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -179,9 +169,7 @@
       "label": "Número 1",
       "number": "710075",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -216,9 +204,7 @@
       "label": "Número 1",
       "number": "74001",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -253,9 +239,7 @@
       "label": "Número 1",
       "number": "74002",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -290,9 +274,7 @@
       "label": "Número 1",
       "number": "74003",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
