@@ -18,17 +18,19 @@ mod text;
 mod workbook;
 mod zip_preflight;
 
+#[cfg(test)]
 use serde_json::{json, Value};
 
-pub use beepers::{BeepersParseResult, ParsedBeeperRecord};
-pub use profile::DetectionConfidence;
-pub use row::ImportRow;
+use crate::import_rows::{build_rows_preview, ParsedRows};
+use beepers::{parse_beeper_sheets, BeeperSheet, BeepersParseResult, ParsedBeeperRecord};
+use profile::{detect_sheet_profile, is_beepers_sheet, summarize_detected_format, DetectionConfidence, SheetParser};
+use row::ImportRow;
+use workbook::SheetData;
 
-use beepers::{parse_beeper_sheets, BeeperSheet};
-use profile::{detect_sheet_profile, is_beepers_sheet, summarize_detected_format, SheetParser};
-
-pub const MAX_IMPORT_SIZE_BYTES: usize = 5 * 1024 * 1024;
-pub const MAX_IMPORT_ROWS: usize = 5000;
+pub(crate) const MAX_IMPORT_SIZE_BYTES: usize = 5 * 1024 * 1024;
+const MAX_IMPORT_ROWS: usize = 5000;
+/// The tab name a spreadsheet gives a CSV file it opens.
+const CSV_SHEET_NAME: &str = "Sheet1";
 const MAX_SHEETS: usize = 100;
 const MAX_CELLS: usize = 250_000;
 const SUPPORTED_EXTENSIONS: [&str; 3] = [".ods", ".xlsx", ".xls"];
@@ -48,9 +50,10 @@ pub struct SpreadsheetNormalization {
 
 impl SpreadsheetNormalization {
     /// The result in the shape the import preview was built from in Electron.
+    #[cfg(test)]
     pub fn to_json(&self) -> Value {
         json!({
-            "rows": self.rows.iter().map(ImportRow::to_json).collect::<Vec<_>>(),
+            "rows": self.rows.iter().map(ImportRow::to_columns).collect::<Vec<_>>(),
             "detectedFormat": self.detected_format,
             "detectionConfidence": self.detection_confidence.as_str(),
             "beepersParseResult": {
@@ -65,9 +68,8 @@ impl SpreadsheetNormalization {
     }
 }
 
-/// Normalizes every supported sheet of a workbook, with no cap on the rows.
-pub fn normalize_workbook(file_name: &str, bytes: &[u8]) -> Result<SpreadsheetNormalization, String> {
-    let sheets = workbook::read_workbook_sheets(file_name, bytes)?;
+/// Normalizes every supported sheet, with no cap on the rows.
+fn normalize_sheets(sheets: &[SheetData]) -> Result<SpreadsheetNormalization, String> {
     let mut records = Vec::new();
     let mut profiles = Vec::new();
     let mut beeper_sheets = Vec::new();
@@ -100,13 +102,25 @@ pub fn normalize_workbook(file_name: &str, bytes: &[u8]) -> Result<SpreadsheetNo
     Ok(SpreadsheetNormalization { rows: merge::merge_records_by_display_name(records), detected_format, detection_confidence, beepers })
 }
 
+fn normalize_workbook(file_name: &str, bytes: &[u8]) -> Result<SpreadsheetNormalization, String> {
+    normalize_sheets(&workbook::read_workbook_sheets(file_name, bytes)?)
+}
+
+fn check_row_count(normalized: SpreadsheetNormalization) -> Result<SpreadsheetNormalization, String> {
+    if normalized.rows.len() > MAX_IMPORT_ROWS {
+        return Err(format!("El archivo supera el límite máximo de {MAX_IMPORT_ROWS} filas. Divide el archivo e importa en lotes."));
+    }
+
+    Ok(normalized)
+}
+
 fn has_supported_extension(file_name: &str) -> bool {
     let lowered = file_name.to_lowercase();
     SUPPORTED_EXTENSIONS.iter().any(|extension| lowered.ends_with(extension))
 }
 
 /// Reads a workbook selected for import, enforcing the file-size and row limits.
-pub fn read_spreadsheet_import(file_name: &str, bytes: &[u8]) -> Result<SpreadsheetNormalization, String> {
+fn read_spreadsheet_import(file_name: &str, bytes: &[u8]) -> Result<SpreadsheetNormalization, String> {
     if bytes.len() > MAX_IMPORT_SIZE_BYTES {
         return Err(TOO_LARGE.to_owned());
     }
@@ -115,14 +129,42 @@ pub fn read_spreadsheet_import(file_name: &str, bytes: &[u8]) -> Result<Spreadsh
         return Err(UNSUPPORTED_EXTENSION.to_owned());
     }
 
-    let normalized = normalize_workbook(file_name, bytes)?;
-
-    if normalized.rows.len() > MAX_IMPORT_ROWS {
-        return Err(format!("El archivo supera el límite máximo de {MAX_IMPORT_ROWS} filas. Divide el archivo e importa en lotes."));
-    }
-
-    Ok(normalized)
+    check_row_count(normalize_workbook(file_name, bytes)?)
 }
+
+/// Validated records and preview of the normalized rows, with the pagers the
+/// workbook carries beside its contacts.
+fn rows_preview(normalized: &SpreadsheetNormalization, file_name: &str, editor: &str) -> ParsedRows {
+    let rows: Vec<_> = normalized.rows.iter().map(ImportRow::to_columns).collect();
+    let mut parsed = build_rows_preview(&rows, file_name, editor);
+    parsed.preview["detectedFormat"] = normalized.detected_format.into();
+    parsed.preview["detectionConfidence"] = normalized.detection_confidence.as_str().into();
+    parsed.preview["beepersSkippedRowCount"] = normalized.beepers.skipped_row_count.into();
+    parsed.preview["parsedBeepersCellCount"] = normalized.beepers.parsed_cell_count.into();
+    parsed.preview["incomingBeeperRecordCount"] = normalized.beepers.records.len().into();
+    parsed.beepers = normalized.beepers.records.iter().map(ParsedBeeperRecord::to_json).collect();
+    parsed
+}
+
+pub(crate) fn too_large() -> String {
+    TOO_LARGE.to_owned()
+}
+
+/// Reads an ODS, XLS or XLSX file into validated records and its preview.
+pub(crate) fn parse_spreadsheet(contents: &[u8], file_name: &str, editor: &str) -> Result<ParsedRows, String> {
+    Ok(rows_preview(&read_spreadsheet_import(file_name, contents)?, file_name, editor))
+}
+
+/// Reads a CSV that is a sheet saved as text rather than the import template.
+/// It is one sheet named after its file and goes through the sheet heuristics.
+pub(crate) fn parse_sheet_csv(rows: Vec<Vec<String>>, file_name: &str, editor: &str) -> Result<ParsedRows, String> {
+    let sheet = SheetData { name: CSV_SHEET_NAME.to_owned(), slug: workbook::sheet_slug(CSV_SHEET_NAME, file_name), rows: grid::text_rows(rows) };
+
+    Ok(rows_preview(&check_row_count(normalize_sheets(&[sheet])?)?, file_name, editor))
+}
+
+#[cfg(test)]
+mod parity_tests;
 
 #[cfg(test)]
 mod test_support {

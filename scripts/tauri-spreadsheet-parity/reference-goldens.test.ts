@@ -3,7 +3,7 @@
  *
  * Every workbook under src-tauri/tests/fixtures/spreadsheet-parity is run
  * through the Electron parser and compared with the golden file stored beside
- * it. The Rust tests in src-tauri/tests/spreadsheet_parity.rs replay the same
+ * it. The Rust tests in src-tauri/src/spreadsheet_import/parity_tests.rs replay the same
  * workbooks through the Tauri parser against the same golden files, so a
  * golden only stays green while both parsers agree.
  *
@@ -21,7 +21,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import XLSX from "xlsx";
-import { normalizeWorkbookRowsFromFile } from "../../src/main/services/spreadsheet-import.service.js";
+import { buildSpreadsheetImportPreview, normalizeWorkbookRowsFromFile } from "../../src/main/services/spreadsheet-import.service.js";
 import {
   buildStableExternalId,
   resolveServiceRowLabel,
@@ -88,6 +88,61 @@ const referenceOutcome = (bytes: Buffer, sourceName: string): Outcome => {
     return { ok: JSON.parse(JSON.stringify(normalizeWorkbookRowsFromFile(filePath))) };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
+  }
+};
+
+const PREVIEW_EDITOR = "Editor de prueba";
+const PREVIEW_FIELDS = [
+  "fileName",
+  "totalRowCount",
+  "validRowCount",
+  "invalidRowCount",
+  "warningCount",
+  "recordCount",
+  "typeCounts",
+  "areaCounts",
+  "rowIssues",
+  "warnings",
+  "previewRows",
+  "detectedFormat",
+  "detectionConfidence",
+  "beepersSkippedRowCount",
+  "socialHandleSkippedRowCount",
+  "parsedBeepersCellCount",
+  "incomingBeeperRecordCount"
+] as const;
+
+const previewGoldenPathFor = (workbookPath: string) => `${workbookPath}.preview.golden.json`;
+
+/**
+ * Records and preview the Electron importer builds from the workbook's rows,
+ * without the audit stamps, which carry the time of the run.
+ */
+const referencePreview = async (bytes: Buffer, sourceName: string) => {
+  const dir = nodeFs.mkdtempSync(path.join(scratchDir, "preview-"));
+  const filePath = path.join(dir, sourceName);
+  nodeFs.writeFileSync(filePath, bytes);
+  const { dataset, preview } = await buildSpreadsheetImportPreview(filePath, PREVIEW_EDITOR);
+  const records = dataset.records.map(({ audit: _audit, ...record }) => record);
+  const previewFields = Object.fromEntries(PREVIEW_FIELDS.map((field) => [field, preview[field]]));
+
+  return JSON.parse(JSON.stringify({ records, preview: previewFields })) as unknown;
+};
+
+/** Workbooks whose rows are also followed through to records and preview. */
+const previewWorkbooks = (dir: string) =>
+  listWorkbooks(dir).filter((fileName) => {
+    const golden = JSON.parse(nodeFs.readFileSync(goldenPathFor(path.join(dir, fileName)), "utf-8")) as Golden;
+    return "ok" in golden.outcome;
+  });
+
+const writePreviewGoldens = async (dirs: string[]) => {
+  for (const dir of dirs) {
+    for (const fileName of previewWorkbooks(dir)) {
+      const workbookPath = path.join(dir, fileName);
+      const golden = JSON.parse(nodeFs.readFileSync(goldenPathFor(workbookPath), "utf-8")) as Golden;
+      writeJson(previewGoldenPathFor(workbookPath), await referencePreview(nodeFs.readFileSync(workbookPath), golden.sourceName));
+    }
   }
 };
 
@@ -268,6 +323,7 @@ if (updating) {
   writeCellWorkbooks();
   writeHandmadeWorkbooks();
   writeJson(helpersGoldenPath, buildHelperGoldens());
+  await writePreviewGoldens([cellsDir, handmadeDir]);
 }
 
 describe("Electron reference output for the Tauri spreadsheet parity fixtures", () => {
@@ -284,6 +340,16 @@ describe("Electron reference output for the Tauri spreadsheet parity fixtures", 
       const golden = JSON.parse(nodeFs.readFileSync(goldenPathFor(workbookPath), "utf-8")) as Golden;
 
       expect(referenceOutcome(nodeFs.readFileSync(workbookPath), golden.sourceName)).toEqual(golden.outcome);
+    });
+  }
+
+  for (const dir of [cellsDir, handmadeDir]) {
+    it.each(previewWorkbooks(dir))(`${path.basename(dir)}/%s matches its preview golden file`, async (fileName) => {
+      const workbookPath = path.join(dir, fileName);
+      const golden = JSON.parse(nodeFs.readFileSync(goldenPathFor(workbookPath), "utf-8")) as Golden;
+      const expected = JSON.parse(nodeFs.readFileSync(previewGoldenPathFor(workbookPath), "utf-8")) as unknown;
+
+      expect(await referencePreview(nodeFs.readFileSync(workbookPath), golden.sourceName)).toEqual(expected);
     });
   }
 

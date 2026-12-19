@@ -19,7 +19,7 @@ error. Both sides check the same goldens:
 
 ```bash
 pnpm exec vitest run scripts/tauri-spreadsheet-parity   # Electron parser
-cd src-tauri && cargo test --test spreadsheet_parity    # Tauri parser
+cd src-tauri && cargo test spreadsheet_import          # Tauri parser
 ```
 
 ## Refreshing
@@ -33,7 +33,7 @@ pnpm exec vitest run -c scripts/tauri-spreadsheet-parity/vitest.capture.config.t
 UPDATE_SPREADSHEET_PARITY=1 pnpm exec vitest run scripts/tauri-spreadsheet-parity
 ```
 
-Then update the fixture counts asserted in `src-tauri/tests/spreadsheet_parity.rs`.
+Then update the fixture counts asserted in `src-tauri/src/spreadsheet_import/parity_tests.rs`.
 
 Hand-built ZIP archives that the Electron suites only ever pass to a mocked
 SheetJS are left out: the real SheetJS does not return on them. Their cases are

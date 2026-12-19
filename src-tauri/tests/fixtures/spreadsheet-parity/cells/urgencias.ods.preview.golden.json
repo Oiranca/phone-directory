@@ -1,0 +1,270 @@
+{
+ "records": [
+  {
+   "id": "cnt_csv_0001",
+   "externalId": "urgencias-urgencias-criticos-73001-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Box vital",
+   "person": {},
+   "organization": {
+    "department": "Urgencias",
+    "service": "Críticos",
+    "area": "sanitaria-asistencial"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_2_1",
+      "label": "Número 1",
+      "number": "73001",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "Sección: Críticos",
+   "status": "active",
+   "source": {
+    "externalId": "urgencias-urgencias-criticos-73001-sheet",
+    "sheetSlug": "urgencias-urgencias-criticos-73001",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0002",
+   "externalId": "urgencias-urgencias-criticos-73003-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Sala de yesos",
+   "person": {},
+   "organization": {
+    "department": "Urgencias",
+    "service": "Críticos",
+    "area": "sanitaria-asistencial"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_3_1",
+      "label": "Número 1",
+      "number": "73003",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "Sección: Críticos",
+   "status": "active",
+   "source": {
+    "externalId": "urgencias-urgencias-criticos-73003-sheet",
+    "sheetSlug": "urgencias-urgencias-criticos-73003",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0003",
+   "externalId": "banco-de-pruebas-banco-de-pruebas-banco-de-pruebas-74001-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Banco de pruebas",
+   "person": {},
+   "organization": {
+    "department": "Banco De Pruebas",
+    "service": "Banco de pruebas",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_4_1",
+      "label": "Número 1",
+      "number": "74001",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "banco-de-pruebas-banco-de-pruebas-banco-de-pruebas-74001-sheet",
+    "sheetSlug": "banco-de-pruebas-banco-de-pruebas-banco-de-pruebas-74001",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0004",
+   "externalId": "banco-de-pruebas-banco-de-pruebas-farmacia-de-ejemplo-74002-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Farmacia de ejemplo",
+   "person": {},
+   "organization": {
+    "department": "Banco De Pruebas",
+    "service": "Farmacia de ejemplo",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_5_1",
+      "label": "Número 1",
+      "number": "74002",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "banco-de-pruebas-banco-de-pruebas-farmacia-de-ejemplo-74002-sheet",
+    "sheetSlug": "banco-de-pruebas-banco-de-pruebas-farmacia-de-ejemplo-74002",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0005",
+   "externalId": "banco-de-pruebas-banco-de-pruebas-lavanderia-ficticia-74003-8002200",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Lavandería ficticia",
+   "person": {},
+   "organization": {
+    "department": "Banco De Pruebas",
+    "service": "Lavandería ficticia",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_6_1",
+      "label": "Número 1",
+      "number": "74003",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_6_2",
+      "label": "Número 2",
+      "number": "8002200",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "banco-de-pruebas-banco-de-pruebas-lavanderia-ficticia-74003-8002200",
+    "sheetSlug": "banco-de-pruebas-banco-de-pruebas-lavanderia-ficticia-74003",
+    "sheetRow": "8002200"
+   }
+  }
+ ],
+ "preview": {
+  "fileName": "urgencias.ods",
+  "totalRowCount": 5,
+  "validRowCount": 5,
+  "invalidRowCount": 0,
+  "warningCount": 0,
+  "recordCount": 5,
+  "typeCounts": {
+   "other": 5
+  },
+  "areaCounts": {
+   "sanitaria-asistencial": 2,
+   "otros": 3
+  },
+  "rowIssues": [],
+  "warnings": [],
+  "previewRows": [
+   {
+    "rowNumber": 2,
+    "status": "accepted",
+    "displayName": "Box vital",
+    "type": "other",
+    "department": "Urgencias",
+    "area": "sanitaria-asistencial",
+    "phone1Number": "73001"
+   },
+   {
+    "rowNumber": 3,
+    "status": "accepted",
+    "displayName": "Sala de yesos",
+    "type": "other",
+    "department": "Urgencias",
+    "area": "sanitaria-asistencial",
+    "phone1Number": "73003"
+   },
+   {
+    "rowNumber": 4,
+    "status": "accepted",
+    "displayName": "Banco de pruebas",
+    "type": "other",
+    "department": "Banco De Pruebas",
+    "area": "otros",
+    "phone1Number": "74001"
+   },
+   {
+    "rowNumber": 5,
+    "status": "accepted",
+    "displayName": "Farmacia de ejemplo",
+    "type": "other",
+    "department": "Banco De Pruebas",
+    "area": "otros",
+    "phone1Number": "74002"
+   },
+   {
+    "rowNumber": 6,
+    "status": "accepted",
+    "displayName": "Lavandería ficticia",
+    "type": "other",
+    "department": "Banco De Pruebas",
+    "area": "otros",
+    "phone1Number": "74003"
+   }
+  ],
+  "detectedFormat": "exportación cruda de hoja de servicios",
+  "detectionConfidence": "low",
+  "beepersSkippedRowCount": 0,
+  "socialHandleSkippedRowCount": 0,
+  "parsedBeepersCellCount": 0,
+  "incomingBeeperRecordCount": 0
+ }
+}

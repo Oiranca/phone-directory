@@ -1,0 +1,379 @@
+{
+ "records": [
+  {
+   "id": "cnt_csv_0001",
+   "externalId": "telefonos-varios-telefonos-varios-centralita-demo-75001-75002",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Centralita demo",
+   "person": {},
+   "organization": {
+    "department": "Telefonos Varios",
+    "service": "Centralita demo",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_2_1",
+      "label": "Número 1",
+      "number": "75001",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_2_2",
+      "label": "Número 2",
+      "number": "75002",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "telefonos-varios-telefonos-varios-centralita-demo-75001-75002",
+    "sheetSlug": "telefonos-varios-telefonos-varios-centralita-demo-75001",
+    "sheetRow": "75002"
+   }
+  },
+  {
+   "id": "cnt_csv_0002",
+   "externalId": "telefonos-varios-telefonos-varios-extension-larga-12345711-1234567891",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Extensión larga",
+   "person": {},
+   "organization": {
+    "department": "Telefonos Varios",
+    "service": "Extensión larga",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_3_1",
+      "label": "Número 1",
+      "number": "12345711",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_3_2",
+      "label": "Número 2",
+      "number": "1234567891",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "1.23457E+11",
+   "status": "active",
+   "source": {
+    "externalId": "telefonos-varios-telefonos-varios-extension-larga-12345711-1234567891",
+    "sheetSlug": "telefonos-varios-telefonos-varios-extension-larga-12345711",
+    "sheetRow": "1234567891"
+   }
+  },
+  {
+   "id": "cnt_csv_0003",
+   "externalId": "telefonos-varios-telefonos-varios-extension-decimal-7500375-00000001",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Extensión decimal",
+   "person": {},
+   "organization": {
+    "department": "Telefonos Varios",
+    "service": "Extensión decimal",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_4_1",
+      "label": "Número 1",
+      "number": "7500375",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_4_2",
+      "label": "Número 2",
+      "number": "00000001",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_4_3",
+      "label": "Número 3",
+      "number": "2147483648",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "telefonos-varios-telefonos-varios-extension-decimal-7500375-00000001",
+    "sheetSlug": "telefonos-varios-telefonos-varios-extension-decimal-7500375",
+    "sheetRow": "00000001"
+   }
+  },
+  {
+   "id": "cnt_csv_0004",
+   "externalId": "telefonos-varios-telefonos-varios-extension-enorme-1521-99999999999",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Extensión enorme",
+   "person": {},
+   "organization": {
+    "department": "Telefonos Varios",
+    "service": "Extensión enorme",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_5_1",
+      "label": "Número 1",
+      "number": "1521",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_5_2",
+      "label": "Número 2",
+      "number": "99999999999",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_5_3",
+      "label": "Número 3",
+      "number": "12345678901",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "1.5E+21",
+   "status": "active",
+   "source": {
+    "externalId": "telefonos-varios-telefonos-varios-extension-enorme-1521-99999999999",
+    "sheetSlug": "telefonos-varios-telefonos-varios-extension-enorme-1521",
+    "sheetRow": "99999999999"
+   }
+  },
+  {
+   "id": "cnt_csv_0005",
+   "externalId": "telefonos-varios-telefonos-varios-extension-texto-075004-75005",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Extensión texto",
+   "person": {},
+   "organization": {
+    "department": "Telefonos Varios",
+    "service": "Extensión texto",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_6_1",
+      "label": "Número 1",
+      "number": "075004",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_6_2",
+      "label": "Número 2",
+      "number": "75005",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_6_3",
+      "label": "Número 3",
+      "number": "75006",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "telefonos-varios-telefonos-varios-extension-texto-075004-75005",
+    "sheetSlug": "telefonos-varios-telefonos-varios-extension-texto-075004",
+    "sheetRow": "75005"
+   }
+  },
+  {
+   "id": "cnt_csv_0006",
+   "externalId": "telefonos-varios-telefonos-varios-con-salto-de-linea-7500775008-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Con salto de línea",
+   "person": {},
+   "organization": {
+    "department": "Telefonos Varios",
+    "service": "Con salto de línea",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_7_1",
+      "label": "Número 1",
+      "number": "7500775008",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "FALSE",
+   "status": "active",
+   "source": {
+    "externalId": "telefonos-varios-telefonos-varios-con-salto-de-linea-7500775008-sheet",
+    "sheetSlug": "telefonos-varios-telefonos-varios-con-salto-de-linea-7500775008",
+    "sheetRow": "sheet"
+   }
+  }
+ ],
+ "preview": {
+  "fileName": "general-format-numbers.xlsx",
+  "totalRowCount": 6,
+  "validRowCount": 6,
+  "invalidRowCount": 0,
+  "warningCount": 0,
+  "recordCount": 6,
+  "typeCounts": {
+   "other": 6
+  },
+  "areaCounts": {
+   "otros": 6
+  },
+  "rowIssues": [],
+  "warnings": [],
+  "previewRows": [
+   {
+    "rowNumber": 2,
+    "status": "accepted",
+    "displayName": "Centralita demo",
+    "type": "other",
+    "department": "Telefonos Varios",
+    "area": "otros",
+    "phone1Number": "75001"
+   },
+   {
+    "rowNumber": 3,
+    "status": "accepted",
+    "displayName": "Extensión larga",
+    "type": "other",
+    "department": "Telefonos Varios",
+    "area": "otros",
+    "phone1Number": "12345711"
+   },
+   {
+    "rowNumber": 4,
+    "status": "accepted",
+    "displayName": "Extensión decimal",
+    "type": "other",
+    "department": "Telefonos Varios",
+    "area": "otros",
+    "phone1Number": "7500375"
+   },
+   {
+    "rowNumber": 5,
+    "status": "accepted",
+    "displayName": "Extensión enorme",
+    "type": "other",
+    "department": "Telefonos Varios",
+    "area": "otros",
+    "phone1Number": "1521"
+   },
+   {
+    "rowNumber": 6,
+    "status": "accepted",
+    "displayName": "Extensión texto",
+    "type": "other",
+    "department": "Telefonos Varios",
+    "area": "otros",
+    "phone1Number": "075004"
+   },
+   {
+    "rowNumber": 7,
+    "status": "accepted",
+    "displayName": "Con salto de línea",
+    "type": "other",
+    "department": "Telefonos Varios",
+    "area": "otros",
+    "phone1Number": "7500775008"
+   }
+  ],
+  "detectedFormat": "exportación cruda de hoja de servicios",
+  "detectionConfidence": "low",
+  "beepersSkippedRowCount": 0,
+  "socialHandleSkippedRowCount": 0,
+  "parsedBeepersCellCount": 0,
+  "incomingBeeperRecordCount": 0
+ }
+}

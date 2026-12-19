@@ -1,0 +1,347 @@
+{
+ "records": [
+  {
+   "id": "cnt_csv_0001",
+   "externalId": "tres-filas-tres-filas-mantenimiento-de-ejemplo-76003-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Mantenimiento de ejemplo",
+   "person": {},
+   "organization": {
+    "department": "Tres Filas",
+    "service": "Mantenimiento de ejemplo",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_2_1",
+      "label": "Número 1",
+      "number": "76003",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "tres-filas-tres-filas-mantenimiento-de-ejemplo-76003-sheet",
+    "sheetSlug": "tres-filas-tres-filas-mantenimiento-de-ejemplo-76003",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0002",
+   "externalId": "tres-filas-tres-filas-seguridad-de-ejemplo-76004-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Seguridad de ejemplo",
+   "person": {},
+   "organization": {
+    "department": "Tres Filas",
+    "service": "Seguridad de ejemplo",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_3_1",
+      "label": "Número 1",
+      "number": "76004",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "tres-filas-tres-filas-seguridad-de-ejemplo-76004-sheet",
+    "sheetSlug": "tres-filas-tres-filas-seguridad-de-ejemplo-76004",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0003",
+   "externalId": "tres-filas-tres-filas-limpieza-de-ejemplo-76005-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Limpieza de ejemplo",
+   "person": {},
+   "organization": {
+    "department": "Tres Filas",
+    "service": "Limpieza de ejemplo",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_4_1",
+      "label": "Número 1",
+      "number": "76005",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "tres-filas-tres-filas-limpieza-de-ejemplo-76005-sheet",
+    "sheetSlug": "tres-filas-tres-filas-limpieza-de-ejemplo-76005",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0004",
+   "externalId": "comunicacion-comunicacion-gabinete-de-prensa-76006-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Gabinete de prensa",
+   "person": {},
+   "organization": {
+    "department": "ComunicacióN",
+    "service": "Gabinete de prensa",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_5_1",
+      "label": "Número 1",
+      "number": "76006",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "comunicacion-comunicacion-gabinete-de-prensa-76006-sheet",
+    "sheetSlug": "comunicacion-comunicacion-gabinete-de-prensa-76006",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0005",
+   "externalId": "comunicacion-comunicacion-fotografia-clinica-76007-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Fotografía clínica",
+   "person": {},
+   "organization": {
+    "department": "ComunicacióN",
+    "service": "Fotografía clínica",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_6_1",
+      "label": "Número 1",
+      "number": "76007",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "comunicacion-comunicacion-fotografia-clinica-76007-sheet",
+    "sheetSlug": "comunicacion-comunicacion-fotografia-clinica-76007",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0006",
+   "externalId": "comunicacion-comunicacion-atencion-a-medios-76008-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Atención a medios",
+   "person": {},
+   "organization": {
+    "department": "ComunicacióN",
+    "service": "Atención a medios",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_7_1",
+      "label": "Número 1",
+      "number": "76008",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "comunicacion-comunicacion-atencion-a-medios-76008-sheet",
+    "sheetSlug": "comunicacion-comunicacion-atencion-a-medios-76008",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0007",
+   "externalId": "comunicacion-comunicacion-instagram-ejemplos",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "ejemplos",
+   "person": {},
+   "organization": {
+    "department": "ComunicacióN",
+    "service": "Instagram",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [],
+    "emails": [],
+    "socials": [
+     {
+      "id": "soc_8_1",
+      "platform": "instagram",
+      "handle": "ejemplos",
+      "isPrimary": true
+     }
+    ]
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "Sección: Instagram",
+   "status": "active",
+   "source": {
+    "externalId": "comunicacion-comunicacion-instagram-ejemplos",
+    "sheetSlug": "comunicacion-comunicacion-instagram",
+    "sheetRow": "ejemplos"
+   }
+  }
+ ],
+ "preview": {
+  "fileName": "detection-boundaries.ods",
+  "totalRowCount": 7,
+  "validRowCount": 7,
+  "invalidRowCount": 0,
+  "warningCount": 0,
+  "recordCount": 7,
+  "typeCounts": {
+   "other": 7
+  },
+  "areaCounts": {
+   "otros": 7
+  },
+  "rowIssues": [],
+  "warnings": [],
+  "previewRows": [
+   {
+    "rowNumber": 2,
+    "status": "accepted",
+    "displayName": "Mantenimiento de ejemplo",
+    "type": "other",
+    "department": "Tres Filas",
+    "area": "otros",
+    "phone1Number": "76003"
+   },
+   {
+    "rowNumber": 3,
+    "status": "accepted",
+    "displayName": "Seguridad de ejemplo",
+    "type": "other",
+    "department": "Tres Filas",
+    "area": "otros",
+    "phone1Number": "76004"
+   },
+   {
+    "rowNumber": 4,
+    "status": "accepted",
+    "displayName": "Limpieza de ejemplo",
+    "type": "other",
+    "department": "Tres Filas",
+    "area": "otros",
+    "phone1Number": "76005"
+   },
+   {
+    "rowNumber": 5,
+    "status": "accepted",
+    "displayName": "Gabinete de prensa",
+    "type": "other",
+    "department": "ComunicacióN",
+    "area": "otros",
+    "phone1Number": "76006"
+   },
+   {
+    "rowNumber": 6,
+    "status": "accepted",
+    "displayName": "Fotografía clínica",
+    "type": "other",
+    "department": "ComunicacióN",
+    "area": "otros",
+    "phone1Number": "76007"
+   },
+   {
+    "rowNumber": 7,
+    "status": "accepted",
+    "displayName": "Atención a medios",
+    "type": "other",
+    "department": "ComunicacióN",
+    "area": "otros",
+    "phone1Number": "76008"
+   },
+   {
+    "rowNumber": 8,
+    "status": "accepted",
+    "displayName": "ejemplos",
+    "type": "other",
+    "department": "ComunicacióN",
+    "area": "otros"
+   }
+  ],
+  "detectedFormat": "exportación cruda de hoja de servicios",
+  "detectionConfidence": "low",
+  "beepersSkippedRowCount": 0,
+  "socialHandleSkippedRowCount": 0,
+  "parsedBeepersCellCount": 0,
+  "incomingBeeperRecordCount": 0
+ }
+}

@@ -63,7 +63,7 @@ fn file_stem(file_name: &str) -> &str {
 }
 
 /// A default tab name says nothing, so such a sheet is named after its file.
-fn sheet_slug(sheet_name: &str, file_name: &str) -> String {
+pub fn sheet_slug(sheet_name: &str, file_name: &str) -> String {
     let slug = normalize_ascii(sheet_name);
     if slug == "sheet1" || slug == "hoja1" { normalize_ascii(file_stem(file_name)) } else { slug }
 }

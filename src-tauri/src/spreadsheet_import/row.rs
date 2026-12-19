@@ -4,7 +4,9 @@
 //! the structured phone and pager lists a spreadsheet row can carry beyond the
 //! template's two phone slots.
 
-use serde_json::{Map, Value};
+use std::collections::HashMap;
+
+use serde_json::Value;
 
 macro_rules! import_row {
     ($($field:ident => $key:literal),+ $(,)?) => {
@@ -131,21 +133,21 @@ fn json_array_text<T>(items: &[T], item_text: impl Fn(&T) -> String) -> String {
 }
 
 impl ImportRow {
-    /// The row as the flat string record the import preview consumes; the
+    /// The row as the flat column map the import preview consumes; the
     /// structured lists travel as JSON text in their own columns.
-    pub fn to_json(&self) -> Value {
-        let mut record: Map<String, Value> = self.template_columns().into_iter().map(|(key, value)| (key.to_owned(), Value::from(value))).collect();
-        let mut insert_list = |key: &str, text: Option<String>| {
-            if let Some(text) = text {
-                record.insert(key.to_owned(), Value::from(text));
-            }
-        };
+    pub fn to_columns(&self) -> HashMap<String, String> {
+        let mut columns: HashMap<String, String> = self.template_columns().into_iter().map(|(key, value)| (key.to_owned(), value.to_owned())).collect();
+        let lists = [
+            ("phones", self.phones.as_deref().map(|phones| json_array_text(phones, PhoneEntry::to_json_text))),
+            ("beepers", self.beepers.as_deref().map(|beepers| json_array_text(beepers, |beeper| format!("{{\"number\":{}}}", json_string(&beeper.number))))),
+            ("mergedSourceIds", self.merged_source_ids.as_deref().map(|ids| json_array_text(ids, |id| json_string(id)))),
+        ];
 
-        insert_list("phones", self.phones.as_deref().map(|phones| json_array_text(phones, PhoneEntry::to_json_text)));
-        insert_list("beepers", self.beepers.as_deref().map(|beepers| json_array_text(beepers, |beeper| format!("{{\"number\":{}}}", json_string(&beeper.number)))));
-        insert_list("mergedSourceIds", self.merged_source_ids.as_deref().map(|ids| json_array_text(ids, |id| json_string(id))));
+        for (key, text) in lists {
+            columns.extend(text.map(|text| (key.to_owned(), text)));
+        }
 
-        Value::Object(record)
+        columns
     }
 }
 

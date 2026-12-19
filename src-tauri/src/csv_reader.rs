@@ -84,6 +84,16 @@ impl CsvText {
         }
     }
 
+    /// Every non-blank row, header included, whatever its column count: a
+    /// sheet saved as CSV has no template header to hold its rows to.
+    pub(crate) fn sheet_rows(&self) -> Result<Vec<Vec<String>>, CsvError> {
+        let raw = parse_rows(&self.characters, self.delimiter, self.newline, None);
+        match self.first_error(raw.errors) {
+            Some(error) => Err(error),
+            None => Ok(raw.rows.into_iter().filter(|row| !is_blank(row)).collect()),
+        }
+    }
+
     fn first_error(&self, mut errors: Vec<CsvError>) -> Option<CsvError> {
         if errors.is_empty() {
             return (!self.delimiter_detected).then_some(CsvError::UndetectableDelimiter);

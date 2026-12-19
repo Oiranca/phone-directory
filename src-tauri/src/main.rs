@@ -19,6 +19,7 @@ mod csv_reader;
 mod csv_import;
 mod import_rows;
 mod import_merge;
+mod spreadsheet_import;
 mod tabular_import;
 
 use std::{
@@ -637,7 +638,7 @@ async fn pick_and_import_dataset(
         .dialog()
         .file()
         .set_title("Importar directorio")
-        .add_filter("Archivos importables", &["json", "csv"])
+        .add_filter("Archivos importables", &["json", "csv", "ods", "xlsx", "xls"])
         .blocking_pick_file();
     let Some(selected) = selected else {
         return Ok(serde_json::json!({ "kind": "cancelled" }));
@@ -655,7 +656,7 @@ async fn preview_csv_import(
         .dialog()
         .file()
         .set_title("Preparar importación de agenda")
-        .add_filter("Hojas de cálculo", &["csv"])
+        .add_filter("Hojas de cálculo", &["csv", "ods", "xlsx", "xls"])
         .blocking_pick_file();
     let Some(selected) = selected else {
         return Ok(None);

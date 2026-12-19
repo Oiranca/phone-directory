@@ -1,0 +1,365 @@
+{
+ "records": [
+  {
+   "id": "cnt_csv_0001",
+   "externalId": "centros-de-salud-c-l-ejemplo-norte-informacion-600000010-sheet",
+   "mergedSourceIds": [],
+   "type": "external-center",
+   "displayName": "C.L. Ejemplo Norte - Información",
+   "person": {},
+   "organization": {
+    "department": "Centros de salud",
+    "service": "Información",
+    "area": "otros"
+   },
+   "location": {
+    "center": "C.L. Ejemplo Norte",
+    "text": "C/ Inventada, 12"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_2_1",
+      "label": "Número 1",
+      "number": "600000010",
+      "extension": "81001",
+      "kind": "external",
+      "isPrimary": true,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [
+    "c.l. ejemplo norte"
+   ],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "centros-de-salud-c-l-ejemplo-norte-informacion-600000010-sheet",
+    "sheetSlug": "centros-de-salud",
+    "sheetRow": "c-l-ejemplo-norte-informacion-600000010-sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0002",
+   "externalId": "centros-de-salud-c-l-ejemplo-norte-administracion-600000011-600000012",
+   "mergedSourceIds": [],
+   "type": "external-center",
+   "displayName": "C.L. Ejemplo Norte - Administración",
+   "person": {},
+   "organization": {
+    "department": "Centros de salud",
+    "service": "Administración",
+    "area": "otros"
+   },
+   "location": {
+    "center": "C.L. Ejemplo Norte",
+    "text": "C/ Inventada, 12"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_3_1",
+      "label": "Número 1",
+      "number": "600000011",
+      "extension": "81002",
+      "kind": "external",
+      "isPrimary": true,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_3_2",
+      "label": "Número 2",
+      "number": "600000012",
+      "extension": "81003",
+      "kind": "external",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [
+    "c.l. ejemplo norte"
+   ],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "centros-de-salud-c-l-ejemplo-norte-administracion-600000011-600000012",
+    "sheetSlug": "centros-de-salud",
+    "sheetRow": "c-l-ejemplo-norte-administracion-600000011-600000012"
+   }
+  },
+  {
+   "id": "cnt_csv_0003",
+   "externalId": "centros-de-salud-c-l-ejemplo-norte-urgencias-600000013-sheet",
+   "mergedSourceIds": [],
+   "type": "external-center",
+   "displayName": "C.L. Ejemplo Norte - Urgencias",
+   "person": {},
+   "organization": {
+    "department": "Centros de salud",
+    "service": "Urgencias",
+    "area": "otros"
+   },
+   "location": {
+    "center": "C.L. Ejemplo Norte",
+    "text": "C/ Inventada, 12"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_4_1",
+      "label": "Número 1",
+      "number": "600000013",
+      "kind": "external",
+      "isPrimary": true,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [
+    "c.l. ejemplo norte"
+   ],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "centros-de-salud-c-l-ejemplo-norte-urgencias-600000013-sheet",
+    "sheetSlug": "centros-de-salud",
+    "sheetRow": "c-l-ejemplo-norte-urgencias-600000013-sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0004",
+   "externalId": "centros-de-salud-ejemplo-sur-fax-600000014-sheet",
+   "mergedSourceIds": [],
+   "type": "external-center",
+   "displayName": "Ejemplo Sur - Fax",
+   "person": {},
+   "organization": {
+    "department": "Centros de salud",
+    "service": "Fax",
+    "area": "otros"
+   },
+   "location": {
+    "center": "Ejemplo Sur",
+    "text": "Avda. Ficticia 3"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_5_1",
+      "label": "Número 1",
+      "number": "600000014",
+      "extension": "81004",
+      "kind": "external",
+      "isPrimary": true,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [
+    "ejemplo sur"
+   ],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "centros-de-salud-ejemplo-sur-fax-600000014-sheet",
+    "sheetSlug": "centros-de-salud",
+    "sheetRow": "ejemplo-sur-fax-600000014-sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0005",
+   "externalId": "centros-de-salud-ejemplo-sur-pediatria-600000015-sheet",
+   "mergedSourceIds": [],
+   "type": "external-center",
+   "displayName": "Ejemplo Sur - Pediatría",
+   "person": {},
+   "organization": {
+    "department": "Centros de salud",
+    "service": "Pediatría",
+    "area": "otros"
+   },
+   "location": {
+    "center": "Ejemplo Sur",
+    "text": "Avda. Ficticia 3"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_6_1",
+      "label": "Número 1",
+      "number": "600000015",
+      "extension": "81005",
+      "kind": "external",
+      "isPrimary": true,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [
+    "ejemplo sur"
+   ],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "centros-de-salud-ejemplo-sur-pediatria-600000015-sheet",
+    "sheetSlug": "centros-de-salud",
+    "sheetRow": "ejemplo-sur-pediatria-600000015-sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0006",
+   "externalId": "centros-de-salud-ejemplo-sur-matrona-600000016-600000017",
+   "mergedSourceIds": [],
+   "type": "external-center",
+   "displayName": "Ejemplo Sur - Matrona",
+   "person": {},
+   "organization": {
+    "department": "Centros de salud",
+    "service": "Matrona",
+    "area": "otros"
+   },
+   "location": {
+    "center": "Ejemplo Sur",
+    "text": "Avda. Ficticia 3"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_7_1",
+      "label": "Número 1",
+      "number": "600000016",
+      "extension": "81006",
+      "kind": "external",
+      "isPrimary": true,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_7_2",
+      "label": "Número 2",
+      "number": "600000017",
+      "extension": "81007",
+      "kind": "external",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [
+    "ejemplo sur"
+   ],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "centros-de-salud-ejemplo-sur-matrona-600000016-600000017",
+    "sheetSlug": "centros-de-salud",
+    "sheetRow": "ejemplo-sur-matrona-600000016-600000017"
+   }
+  }
+ ],
+ "preview": {
+  "fileName": "centers-multiline.ods",
+  "totalRowCount": 6,
+  "validRowCount": 6,
+  "invalidRowCount": 0,
+  "warningCount": 0,
+  "recordCount": 6,
+  "typeCounts": {
+   "external-center": 6
+  },
+  "areaCounts": {
+   "otros": 6
+  },
+  "rowIssues": [],
+  "warnings": [],
+  "previewRows": [
+   {
+    "rowNumber": 2,
+    "status": "accepted",
+    "displayName": "C.L. Ejemplo Norte - Información",
+    "type": "external-center",
+    "department": "Centros de salud",
+    "area": "otros",
+    "phone1Number": "600000010"
+   },
+   {
+    "rowNumber": 3,
+    "status": "accepted",
+    "displayName": "C.L. Ejemplo Norte - Administración",
+    "type": "external-center",
+    "department": "Centros de salud",
+    "area": "otros",
+    "phone1Number": "600000011"
+   },
+   {
+    "rowNumber": 4,
+    "status": "accepted",
+    "displayName": "C.L. Ejemplo Norte - Urgencias",
+    "type": "external-center",
+    "department": "Centros de salud",
+    "area": "otros",
+    "phone1Number": "600000013"
+   },
+   {
+    "rowNumber": 5,
+    "status": "accepted",
+    "displayName": "Ejemplo Sur - Fax",
+    "type": "external-center",
+    "department": "Centros de salud",
+    "area": "otros",
+    "phone1Number": "600000014"
+   },
+   {
+    "rowNumber": 6,
+    "status": "accepted",
+    "displayName": "Ejemplo Sur - Pediatría",
+    "type": "external-center",
+    "department": "Centros de salud",
+    "area": "otros",
+    "phone1Number": "600000015"
+   },
+   {
+    "rowNumber": 7,
+    "status": "accepted",
+    "displayName": "Ejemplo Sur - Matrona",
+    "type": "external-center",
+    "department": "Centros de salud",
+    "area": "otros",
+    "phone1Number": "600000016"
+   }
+  ],
+  "detectedFormat": "exportación cruda de centros de salud",
+  "detectionConfidence": "high",
+  "beepersSkippedRowCount": 0,
+  "socialHandleSkippedRowCount": 0,
+  "parsedBeepersCellCount": 0,
+  "incomingBeeperRecordCount": 0
+ }
+}

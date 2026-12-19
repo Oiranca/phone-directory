@@ -1,0 +1,22 @@
+{
+ "records": [],
+ "preview": {
+  "fileName": "typed-buscas.xlsx",
+  "totalRowCount": 0,
+  "validRowCount": 0,
+  "invalidRowCount": 0,
+  "warningCount": 0,
+  "recordCount": 0,
+  "typeCounts": {},
+  "areaCounts": {},
+  "rowIssues": [],
+  "warnings": [],
+  "previewRows": [],
+  "detectedFormat": "hoja de cálculo cruda mixta",
+  "detectionConfidence": "high",
+  "beepersSkippedRowCount": 4,
+  "socialHandleSkippedRowCount": 0,
+  "parsedBeepersCellCount": 8,
+  "incomingBeeperRecordCount": 7
+ }
+}

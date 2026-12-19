@@ -1,0 +1,188 @@
+{
+ "records": [
+  {
+   "id": "cnt_csv_0001",
+   "externalId": "rayos-rayos-tac-sala-1-72001-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "TAC sala 1",
+   "person": {},
+   "organization": {
+    "department": "Rayos",
+    "service": "TAC sala 1",
+    "area": "especialidades"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_3_1",
+      "label": "Número 1",
+      "number": "72001",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [
+    "scanner"
+   ],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "rayos-rayos-tac-sala-1-72001-sheet",
+    "sheetSlug": "rayos-rayos-tac-sala-1-72001",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0002",
+   "externalId": "rayos-rayos-ecografia-72003-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Ecografía",
+   "person": {},
+   "organization": {
+    "department": "Rayos",
+    "service": "Ecografía",
+    "area": "especialidades"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_4_1",
+      "label": "Número 1",
+      "number": "72003",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "rayos-rayos-ecografia-72003-sheet",
+    "sheetSlug": "rayos-rayos-ecografia-72003",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0003",
+   "externalId": "rayos-rayos-resonancia-72004-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Resonancia",
+   "person": {},
+   "organization": {
+    "department": "Rayos",
+    "service": "Resonancia",
+    "area": "especialidades"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_5_1",
+      "label": "Número 1",
+      "number": "72004",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "RX portátil",
+   "status": "active",
+   "source": {
+    "externalId": "rayos-rayos-resonancia-72004-sheet",
+    "sheetSlug": "rayos-rayos-resonancia-72004",
+    "sheetRow": "sheet"
+   }
+  }
+ ],
+ "preview": {
+  "fileName": "offset-range.xls",
+  "totalRowCount": 4,
+  "validRowCount": 3,
+  "invalidRowCount": 1,
+  "warningCount": 0,
+  "recordCount": 3,
+  "typeCounts": {
+   "other": 3
+  },
+  "areaCounts": {
+   "especialidades": 3
+  },
+  "rowIssues": [
+   {
+    "rowNumber": 2,
+    "displayName": "Radiología general",
+    "messages": [
+     "Cada fila necesita al menos un teléfono, un busca, un correo, una red social o un dato de ubicación."
+    ]
+   }
+  ],
+  "warnings": [],
+  "previewRows": [
+   {
+    "rowNumber": 2,
+    "status": "rejected",
+    "displayName": "Radiología general",
+    "type": "other",
+    "department": "Rayos",
+    "area": "especialidades",
+    "errorMessages": [
+     "Cada fila necesita al menos un teléfono, un busca, un correo, una red social o un dato de ubicación."
+    ]
+   },
+   {
+    "rowNumber": 3,
+    "status": "accepted",
+    "displayName": "TAC sala 1",
+    "type": "other",
+    "department": "Rayos",
+    "area": "especialidades",
+    "phone1Number": "72001"
+   },
+   {
+    "rowNumber": 4,
+    "status": "accepted",
+    "displayName": "Ecografía",
+    "type": "other",
+    "department": "Rayos",
+    "area": "especialidades",
+    "phone1Number": "72003"
+   },
+   {
+    "rowNumber": 5,
+    "status": "accepted",
+    "displayName": "Resonancia",
+    "type": "other",
+    "department": "Rayos",
+    "area": "especialidades",
+    "phone1Number": "72004"
+   }
+  ],
+  "detectedFormat": "exportación cruda de hoja de servicios",
+  "detectionConfidence": "high",
+  "beepersSkippedRowCount": 0,
+  "socialHandleSkippedRowCount": 0,
+  "parsedBeepersCellCount": 0,
+  "incomingBeeperRecordCount": 0
+ }
+}

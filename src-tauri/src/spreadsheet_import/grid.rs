@@ -102,3 +102,8 @@ fn clean_rows(dense: Vec<Vec<Option<String>>>) -> Vec<Vec<String>> {
 pub fn sheet_rows(cells: Vec<PositionedCell>, bounds: Option<Bounds>, budget: &mut CellBudget) -> Result<Vec<Vec<String>>, String> {
     dense_rows(cells, bounds, budget).map(clean_rows)
 }
+
+/// Rows of a sheet that is already text, such as a CSV file.
+pub fn text_rows(rows: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    clean_rows(rows.into_iter().map(|row| row.into_iter().map(Some).collect()).collect())
+}

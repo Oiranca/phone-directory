@@ -1,13 +1,7 @@
 //! Replays the Electron spreadsheet fixtures through the Tauri parser.
 //!
-//! The crate is a binary, so the module is compiled into this test by path.
 //! Each fixture has a golden file holding the Electron parser's output;
 //! `scripts/tauri-spreadsheet-parity` checks the same goldens from that side.
-
-#![allow(dead_code)]
-
-#[path = "../src/spreadsheet_import/mod.rs"]
-mod spreadsheet_import;
 
 use std::{fs, path::PathBuf};
 
@@ -22,7 +16,7 @@ fn is_workbook(path: &PathBuf) -> bool {
 }
 
 fn tauri_outcome(source_name: &str, bytes: &[u8]) -> Value {
-    match spreadsheet_import::normalize_workbook(source_name, bytes) {
+    match super::normalize_workbook(source_name, bytes) {
         Ok(normalized) => json!({ "ok": normalized.to_json() }),
         Err(message) => json!({ "error": message }),
     }
@@ -80,4 +74,76 @@ fn typed_cell_workbooks_match_the_electron_output() {
 #[test]
 fn libreoffice_and_excel_style_workbooks_match_the_electron_output() {
     assert_directory_matches("handmade", 3, &[]);
+}
+
+const PREVIEW_EDITOR: &str = "Editor de prueba";
+const PREVIEW_FIELDS: [&str; 17] = [
+    "fileName",
+    "totalRowCount",
+    "validRowCount",
+    "invalidRowCount",
+    "warningCount",
+    "recordCount",
+    "typeCounts",
+    "areaCounts",
+    "rowIssues",
+    "warnings",
+    "previewRows",
+    "detectedFormat",
+    "detectionConfidence",
+    "beepersSkippedRowCount",
+    "socialHandleSkippedRowCount",
+    "parsedBeepersCellCount",
+    "incomingBeeperRecordCount",
+];
+
+/// Records and preview built from a workbook, without the audit stamps.
+fn tauri_preview(source_name: &str, bytes: &[u8]) -> Value {
+    let parsed = super::parse_spreadsheet(bytes, source_name, PREVIEW_EDITOR).expect("fixture imports");
+    let records: Vec<Value> = parsed
+        .records
+        .into_iter()
+        .map(|mut record| {
+            record.as_object_mut().expect("record is an object").remove("audit");
+            record
+        })
+        .collect();
+    let preview: serde_json::Map<String, Value> = PREVIEW_FIELDS.iter().map(|field| ((*field).to_owned(), parsed.preview[*field].clone())).collect();
+
+    json!({ "records": records, "preview": preview })
+}
+
+/// Fixtures of `directory` whose records or preview differ from Electron's.
+fn mismatched_previews(directory: &str) -> (usize, Vec<String>) {
+    let mut goldens: Vec<PathBuf> = fs::read_dir(fixtures_root().join(directory))
+        .expect("fixture directory exists")
+        .map(|entry| entry.expect("fixture entry is readable").path())
+        .filter(|path| path.to_string_lossy().ends_with(".preview.golden.json"))
+        .collect();
+    goldens.sort();
+
+    let mismatched = goldens
+        .iter()
+        .map(|golden| golden.to_string_lossy().trim_end_matches(".preview.golden.json").to_owned())
+        .filter(|workbook| {
+            let expected: Value = serde_json::from_slice(&fs::read(format!("{workbook}.preview.golden.json")).expect("preview golden exists")).expect("preview golden is JSON");
+            let golden: Value = serde_json::from_slice(&fs::read(format!("{workbook}.golden.json")).expect("golden file exists")).expect("golden file is JSON");
+            let source_name = golden["sourceName"].as_str().expect("golden names its source file");
+
+            tauri_preview(source_name, &fs::read(workbook).expect("fixture is readable")) != expected
+        })
+        .map(|workbook| PathBuf::from(workbook).file_name().expect("fixture has a name").to_string_lossy().into_owned())
+        .collect();
+
+    (goldens.len(), mismatched)
+}
+
+#[test]
+fn records_and_preview_of_typed_cell_workbooks_match_electron() {
+    assert_eq!(mismatched_previews("cells"), (24, vec!["offset-range.xls".to_owned()]));
+}
+
+#[test]
+fn records_and_preview_of_libreoffice_and_excel_style_workbooks_match_electron() {
+    assert_eq!(mismatched_previews("handmade"), (3, Vec::new()));
 }

@@ -1,0 +1,230 @@
+{
+ "records": [
+  {
+   "id": "cnt_csv_0001",
+   "externalId": "telefonos-varios-telefonos-varios-centralita-con-fecha-75001-2024",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Centralita con fecha",
+   "person": {},
+   "organization": {
+    "department": "Telefonos Varios",
+    "service": "Centralita con fecha",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_2_1",
+      "label": "Número 1",
+      "number": "75001",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_2_2",
+      "label": "Número 2",
+      "number": "2024",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "telefonos-varios-telefonos-varios-centralita-con-fecha-75001-2024",
+    "sheetSlug": "telefonos-varios-telefonos-varios-centralita-con-fecha-75001",
+    "sheetRow": "2024"
+   }
+  },
+  {
+   "id": "cnt_csv_0002",
+   "externalId": "telefonos-varios-telefonos-varios-centralita-con-hora-75002-083000",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Centralita con hora",
+   "person": {},
+   "organization": {
+    "department": "Telefonos Varios",
+    "service": "Centralita con hora",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_3_1",
+      "label": "Número 1",
+      "number": "75002",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_3_2",
+      "label": "Número 2",
+      "number": "083000",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "telefonos-varios-telefonos-varios-centralita-con-hora-75002-083000",
+    "sheetSlug": "telefonos-varios-telefonos-varios-centralita-con-hora-75002",
+    "sheetRow": "083000"
+   }
+  },
+  {
+   "id": "cnt_csv_0003",
+   "externalId": "telefonos-varios-telefonos-varios-centralita-con-decimales-7500300-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Centralita con decimales",
+   "person": {},
+   "organization": {
+    "department": "Telefonos Varios",
+    "service": "Centralita con decimales",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_4_1",
+      "label": "Número 1",
+      "number": "7500300",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "telefonos-varios-telefonos-varios-centralita-con-decimales-7500300-sheet",
+    "sheetSlug": "telefonos-varios-telefonos-varios-centralita-con-decimales-7500300",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0004",
+   "externalId": "telefonos-varios-telefonos-varios-centralita-con-moneda-75004-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Centralita con moneda",
+   "person": {},
+   "organization": {
+    "department": "Telefonos Varios",
+    "service": "Centralita con moneda",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_5_1",
+      "label": "Número 1",
+      "number": "75004",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "telefonos-varios-telefonos-varios-centralita-con-moneda-75004-sheet",
+    "sheetSlug": "telefonos-varios-telefonos-varios-centralita-con-moneda-75004",
+    "sheetRow": "sheet"
+   }
+  }
+ ],
+ "preview": {
+  "fileName": "libreoffice-formats.ods",
+  "totalRowCount": 4,
+  "validRowCount": 4,
+  "invalidRowCount": 0,
+  "warningCount": 0,
+  "recordCount": 4,
+  "typeCounts": {
+   "other": 4
+  },
+  "areaCounts": {
+   "otros": 4
+  },
+  "rowIssues": [],
+  "warnings": [],
+  "previewRows": [
+   {
+    "rowNumber": 2,
+    "status": "accepted",
+    "displayName": "Centralita con fecha",
+    "type": "other",
+    "department": "Telefonos Varios",
+    "area": "otros",
+    "phone1Number": "75001"
+   },
+   {
+    "rowNumber": 3,
+    "status": "accepted",
+    "displayName": "Centralita con hora",
+    "type": "other",
+    "department": "Telefonos Varios",
+    "area": "otros",
+    "phone1Number": "75002"
+   },
+   {
+    "rowNumber": 4,
+    "status": "accepted",
+    "displayName": "Centralita con decimales",
+    "type": "other",
+    "department": "Telefonos Varios",
+    "area": "otros",
+    "phone1Number": "7500300"
+   },
+   {
+    "rowNumber": 5,
+    "status": "accepted",
+    "displayName": "Centralita con moneda",
+    "type": "other",
+    "department": "Telefonos Varios",
+    "area": "otros",
+    "phone1Number": "75004"
+   }
+  ],
+  "detectedFormat": "exportación cruda de hoja de servicios",
+  "detectionConfidence": "low",
+  "beepersSkippedRowCount": 0,
+  "socialHandleSkippedRowCount": 0,
+  "parsedBeepersCellCount": 0,
+  "incomingBeeperRecordCount": 0
+ }
+}
