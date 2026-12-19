@@ -403,6 +403,7 @@ describe("BeepersPage", () => {
 
     const form = screen.getByRole("form", { name: /Nuevo busca/i });
     expect(within(form).queryByLabelText(/^Rol/i)).not.toBeInTheDocument();
+    expect(form.querySelector("#form-department")).toHaveClass("uppercase");
     fireEvent.change(screen.getByLabelText(/número de busca/i), { target: { value: "B-003" } });
     fireEvent.change(screen.getByLabelText(/asignado a/i), { target: { value: "Marta Ruiz" } });
     fireEvent.change(form.querySelector("#form-department")!, { target: { value: "Planta 2" } });
@@ -828,6 +829,35 @@ describe("BeepersPage", () => {
       }));
       expect(screen.getByText("5009")).toBeInTheDocument();
     });
+  });
+
+  it("keeps the imported category as the role when saving an imported record", async () => {
+    const withCategory: ImportedBeeperRecord = { ...mockImportedRecords[0]!, category: "Residente/a" };
+    const updateImportedBeeper = vi.fn().mockResolvedValue(withCategory);
+    setupWindowApi({ listImportedBeepers: vi.fn().mockResolvedValue([withCategory]), updateImportedBeeper });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Editar busca 5001" }));
+    fireEvent.submit(screen.getByRole("form", { name: /Editar busca/i }));
+
+    await waitFor(() => expect(updateImportedBeeper).toHaveBeenCalledWith(
+      "ibsc_00000001",
+      expect.objectContaining({ role: "Residente/a" })
+    ));
+  });
+
+  it("saves an imported record without a category with an empty role, not BUSCA", async () => {
+    const updateImportedBeeper = vi.fn().mockResolvedValue(mockImportedRecords[0]);
+    setupWindowApi({ listImportedBeepers: vi.fn().mockResolvedValue(mockImportedRecords), updateImportedBeeper });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Editar busca 5001" }));
+    fireEvent.submit(screen.getByRole("form", { name: /Editar busca/i }));
+
+    await waitFor(() => expect(updateImportedBeeper).toHaveBeenCalledWith(
+      "ibsc_00000001",
+      expect.objectContaining({ role: "" })
+    ));
   });
 
   it("includes imported records in the result count", async () => {

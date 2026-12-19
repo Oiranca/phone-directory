@@ -310,7 +310,6 @@ describe("router — /beeper and /beeper/new share one mounted page", () => {
     fireEvent.change(screen.getByLabelText(/número de busca/i), { target: { value: "B-003" } });
     fireEvent.change(screen.getByLabelText(/asignado a/i), { target: { value: "Marta Ruiz" } });
     fireEvent.change(form.querySelector("#form-department")!, { target: { value: "Planta 2" } });
-    fireEvent.change(form.querySelector("#form-role")!, { target: { value: "Auxiliar" } });
     fireEvent.submit(form);
 
     await waitFor(() => expect(window.hospitalDirectory.addBeeper).toHaveBeenCalled());
