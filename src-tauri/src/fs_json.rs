@@ -157,8 +157,18 @@ pub fn read_file(path: &Path) -> FileAccessResult<Vec<u8>> {
 
 pub fn read_file_up_to(path: &Path, maximum_bytes: usize) -> FileAccessResult<Vec<u8>> {
     let (parent, name) = open_verified_parent(path, false)?;
+    let metadata = parent
+        .symlink_metadata(&name)
+        .map_err(|error| filesystem_error("read file", path, error))?;
+    if !metadata.file_type().is_file() {
+        return Err(filesystem_error("read file", path, non_regular_file_error(&metadata)));
+    }
+    let mut options = CapOpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NONBLOCK);
     let file = parent
-        .open(&name)
+        .open_with(&name, &options)
         .map_err(|error| filesystem_error("read file", path, error))?;
     assert_relative_path_matches_open_file(&parent, &name, &file)
         .map_err(|error| filesystem_error("read file", path, error))?;
@@ -460,15 +470,45 @@ fn open_verified_parent(path: &Path, allow_missing_leaf: bool) -> FileAccessResu
     Ok((parent, name))
 }
 
+#[cfg(unix)]
 fn assert_relative_path_matches_open_file(parent: &Dir, path: &Path, file: &CapFile) -> io::Result<()> {
     let metadata = parent.symlink_metadata(path)?;
-    let current = parent.open(path)?;
 
-    if metadata.file_type().is_symlink() || !matches_open_file(file, &current)? {
-        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    if !metadata.file_type().is_file() {
+        return Err(non_regular_file_error(&metadata));
     }
 
-    Ok(())
+    matches_open_file_metadata(file, &metadata).and_then(|matches| {
+        matches.then_some(()).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
+    })
+}
+
+#[cfg(not(unix))]
+fn assert_relative_path_matches_open_file(parent: &Dir, path: &Path, file: &CapFile) -> io::Result<()> {
+    let metadata = parent.symlink_metadata(path)?;
+
+    if !metadata.file_type().is_file() {
+        return Err(non_regular_file_error(&metadata));
+    }
+
+    let current = parent.open(path)?;
+
+    matches_open_file(file, &current)?.then_some(()).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
+}
+
+fn non_regular_file_error(metadata: &cap_std::fs::Metadata) -> io::Error {
+    let kind = if metadata.file_type().is_dir() {
+        io::ErrorKind::IsADirectory
+    } else {
+        io::ErrorKind::Unsupported
+    };
+    io::Error::from(kind)
+}
+
+#[cfg(unix)]
+fn matches_open_file_metadata(file: &CapFile, metadata: &cap_std::fs::Metadata) -> io::Result<bool> {
+    let opened = file.try_clone()?.into_std().metadata()?;
+    Ok(opened.file_type().is_file() && opened.dev() == metadata.dev() && opened.ino() == metadata.ino())
 }
 
 fn assert_relative_path_matches_open_directory(parent: &Dir, path: &Path, directory: &Dir) -> io::Result<()> {
@@ -482,21 +522,15 @@ fn assert_relative_path_matches_open_directory(parent: &Dir, path: &Path, direct
     Ok(())
 }
 
+#[cfg(not(unix))]
 fn matches_open_file(opened: &CapFile, current: &CapFile) -> io::Result<bool> {
-    #[cfg(unix)]
-    {
-        let opened = opened.try_clone()?.into_std().metadata()?;
-        let current = current.try_clone()?.into_std().metadata()?;
-        return Ok(opened.dev() == current.dev() && opened.ino() == current.ino());
-    }
-
     #[cfg(windows)]
     {
         return Ok(windows_file_identity(&opened.try_clone()?.into_std())?
             == windows_file_identity(&current.try_clone()?.into_std())?);
     }
 
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(not(windows))]
     Ok(false)
 }
 
@@ -600,7 +634,7 @@ pub(crate) fn filesystem_error(operation: &'static str, path: &Path, error: io::
 mod tests {
     use super::{
         filesystem_error, open_verified_directory_with, read_file, read_file_up_to, retry_transient_replace, write_file_atomically,
-        write_file_atomically_with_replace_and_write,
+        write_file_atomically_with_replace_and_write, write_new_file,
     };
     #[cfg(unix)]
     use super::{ensure_private_directory, write_file_atomically_with_replace};
@@ -906,6 +940,41 @@ mod tests {
         remove_test_directory(&directory);
     }
 
+    #[test]
+    fn rejects_a_directory_for_reads() {
+        let directory = test_directory();
+        let path = directory.join("contacts.json");
+        fs::create_dir(&directory).unwrap();
+        fs::create_dir(&path).unwrap();
+
+        let error = read_file(&path).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::IsADirectory);
+        remove_test_directory(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_fifo_without_a_writer() {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt, sync::mpsc};
+
+        let directory = test_directory();
+        let path = directory.join("contacts.json");
+        fs::create_dir(&directory).unwrap();
+        let path_bytes = CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(path_bytes.as_ptr(), 0o600) }, 0);
+        let (sender, receiver) = mpsc::channel();
+
+        std::thread::spawn(move || sender.send(read_file(&path)).unwrap());
+
+        let error = receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("reading a FIFO must not block")
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        remove_test_directory(&directory);
+    }
+
     #[cfg(unix)]
     #[test]
     fn classifies_unix_transient_filesystem_errors() {
@@ -1083,6 +1152,38 @@ mod tests {
         let error = read_file(&link).unwrap_err();
 
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        remove_test_directory(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_symlink_leaf_for_writes_without_touching_its_target() {
+        let directory = test_directory();
+        let target = directory.join("target.json");
+        let link = directory.join("contacts.json");
+        fs::create_dir(&directory).unwrap();
+        fs::write(&target, b"private").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let error = write_file_atomically(&link, b"updated").unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(fs::read(&target).unwrap(), b"private");
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        remove_test_directory(&directory);
+    }
+
+    #[test]
+    fn write_new_file_refuses_to_replace_an_existing_file() {
+        let directory = test_directory();
+        let path = directory.join("backup.json");
+        fs::create_dir(&directory).unwrap();
+        fs::write(&path, b"original").unwrap();
+
+        let error = write_new_file(&path, b"updated").unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"original");
         remove_test_directory(&directory);
     }
 }

@@ -1403,6 +1403,7 @@ name = "hospiagenda"
 version = "0.6.0"
 dependencies = [
  "cap-std",
+ "libc",
  "regex",
  "serde_json",
  "sha2",
