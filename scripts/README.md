@@ -1,59 +1,17 @@
 # Migration Scripts
 
-## `release-usb.sh`
+## Dependency audit gate (`lib/audit-gate.sh`)
 
-Runs the local release workflow for USB deployment.
-
-```bash
-pnpm run release:usb
-pnpm run release:usb -- mac
-pnpm run release:usb -- linux
-pnpm run release:usb -- win
-```
-
-To produce an initialized USB containing the current managed contacts and
-beepers, pass the app-managed data directory explicitly:
-
-```bash
-pnpm run release:usb -- win --data-dir "$HOME/Library/Application Support/hospiagenda/data"
-```
-
-`--data-dir` requires valid `contacts.json` and `beepers.json`. It also stages
-`settings.json` when present, but only when both `managedPaths` flags are
-`true`, so machine-specific paths cannot leak into the portable release.
-Without this flag, the package intentionally contains no user data.
-
-The command runs typecheck, tests, the production build, dev-mode E2E, and
-`electron-builder --dir` for the target platform. When the target platform
-matches the host platform, it also launches the packaged binary and verifies the
-real `file://` renderer startup path from a temporary copy of the platform
-payload. Existing `dist-portable/portable-data` is left untouched. It writes
-the copy-ready USB layout to:
-
-```bash
-dist-portable/usb-package/
-```
-
-Copy the contents of that directory to the USB root.
-
-The staged package includes the direct platform executable payload,
-`README.txt`, and a generated `RELEASE_MANIFEST.txt` with the build timestamp,
-version, source commit, and initialized-data status. Initialized packages also
-contain `portable-data/data/`; only the supported managed files are copied and
-all are covered by the checksum manifest. Linux packages may also include
-`HospiAgenda.AppImage` when the build configuration produces it.
-
-For the full packaging and operator handoff process, see
-[../docs/USB_RELEASE_HANDOFF_CHECKLIST.md](../docs/USB_RELEASE_HANDOFF_CHECKLIST.md).
-
-### Dependency Audit Gate
-
-The release script sources `scripts/lib/audit-gate.sh` and calls `run_audit_gate` early in the pipeline (after typecheck, before tests and build). The gate:
+`scripts/lib/audit-gate.sh` is a sourceable library; `run_audit_gate` sets
+`AUDIT_STATUS_LINE` for the caller to record. Its tests run in `pnpm run ci`
+(`pnpm run test:audit-gate`); the Tauri USB package script, in progress
+(PR #573), is meant to source it. The former
+`release-usb.sh` (Electron) has been removed. The gate:
 
 1. Runs `pnpm audit --json` to collect the current advisory list.
 2. Filters out every advisory whose GHSA ID appears in `scripts/audit-allowlist.json` (explicitly accepted risks).
-3. **Fails the release** if any high-severity or critical advisory is _not_ in the allowlist.
-4. Records the result in `RELEASE_MANIFEST.txt` — either `Dependency audit: PASSED (allowlist N entries)` or `Dependency audit: BYPASSED — reason: <reason>`.
+3. **Fails** if any high-severity or critical advisory is _not_ in the allowlist.
+4. Sets the status line to either `Dependency audit: PASSED (allowlist N entries)` or `Dependency audit: BYPASSED — reason: <reason>`.
 
 If the gate fails because of a non-advisory error (network outage, registry unreachable) the message reads:
 
@@ -63,7 +21,7 @@ If the gate fails because of a non-advisory error (network outage, registry unre
 
 This is distinct from an advisory failure message, which lists `NON-ALLOWLISTED` advisories by package and GHSA ID.
 
-#### Advisory allowlist
+### Advisory allowlist
 
 `scripts/audit-allowlist.json` is the machine-readable source of truth for accepted risks. Each entry requires the following fields:
 
@@ -78,75 +36,41 @@ This is distinct from an advisory failure message, which lists `NON-ALLOWLISTED`
 
 The accepted **identity** of an entry is the composite of its GHSA `id` **and** `package`. A single GHSA advisory that affects more than one package (e.g. `GHSA-2j2x-hqr9-3h42` covering both `react-router` and `react-router-dom`) is therefore represented as one allowlist entry per package, all sharing the same `id`. A live advisory is suppressed only when its GHSA id, package name, and normalized severity all match an accepted identity.
 
-The gate validates all required fields and rejects the run (exit 3) if any entry is malformed, contains a duplicate **identity** (the same GHSA `id` **and** the same `package`), or is **expired** (current date > `expires`). An expired entry requires the advisory to be re-reviewed and the `expires` date updated — or the advisory resolved — before a new release can proceed.
+The gate validates all required fields and rejects the run (exit 3) if any entry is malformed, contains a duplicate **identity** (the same GHSA `id` **and** the same `package`), or is **expired** (current date > `expires`). An expired entry requires the advisory to be re-reviewed and the `expires` date updated — or the advisory resolved — before a release can proceed.
 
 Adding an entry with a realistic `expires` date (typically 3–6 months from review) is the correct way to accept a known advisory rather than using `SKIP_AUDIT=1`.
 
 See `SECURITY.md → Accepted Risks` for a human-readable summary of each accepted advisory.
 
-#### Bypassing the gate
+### Bypassing the gate
 
 `SKIP_AUDIT=1` skips the audit entirely. A non-empty `SKIP_AUDIT_REASON` is **required** — without it the release aborts:
 
 ```bash
 SKIP_AUDIT=1 SKIP_AUDIT_REASON="Emergency exception documented in SECURITY.md" \
-  pnpm run release:usb
+  <command that calls run_audit_gate>
 ```
 
-The bypass reason is written to `RELEASE_MANIFEST.txt` so every produced artifact is traceable. The value must be exactly `"1"` — other values (`true`, `yes`, `2`, or empty) are ignored and the gate runs normally.
+The bypass reason is recorded in the gate status line (`Dependency audit: BYPASSED — reason: <reason>`) that the calling release script writes to its manifest, so every produced artifact is traceable. The value must be exactly `"1"` — other values (`true`, `yes`, `2`, or empty) are ignored and the gate runs normally.
 
 Do not use `SKIP_AUDIT=1` to suppress uninvestigated advisories. Use the allowlist instead.
 
-#### Running the gate tests
+### Running the gate tests
 
 The gate logic is tested in isolation using a stubbed `pnpm` executable (no real network calls):
 
 ```bash
-bash scripts/release-usb.audit.test.sh
+bash scripts/audit-gate.test.sh
 # or via pnpm script:
 pnpm run test:audit-gate
 ```
 
-Tests cover: clean pass, non-allowlisted advisory failure, allowlisted-only pass, infra/network error, bypass with and without reason, and strict `SKIP_AUDIT=1` matching.
+Tests cover: clean pass, non-allowlisted advisory failure, allowlisted-only pass, infra/network error, bypass with and without reason, strict `SKIP_AUDIT=1` matching, and the production-path call with no test-only sentinels. `pnpm run test:audit-gate:smoke` runs the curated fast subset used by the pre-commit hook.
 
-### Packaged startup smoke
 
-`pnpm install --frozen-lockfile` installs the pinned `agent-browser` CLI. The
-unbundled `pnpm run test:e2e` check uses it for eight viewport sizes, import
-and conflict flows, persistence, backup restore, phone privacy, and search
-performance. The directory/import, privacy, and search groups use separate
-profiles and continue independently after a group fails. Checks within a
-group stop at its first failure.
+## `tauri-spreadsheet-parity/`
 
-The same command writes the Tailwind visual baseline for Directory, New record,
-Beepers, and Settings at 320, 768, 1100, and 1440 CSS px to
-`test-results/agent-browser/tailwind-baseline/`. Each screenshot shows a focused
-control. `metrics.json` records viewport, navigation, heading, border, and
-focus styles. The E2E test compares every entry against the checked-in Tailwind 4
-metrics. Compare screenshots with the checked-in Tailwind 3 and 4 captures
-under `docs/visual-baseline/`; see `docs/TAILWIND_VISUAL_BASELINE.md` for
-review steps. Set `E2E_MASTER_IMPORT_PATH` to run an additional isolated import
-and directory check against an existing master JSON file. On macOS, follow `AGENTS.md` and launch this command through
-`launchctl submit` instead of running it in the foreground.
-
-For an intentional import into an existing app profile, also set
-`E2E_MASTER_IMPORT_USER_DATA_PATH` to its Electron user-data directory and
-`E2E_ALLOW_PERSISTENT_MASTER_IMPORT=1`. This replaces that profile's contacts
-and beepers; make a restorable copy first. The default remains a disposable
-temporary profile.
-
-Run the packaged startup smoke on each target OS before release handoff:
-
-```bash
-pnpm run test:e2e:packaged
-```
-
-The script builds the current platform with `electron-builder --dir`, copies the
-platform payload to a temporary directory, launches that copy, connects
-agent-browser to Electron, asserts the renderer loaded from `file://`, and waits
-for the main directory UI. `release-usb.sh` runs the same smoke automatically
-when the release target matches the host platform; cross-built artifacts must be
-smoked on their own OS.
+Frozen goldens for the Tauri spreadsheet importer, captured from the removed Electron parsers. See [tauri-spreadsheet-parity/README.md](./tauri-spreadsheet-parity/README.md).
 
 ## `extract_ods_to_csv.py`
 

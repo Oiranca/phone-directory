@@ -25,15 +25,14 @@ Use `mcp__linear-server__list_issue_statuses` with the team ID to resolve the "I
 
 ## Stack
 
-Electron + React 18 + TypeScript + Vite + Vitest. IPC contracts validated with Zod. Atomic writes via `writeJsonFile` (dual-fsync). Data stored in user's app data directory.
+Tauri + React 19 + TypeScript + Vite + Vitest. The renderer calls Rust commands through `window.hospitalDirectory`; payloads are validated with Zod. Atomic JSON writes live in `src-tauri/src/fs_json.rs`. Packaged builds store data in `portable-data/` beside the executable; debug builds use the OS Tauri application-data directory. Automated checks: `pnpm run ci` (lint, typecheck, Vitest, audit-gate tests, renderer build) and `cargo test --manifest-path src-tauri/Cargo.toml`.
 
 ## Key Paths
 
-- `src/main/` — Electron main process (services, IPC handlers, utils)
-- `src/renderer/` — React renderer (pages, components)
-- `src/preload/index.cts` — context bridge (IPC surface exposed to renderer)
+- `src-tauri/` — Tauri Rust backend (commands, storage, imports, backups)
+- `src/renderer/` — React renderer (pages, components); `services/tauri-api.ts` maps `window.hospitalDirectory` to Rust commands
 - `src/shared/` — shared types and Zod schemas
-- `data/` — runtime data files (contacts.json, audit-log.json, backups)
+- `data/` — example data files (`contacts.example.json`, `settings.example.json`)
 
 ## Current Handoff
 

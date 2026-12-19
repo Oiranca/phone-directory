@@ -6,56 +6,20 @@ This project ships unsigned portable builds by default, including USB releases. 
 
 ## Current repository support
 
-- `package.json` now enables macOS hardened runtime and points electron-builder at the checked-in entitlement files in `build-resources/`
-- Windows signing is expected to be provided by electron-builder when the appropriate certificate configuration or signing environment variables are present
-- macOS notarization is expected to be handled by electron-builder when the required Apple credentials are present in the environment
+- The Tauri application (`src-tauri/`) is the only runtime. Electron and electron-builder, which the earlier signing setup relied on, were removed (see `docs/DECISIONS.md`, 2026-12-19).
+- Tauri bundling is disabled in `src-tauri/tauri.conf.json` (`bundle.active: false`) and no signing identity, certificate or notarization setting is configured. `pnpm tauri:build:raw` produces an unsigned executable.
+- The macOS hardened-runtime entitlements that electron-builder used were removed with it. A signed macOS build needs entitlements chosen for Tauri, not the Electron ones.
+- The Tauri USB package script is in progress (PR #573). Signing is not part of it.
 
-## Windows
+## Enabling signing later
 
-Optional signed release path:
+Tauri supports Windows signing and macOS signing plus notarization through its bundler configuration; see the Tauri distribution documentation for the exact keys. Enabling it needs its own change that:
 
-1. Use an EV code-signing certificate if immediate SmartScreen trust is required
-2. If EV hardware-token signing is not practical, use Azure Trusted Signing or a standard code-signing certificate and accept SmartScreen reputation warm-up
-3. Run the existing Windows packaging command from a signing-capable environment:
+1. turns bundling on and adds the platform signing settings to `src-tauri/tauri.conf.json`;
+2. supplies credentials from CI secrets or a platform keychain, never from the repository;
+3. adds the verification steps below to the release checklist.
 
-```bash
-pnpm run build:dist:win
-```
-
-Common electron-builder signing inputs:
-
-- `WIN_CSC_LINK`
-- `WIN_CSC_KEY_PASSWORD`
-- `CSC_LINK`
-- `CSC_KEY_PASSWORD`
-- `AZURE_TENANT_ID`
-- `AZURE_CLIENT_ID`
-- `AZURE_CLIENT_SECRET`
-
-Notes:
-
-- electron-builder signs Windows output automatically when valid signing configuration is available
-- since June 2023, Microsoft recommends EV signing for warning-free distribution on fresh machines
-
-## macOS
-
-Optional signed release path:
-
-1. Import a `Developer ID Application` certificate into the macOS keychain, or provide it via `CSC_LINK` / `CSC_KEY_PASSWORD`
-2. Provide one notarization credential set supported by electron-builder:
-   - `APPLE_API_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`
-   - or `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`
-   - or `APPLE_KEYCHAIN`, `APPLE_KEYCHAIN_PROFILE`
-3. Run the existing macOS packaging command from a macOS machine:
-
-```bash
-pnpm run build:dist:mac
-```
-
-The checked-in entitlements enable the Electron requirements called out by the official notarization tooling:
-
-- `com.apple.security.cs.allow-jit`
-- `com.apple.security.cs.disable-library-validation`
+On Windows, an EV certificate gives immediate SmartScreen trust; Azure Trusted Signing or a standard certificate works but needs SmartScreen reputation to warm up.
 
 ## Verification checklist for signed releases
 

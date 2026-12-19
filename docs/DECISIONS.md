@@ -35,7 +35,7 @@ deleted when no longer needed.
 Passphrase encryption for portable deployments is deferred until there is a concrete
 operator key-management flow. Encryption without recovery, rotation, and handoff
 procedures would increase data-loss risk while decrypted data still exists in the running
-Electron process.
+application process.
 
 ### Revisit When
 
@@ -161,7 +161,7 @@ false confidence in a safety guarantee the system does not actually provide.
 - **No real user identity/session model.** The `editorName` field recorded in audit
   entries is free-text local input, not an authenticated identity or session principal.
 - **No network/sync layer at all.** The current architecture has no transport beyond
-  local Electron IPC between the main and renderer processes.
+  Tauri commands between the Rust backend and the renderer webview.
 
 ### What would be reused vs. rebuilt
 
@@ -208,3 +208,19 @@ bypass was introduced.
 Updated the existing `js-yaml` override to 4.3.2, Vitest to 4.1.11, and added
 the narrow Joi 18.2.5 transitive override. The audit is clean and the allowlist
 remains empty.
+
+# 2026-12-19 — Remove Electron; Tauri is the only runtime
+
+The Electron main and preload processes, electron-builder packaging, the
+headless Electron e2e suite (agent-browser, visual baseline, packaged startup
+smoke) and `release-usb.sh` are removed. The Rust application in `src-tauri/`
+is the only runtime. Automated checks are Vitest (renderer and shared code)
+and `cargo test` (backend, including the spreadsheet parity goldens). The USB
+package script for Tauri is tracked in PR #573.
+
+The spreadsheet parity goldens under
+`src-tauri/tests/fixtures/spreadsheet-parity` stay as frozen references of the
+Electron parsers' output; see `scripts/tauri-spreadsheet-parity/README.md`.
+The Electron-only overrides (`js-yaml`, `tar`, `tmp`, `undici`, `fast-uri`,
+`joi`, `@xmldom/xmldom`, old `brace-expansion` ranges) were dropped because
+nothing in the dependency tree resolves those packages any more.
