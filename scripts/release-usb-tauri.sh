@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# Builds a copy-ready Windows USB package of the Tauri app from any host with
+# the GNU Windows toolchain (x86_64-pc-windows-gnu + mingw-w64).
+# Output: dist-portable/usb-package/
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUST_TARGET="x86_64-pc-windows-gnu"
+TARGET_DIR="$REPO_ROOT/src-tauri/target/$RUST_TARGET/release"
+DATA_SOURCE_DIR=""
+DIST_ROOT="$REPO_ROOT/dist-portable"
+PACKAGE_ROOT="$DIST_ROOT/usb-package"
+INITIAL_DATA_SNAPSHOT=""
+INITIAL_DATA_STATUS="EMPTY (created on first launch)"
+
+log() {
+  printf '[release-usb-tauri] %s\n' "$1"
+}
+
+usage() {
+  cat >&2 <<'USAGE'
+Usage: pnpm run release:usb:tauri -- [win] [--data-dir <managed-data-directory>]
+
+Only the Windows package is supported. --data-dir must point to the app-managed
+data directory containing contacts.json and beepers.json. settings.json is
+optional and must use managed portable paths.
+USAGE
+}
+
+cleanup() {
+  if [[ -n "$INITIAL_DATA_SNAPSHOT" && -d "$INITIAL_DATA_SNAPSHOT" ]]; then
+    rm -rf "$INITIAL_DATA_SNAPSHOT"
+  fi
+}
+
+trap cleanup EXIT
+
+read_package_version() {
+  node -p "require('./package.json').version"
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --|win)
+      shift
+      ;;
+    --data-dir)
+      if [[ $# -lt 2 || -z "$2" || -n "$DATA_SOURCE_DIR" ]]; then
+        usage
+        exit 2
+      fi
+      DATA_SOURCE_DIR="$2"
+      shift 2
+      ;;
+    --data-dir=*)
+      if [[ -n "$DATA_SOURCE_DIR" || -z "${1#--data-dir=}" ]]; then
+        usage
+        exit 2
+      fi
+      DATA_SOURCE_DIR="${1#--data-dir=}"
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown release argument: $1" >&2
+      usage
+      exit 2
+      ;;
+  esac
+done
+
+cd "$REPO_ROOT"
+
+if [[ -n "$DATA_SOURCE_DIR" ]]; then
+  DATA_SOURCE_DIR="$(node -e 'process.stdout.write(require("node:path").resolve(process.argv[1]));' "$DATA_SOURCE_DIR")"
+  case "$DATA_SOURCE_DIR" in
+    "$DIST_ROOT"|"$DIST_ROOT"/*)
+      echo "The initialized data source cannot be inside dist-portable because release cleanup removes that directory." >&2
+      exit 2
+      ;;
+  esac
+
+  INITIAL_DATA_SNAPSHOT="$(mktemp -d "${TMPDIR:-/tmp}/hospiagenda-release-data.XXXXXX")"
+  INITIAL_DATA_FILES="$(node "$REPO_ROOT/scripts/lib/validate-initial-data.mjs" "$DATA_SOURCE_DIR" "$INITIAL_DATA_SNAPSHOT")"
+  INITIAL_DATA_STATUS="INCLUDED ($INITIAL_DATA_FILES)"
+  log "Initialized data validated and snapshotted: $INITIAL_DATA_FILES"
+fi
+
+log "Checking the Windows GNU toolchain"
+missing=()
+command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 || missing+=("x86_64-w64-mingw32-gcc (brew install mingw-w64)")
+command -v x86_64-w64-mingw32-windres >/dev/null 2>&1 || missing+=("x86_64-w64-mingw32-windres (brew install mingw-w64)")
+if ! rustup target list --installed 2>/dev/null | grep -qx "$RUST_TARGET"; then
+  missing+=("rust target $RUST_TARGET (rustup target add $RUST_TARGET)")
+fi
+if [[ ${#missing[@]} -gt 0 ]]; then
+  echo "Missing build requirements:" >&2
+  printf '  - %s\n' "${missing[@]}" >&2
+  exit 1
+fi
+
+log "Cleaning previous portable output"
+rm -rf "$DIST_ROOT"
+
+log "Running typecheck"
+pnpm typecheck
+
+log "Running dependency audit"
+# Same gate and same env hygiene as release-usb.sh: only the test-only
+# sentinels are unset; SKIP_AUDIT / SKIP_AUDIT_REASON stay reachable and are
+# recorded in the manifest by the gate.
+unset AUDIT_GATE_TEST_MODE AUDIT_ALLOWLIST
+# shellcheck source=scripts/lib/audit-gate.sh
+source "$REPO_ROOT/scripts/lib/audit-gate.sh"
+AUDIT_STATUS_LINE=""
+run_audit_gate
+log "$AUDIT_STATUS_LINE"
+
+log "Running tests"
+pnpm test
+cargo test --manifest-path "$REPO_ROOT/src-tauri/Cargo.toml"
+
+# Must go through the Tauri CLI: it enables the custom-protocol feature that
+# serves the embedded frontend. A plain `cargo build --release` produces an
+# executable that loads the dev server URL instead.
+log "Building the Windows executable ($RUST_TARGET)"
+pnpm tauri build --no-bundle --target "$RUST_TARGET"
+
+log "Preparing USB package layout"
+rm -rf "$PACKAGE_ROOT"
+mkdir -p "$PACKAGE_ROOT/portable-data"
+
+copy_required() {
+  local source="$1"
+  local target="$2"
+
+  if [[ ! -f "$source" ]]; then
+    echo "Missing expected build artifact: $source" >&2
+    exit 1
+  fi
+
+  cp "$source" "$target"
+}
+
+copy_required "$TARGET_DIR/hospiagenda.exe" "$PACKAGE_ROOT/HospiAgenda.exe"
+# The GNU build loads WebView2Loader.dll at startup; without it Windows refuses
+# to launch the executable.
+copy_required "$TARGET_DIR/WebView2Loader.dll" "$PACKAGE_ROOT/WebView2Loader.dll"
+copy_required "$REPO_ROOT/usb-launchers/README.tauri-win.txt" "$PACKAGE_ROOT/README.txt"
+
+if [[ -n "$INITIAL_DATA_SNAPSHOT" ]]; then
+  log "Staging initialized portable data"
+  mkdir -p "$PACKAGE_ROOT/portable-data/data"
+  for data_file in contacts.json beepers.json settings.json; do
+    if [[ -f "$INITIAL_DATA_SNAPSHOT/$data_file" ]]; then
+      cp "$INITIAL_DATA_SNAPSHOT/$data_file" "$PACKAGE_ROOT/portable-data/data/$data_file"
+      chmod 600 "$PACKAGE_ROOT/portable-data/data/$data_file"
+    fi
+  done
+fi
+
+cat > "$PACKAGE_ROOT/RELEASE_MANIFEST.txt" <<MANIFEST
+HospiAgenda USB release (Tauri)
+Generated: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
+Platform: win (x86_64, built on $(uname -s) with $RUST_TARGET)
+Version: $(read_package_version)
+Source commit: $(git rev-parse --short HEAD)
+${AUDIT_STATUS_LINE}
+Initial data: ${INITIAL_DATA_STATUS}
+Signing: UNSIGNED (Windows SmartScreen may warn on first launch)
+
+Copy the contents of this directory to the USB root.
+Double-click HospiAgenda.exe. It stores data in portable-data beside the executable.
+MANIFEST
+
+log "Computing SHA-256 checksums for release artifacts"
+
+CHECKSUM_FILE="$PACKAGE_ROOT/RELEASE_MANIFEST.txt.sha256"
+
+SHA256_CMD=()
+if command -v shasum >/dev/null 2>&1; then
+  SHA256_CMD=(shasum -a 256)
+elif command -v sha256sum >/dev/null 2>&1; then
+  SHA256_CMD=(sha256sum)
+else
+  log "WARNING: neither shasum nor sha256sum found — skipping checksum generation"
+fi
+
+if [ "${#SHA256_CMD[@]}" -gt 0 ]; then
+  # RELEASE_MANIFEST.txt is excluded because the checksum block is appended to
+  # it after this step; the .sha256 file is excluded to avoid circularity.
+  (
+    cd "$PACKAGE_ROOT"
+    find . -type f \
+      ! -name 'RELEASE_MANIFEST.txt.sha256' \
+      ! -name 'RELEASE_MANIFEST.txt' \
+      -print0 \
+      | sort -z \
+      | xargs -0 "${SHA256_CMD[@]}" \
+      > "$CHECKSUM_FILE"
+  )
+
+  log "Checksums written: $CHECKSUM_FILE"
+
+  {
+    printf '\n--- SHA-256 Artifact Checksums ---\n'
+    printf 'Verify on target: cd <usb-package> && %s -c RELEASE_MANIFEST.txt.sha256\n\n' "${SHA256_CMD[*]}"
+    cat "$CHECKSUM_FILE"
+  } >> "$PACKAGE_ROOT/RELEASE_MANIFEST.txt"
+fi
+
+log "USB package ready: $PACKAGE_ROOT"

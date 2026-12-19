@@ -28,6 +28,7 @@
     "tauri:dev": "tauri dev",
     "tauri:build:raw": "tauri build --no-bundle",
     "release:usb": "bash scripts/release-usb.sh",
+    "release:usb:tauri": "bash scripts/release-usb-tauri.sh",
     "test:audit-gate": "bash scripts/release-usb.audit.test.sh",
     "test:audit-gate:smoke": "AUDIT_GATE_SMOKE=1 bash scripts/release-usb.audit.test.sh",
     "test:e2e": "node scripts/agent-browser-e2e.mjs",
