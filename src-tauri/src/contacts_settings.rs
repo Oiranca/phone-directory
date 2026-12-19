@@ -92,6 +92,15 @@ pub fn write_settings(path: &Path, settings: &AppSettings) -> Result<(), Contact
     write_json(path, &normalized)
 }
 
+/// Normalizes and validates one record the way a record of a stored dataset is.
+pub(crate) fn validated_record(record: &Value) -> Option<Value> {
+    let mut dataset = serde_json::json!({ "records": [record] });
+    normalize_contacts(&mut dataset, "import".to_owned()).ok()?;
+    let record = dataset["records"][0].take();
+    validate_record(&record, "import").ok()?;
+    Some(record)
+}
+
 pub fn default_contacts() -> ContactsDataset {
     serde_json::from_str(include_str!("../../data/contacts.example.json"))
         .expect("the bundled contacts fixture is valid JSON")
@@ -719,7 +728,7 @@ pub(crate) fn is_rfc3339_without_leap_second(value: &str) -> bool {
             .is_match(time)
 }
 
-fn is_ecmascript_whitespace(character: char) -> bool {
+pub(crate) fn is_ecmascript_whitespace(character: char) -> bool {
     matches!(character,
         '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}' |
         '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' |
