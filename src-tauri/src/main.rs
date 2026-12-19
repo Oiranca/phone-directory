@@ -18,6 +18,7 @@ mod csv_reader;
 mod csv_import;
 mod import_rows;
 mod import_merge;
+mod tabular_import;
 
 use std::{
     fs,
@@ -623,18 +624,71 @@ async fn browse_for_path(app: tauri::AppHandle, path_type: String) -> Result<Opt
 async fn pick_and_import_dataset(
     app: tauri::AppHandle,
     pending: State<'_, json_import::PendingJsonImports>,
+    pending_tabular: State<'_, tabular_import::PendingTabularImports>,
 ) -> Result<serde_json::Value, String> {
     let selected = app
         .dialog()
         .file()
         .set_title("Importar directorio")
-        .add_filter("Archivos importables", &["json"])
+        .add_filter("Archivos importables", &["json", "csv"])
         .blocking_pick_file();
     let Some(selected) = selected else {
         return Ok(serde_json::json!({ "kind": "cancelled" }));
     };
     let source_path = selected.into_path().map_err(|_| "No se pudo acceder al archivo seleccionado.".to_owned())?;
-    json_import::preview_selected_file(&current_managed_paths(&app)?, &pending, &source_path)
+    tabular_import::preview_selected_file(&current_managed_paths(&app)?, &pending, &pending_tabular, &source_path)
+}
+
+#[tauri::command]
+async fn preview_csv_import(
+    app: tauri::AppHandle,
+    pending: State<'_, tabular_import::PendingTabularImports>,
+) -> Result<Option<serde_json::Value>, String> {
+    let selected = app
+        .dialog()
+        .file()
+        .set_title("Preparar importación de agenda")
+        .add_filter("Hojas de cálculo", &["csv"])
+        .blocking_pick_file();
+    let Some(selected) = selected else {
+        return Ok(None);
+    };
+    let source_path = selected.into_path().map_err(|_| "No se pudo acceder al archivo seleccionado.".to_owned())?;
+    tabular_import::preview_csv_file(&current_managed_paths(&app)?, &pending, &source_path).map(Some)
+}
+
+#[tauri::command]
+fn cancel_csv_import_preview(import_token: Option<String>, pending: State<'_, tabular_import::PendingTabularImports>) {
+    if let Some(import_token) = import_token {
+        tabular_import::cancel_import(&pending, &import_token);
+    }
+}
+
+#[tauri::command]
+fn resolve_csv_import_counts(
+    app: tauri::AppHandle,
+    import_token: String,
+    policies: Vec<serde_json::Value>,
+    pending: State<'_, tabular_import::PendingTabularImports>,
+) -> Result<serde_json::Value, String> {
+    tabular_import::resolve_import_counts(&current_managed_paths(&app)?, &pending, &import_token, &policies)
+}
+
+#[tauri::command]
+fn import_csv_dataset(
+    app: tauri::AppHandle,
+    import_token: String,
+    policies: Vec<serde_json::Value>,
+    pending: State<'_, tabular_import::PendingTabularImports>,
+    audit_log: State<'_, Mutex<audit_log::AuditLog>>,
+    write_lock: State<'_, ContactWriteLock>,
+    edit_count: State<'_, EditCount>,
+) -> Result<serde_json::Value, String> {
+    let _guard = write_lock.0.lock().map_err(|_| "contact write lock failed".to_owned())?;
+    let paths = current_managed_paths(&app)?;
+    let result = tabular_import::confirm_import(&paths, &pending, &import_token, &policies, &audit_log)?;
+    note_auto_backup_edit(&app, &paths, &edit_count);
+    Ok(result)
 }
 
 #[tauri::command]
@@ -1076,6 +1130,7 @@ fn main() {
         .manage(ContactWriteLock(Mutex::new(())))
         .manage(EditCount(Mutex::new(0)))
         .manage(json_import::PendingJsonImports::default())
+        .manage(tabular_import::PendingTabularImports::default())
         .setup(|app| {
             if let Ok(paths) = current_managed_paths(app.handle()) {
                 let _ = app.state::<Mutex<audit_log::AuditLog>>().lock()
@@ -1115,6 +1170,10 @@ fn main() {
             pick_and_import_dataset,
             confirm_json_import,
             cancel_json_import,
+            preview_csv_import,
+            cancel_csv_import_preview,
+            resolve_csv_import_counts,
+            import_csv_dataset,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HospiAgenda")
