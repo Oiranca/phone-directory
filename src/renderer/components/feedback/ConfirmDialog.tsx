@@ -14,6 +14,11 @@ interface ConfirmDialogProps {
   cancelDisabled?: boolean;
   busyMessage?: string;
   /**
+   * Whether a click on the backdrop cancels the dialog. A dialog that would
+   * discard unsaved or staged work passes false; Escape still cancels.
+   */
+  dismissOnBackdrop?: boolean;
+  /**
    * Which button receives focus when the busy status unmounts while the dialog
    * stays open (the buttons became enabled again). Cancel by default, matching
    * the open-time choice; a dialog whose confirm is the retry passes "confirm".
@@ -39,6 +44,7 @@ export function ConfirmDialog({
   confirmDisabled = false,
   cancelDisabled = false,
   busyMessage,
+  dismissOnBackdrop = true,
   focusOnRecover = 'cancel',
   children
 }: ConfirmDialogProps) {
@@ -50,7 +56,7 @@ export function ConfirmDialog({
   const messageId = useId();
   // A busy dialog (cancel disabled) ignores the backdrop, like Escape.
   const backdropClose = useBackdropClose(() => {
-    if (!cancelDisabled) onCancel();
+    if (dismissOnBackdrop && !cancelDisabled) onCancel();
   });
 
   // Keeps a reference to the dialog node even after React removes it from the

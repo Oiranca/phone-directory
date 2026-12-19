@@ -112,6 +112,16 @@ describe('ConfirmDialog', () => {
       expect(onCancel).not.toHaveBeenCalled();
     });
 
+    it('stays open on backdrop click when dismissOnBackdrop is false, yet still cancels on Escape', () => {
+      const { dialog, onCancel } = renderWithBox({ dismissOnBackdrop: false });
+
+      press(dialog, OUTSIDE);
+      expect(onCancel).not.toHaveBeenCalled();
+
+      fireEvent(dialog, new Event('cancel', { cancelable: true }));
+      expect(onCancel).toHaveBeenCalledOnce();
+    });
+
     it('stays open on backdrop click while cancel is disabled', () => {
       const { dialog, onCancel } = renderWithBox({ cancelDisabled: true, confirmDisabled: true });
 
