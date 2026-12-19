@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { FormEvent } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -29,10 +29,43 @@ afterEach(() => {
 });
 
 describe("AppShell — default mode", () => {
-  it("reserves the measured mobile rail height", () => {
-    renderShell();
+  it("shows the service rail on the Agenda page only, and gives other pages the full width", () => {
+    const { unmount } = renderShell({}, ["/"]);
+    expect(document.querySelector("[data-service-rail]")).toBeInTheDocument();
+    unmount();
 
-    expect(screen.getByRole("main").parentElement).toHaveClass("pb-[var(--nav-rail-height,72px)]");
+    renderShell({}, ["/settings"]);
+    expect(document.querySelector("[data-service-rail]")).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Servicios de la agenda" })).not.toBeInTheDocument();
+  });
+
+  it("puts the primary navigation in the header, not in a side rail", () => {
+    renderShell({}, ["/settings"]);
+
+    expect(screen.getByRole("banner")).toContainElement(screen.getByRole("navigation", { name: "Navegación principal" }));
+    expect(document.querySelector("[data-navigation-sections]")).not.toBeInTheDocument();
+  });
+
+  it("pins the HA mark to the window edge, outside the centered container that holds the navigation", () => {
+    renderShell({}, ["/settings"]);
+
+    const mark = within(screen.getByRole("banner")).getByText("HA");
+    const container = screen.getByRole("navigation", { name: "Navegación principal" }).closest(".max-w-7xl")!;
+    expect(mark).toHaveClass("absolute", "left-4");
+    expect(container).not.toContainElement(mark);
+  });
+
+  it("grows the gap between header entries with the window, between 2px and 32px", () => {
+    renderShell({}, ["/settings"]);
+
+    const row = screen.getByRole("navigation", { name: "Navegación principal" }).parentElement!;
+    expect(row.style.getPropertyValue("--nav-gap")).toBe("clamp(0.125rem, calc((100vw - 64rem) / 40), 2rem)");
+  });
+
+  it("does not render the service rail in recovery mode", () => {
+    renderShell({ isRecoveryMode: true }, ["/"]);
+
+    expect(document.querySelector("[data-service-rail]")).not.toBeInTheDocument();
   });
 
   it("renders nav without a standalone duplicates link", () => {
@@ -79,20 +112,22 @@ describe("AppShell — default mode", () => {
     expect(screen.queryByText("Local")).not.toBeInTheDocument();
   });
 
-  it("header shows the 'AGENDA HOSPITALARIA' eyebrow, no 'Agenda' heading, and never mentions 'MVP'", () => {
+  it("header shows the HA mark instead of the old eyebrow, no 'Agenda' heading, and never mentions 'MVP'", () => {
     renderShell();
     const header = screen.getByRole("banner");
-    expect(screen.getByText("Agenda Hospitalaria")).toBeInTheDocument();
+    expect(within(header).getByText("HA")).toBeInTheDocument();
+    expect(within(header).getByText("HA")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.queryByText(/Agenda Hospitalaria/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
     expect(header.textContent).not.toMatch(/MVP/i);
   });
 
   it("hides the last-import watermark when no import has ever happened", () => {
     renderShell();
-    expect(screen.queryByText(/Última actualización/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Actualizado/)).not.toBeInTheDocument();
   });
 
-  it("shows the last-import watermark as DD-MM-YYYY HH:mm once an import has happened", () => {
+  it("shows the last-import watermark as the date DD-MM-YYYY once an import has happened", () => {
     useAppStore.setState({
       settings: {
         editorName: "",
@@ -110,7 +145,7 @@ describe("AppShell — default mode", () => {
     // timezone.
     const date = new Date("2026-06-15T09:05:00.000Z");
     const pad = (n: number) => String(n).padStart(2, "0");
-    const expected = `Última actualización: ${pad(date.getDate())}-${pad(date.getMonth() + 1)}-${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const expected = `Actualizado ${pad(date.getDate())}-${pad(date.getMonth() + 1)}-${date.getFullYear()}`;
 
     expect(screen.getByText(expected)).toBeInTheDocument();
   });

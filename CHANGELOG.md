@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.14.0] - 2026-12-19
+
+### Added
+
+- Show the 22 agenda services as a list in a left rail on the Agenda page; each opens a read-only modal with that service's contacts, a small search and pagination. The modal shows every phone number.
+- Move the main navigation to the header: Agenda and Buscas, three dropdowns (Otros centros, Centros de salud, Salud mental), and the actions Nuevo registro, Gestión Buscas and Configuración on the right; the current page is marked with an underline and spacing adapts to the window width.
+
+### Changed
+
+- Show the last update in the header as "Actualizado <date>".
+- Keep contacts of zones with their own section (Juan Carlos I, Polivalente, Salud mental) out of the Agenda.
+- Place error toasts below the header and keep focused controls clear of the sticky header.
+
 ## [0.13.1] - 2026-12-19
 
 ### Security

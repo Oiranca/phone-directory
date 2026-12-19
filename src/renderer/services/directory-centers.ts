@@ -133,6 +133,30 @@ export const getHealthCenterNames = (
 export const matchesHealthCenterName = (record: ContactRecord, selectedName: string): boolean =>
   !selectedName || normalizeCenter(getHealthCenterName(record) ?? "") === normalizeCenter(selectedName);
 
+// Contacts of a zone that has its own section can carry the zone only as their
+// department, with no location.center. This maps those department names to the
+// section that lists them, so such a record shows in exactly one section and
+// never in the main Agenda. Health centers and local clinics are left out on
+// purpose: they route by sheet slug or center name, so a record whose
+// department merely says "Centros de salud" (e.g. the first-run seed) stays in
+// the Agenda. A generic "Salud mental" cannot be told apart between the four
+// mental-health units, so it is not mapped either. The data also spells some
+// zones differently ("Juan Carlos 1º", "Polivalente").
+const ZONE_DEPARTMENT_ALIASES: Record<string, readonly string[]> = {
+  hjci: ["Juan Carlos 1º"],
+  "hospital-polivalente": ["Polivalente"]
+};
+const NON_ZONE_DESTINATION_IDS = new Set(["hugcdn", "health-centers", "local-clinics"]);
+
+const ZONE_BY_DEPARTMENT = new Map<string, string>(
+  DIRECTORY_CENTER_DESTINATIONS.filter((destination) => !NON_ZONE_DESTINATION_IDS.has(destination.id)).flatMap(
+    (destination) =>
+      [destination.label, destination.title, ...destination.aliases, ...(ZONE_DEPARTMENT_ALIASES[destination.id] ?? [])].map(
+        (name): [string, string] => [normalizeCenter(name), destination.id]
+      )
+  )
+);
+
 export const matchesDirectoryCenter = (record: ContactRecord, destinationId?: string): boolean => {
   const destination = getDirectoryCenterDestination(destinationId);
   if (!destination) return false;
@@ -148,6 +172,11 @@ export const matchesDirectoryCenter = (record: ContactRecord, destinationId?: st
     const normalizedCenter = normalizeCenter(center);
     return destination.aliases.some((alias) => normalizeCenter(alias) === normalizedCenter);
   }
+
+  // No center: a contact whose department names a zone belongs to that zone's
+  // section only, never to the main Agenda.
+  const zone = ZONE_BY_DEPARTMENT.get(normalizeCenter(record.organization.department ?? ""));
+  if (zone) return destination.id === zone;
 
   if (destination.id === "health-centers") return false;
 

@@ -324,26 +324,73 @@ try {
     throw new Error("ELECTRON_RENDERER_URL did not load the configured dev server");
   }
 
-  browserCommand("eval", "window.resizeTo(390, 844)");
-  await waitFor("390px native window", () => {
-    const size = JSON.parse(browserCommand("eval", `(() => ({
-      outerWidth, innerWidth,
-      navPosition: getComputedStyle(document.querySelector('nav[aria-label="Navegación principal"]').parentElement).position
-    }))()`));
-    return size.outerWidth <= 390 && size.innerWidth < 640 && size.navPosition === "fixed";
+  browserCommand("eval", "window.resizeTo(800, 844)");
+  await waitFor("800px native window", () => {
+    const size = JSON.parse(browserCommand("eval", "({ outerWidth, innerWidth })"));
+    return size.outerWidth <= 800 && size.innerWidth >= 640 && size.innerWidth <= 800;
   });
-  const mobileRailItems = JSON.parse(browserCommand("eval", `(() => {
-    const nav = document.querySelector('nav[aria-label="Navegación principal"]');
-    return [...nav.children]
-      .flatMap((item) => getComputedStyle(item).display === 'contents' ? [...item.children] : [item])
-      .filter((item) => item.matches('a, details') && item.getClientRects().length > 0)
-      .map((item) => ({ label: item.textContent.trim(), width: item.getBoundingClientRect().width }));
+  // Desktop windows only: the direct links are visible and each dropdown opens and exposes its members.
+  const expectedGroups = { "Otros centros": 5, "Centros de salud": 2, "Salud mental": 4 };
+  const toggleGroup = (name) => browserCommand("eval", `[...document.querySelectorAll('header nav li > button[aria-expanded]')]
+    .find((button) => button.textContent.trim() === ${JSON.stringify(name)}).click()`);
+  const readGroup = (name) => JSON.parse(browserCommand("eval", `(() => {
+    const button = [...document.querySelectorAll('header nav li > button[aria-expanded]')]
+      .find((item) => item.textContent.trim() === ${JSON.stringify(name)});
+    const panel = document.getElementById(button.getAttribute('aria-controls'));
+    return { expanded: button.getAttribute('aria-expanded') === 'true', members: panel ? panel.querySelectorAll('a').length : 0 };
   })()`));
-  if (mobileRailItems.length !== 6 || mobileRailItems.some((item) => Math.abs(item.width - mobileRailItems[0].width) > 1)) {
-    throw new Error(`Mobile navigation items must have equal widths: ${JSON.stringify(mobileRailItems)}`);
+  const groups = {};
+  for (const name of Object.keys(expectedGroups)) {
+    toggleGroup(name);
+    await delay(150);
+    groups[name] = readGroup(name);
+    toggleGroup(name);
+    await delay(150);
   }
+  const headerNavigation = JSON.parse(browserCommand("eval", `(() => {
+    const nav = document.querySelector('header nav[aria-label="Navegación principal"]');
+    return {
+      directLinks: [...nav.querySelectorAll('a')].filter((link) => link.getClientRects().length > 0).length,
+      overflow: document.documentElement.scrollWidth - innerWidth
+    };
+  })()`));
+  headerNavigation.groups = groups;
+  const groupsOk = Object.entries(expectedGroups).every(([name, members]) =>
+    headerNavigation.groups[name]?.expanded === true && headerNavigation.groups[name]?.members === members);
+  if (headerNavigation.directLinks !== 5 || !groupsOk || headerNavigation.overflow > 1) {
+    throw new Error(`Header navigation must show 5 direct links and three working dropdowns without overflow: ${JSON.stringify(headerNavigation)}`);
+  }
+  // 640 and 512 CSS px are 200% zoom of desktop windows: an open panel must stay inside the viewport,
+  // be on top (hit-test) and not grow the page sideways.
+  for (const width of [640, 512]) {
+    browserCommand("set", "viewport", String(width), "844");
+    await waitFor(`${width}px viewport`, () => browserCommand("eval", `innerWidth === ${width}`) === "true");
+    const scrollWidthBefore = Number(browserCommand("eval", "document.documentElement.scrollWidth"));
+    toggleGroup("Salud mental");
+    await delay(150);
+    const panelHit = JSON.parse(browserCommand("eval", `(() => {
+      const button = [...document.querySelectorAll('header nav li > button[aria-expanded]')]
+        .find((item) => item.textContent.trim() === 'Salud mental');
+      const panel = document.getElementById(button.getAttribute('aria-controls'));
+      const link = panel.querySelector('a');
+      const panelBox = panel.getBoundingClientRect();
+      const linkBox = link.getBoundingClientRect();
+      const hit = document.elementFromPoint(linkBox.left + linkBox.width / 2, linkBox.top + linkBox.height / 2);
+      return {
+        left: panelBox.left, right: panelBox.right, innerWidth,
+        hitIsLink: hit === link || link.contains(hit),
+        scrollWidth: document.documentElement.scrollWidth
+      };
+    })()`));
+    toggleGroup("Salud mental");
+    await delay(150);
+    if (panelHit.left < 0 || panelHit.right > panelHit.innerWidth || !panelHit.hitIsLink || panelHit.scrollWidth > scrollWidthBefore) {
+      throw new Error(`Dropdown panel at ${width}px must be inside the viewport, on top, and not widen the page: ${JSON.stringify({ ...panelHit, scrollWidthBefore })}`);
+    }
+  }
+  browserCommand("set", "viewport", "1440", "920");
   browserCommand("eval", "window.resizeTo(1440, 920)");
-  console.log("[agent-browser-e2e] Native 390px window and bottom navigation passed");
+  console.log("[agent-browser-e2e] Native 800px window and header navigation passed");
 
   for (const [width, height] of [[390, 844], [768, 1024], [1080, 720], [1100, 750], [1200, 800], [1440, 768], [1440, 900], [1920, 1080]]) {
     browserCommand("set", "viewport", String(width), String(height));
@@ -380,15 +427,31 @@ try {
       const metrics = JSON.parse(browserCommand("eval", `(() => {
         const focus = document.querySelector(${JSON.stringify(page.focus)});
         const border = document.querySelector(${JSON.stringify(page.border)});
-        const rail = document.querySelector('nav[aria-label="Navegación principal"]').parentElement;
+        const header = document.querySelector('header');
+        const links = [...document.querySelectorAll('nav[aria-label="Navegación principal"] a, nav[aria-label="Navegación principal"] li > button')];
+        const boxes = links.map((link) => link.getBoundingClientRect());
+        const left = Math.min(...boxes.map((box) => box.left));
+        const top = Math.min(...boxes.map((box) => box.top));
+        const right = Math.max(...boxes.map((box) => box.right));
+        const bottom = Math.max(...boxes.map((box) => box.bottom));
+        // Rows: cluster link centres vertically (links in one row differ by a few px at most).
+        const centres = boxes.map((box) => box.top + box.height / 2).sort((a, b) => a - b);
+        const rows = centres.filter((centre, index) => index === 0 || centre - centres[index - 1] > 8).length;
+        const row = links[0].closest('nav').parentElement.getBoundingClientRect();
+        const lastLinkRight = boxes[boxes.length - 1].right;
         const focusStyle = getComputedStyle(focus);
         const borderStyle = getComputedStyle(border);
         const headingStyle = getComputedStyle(document.querySelector('main h2'));
-        const railStyle = getComputedStyle(rail);
+        const headerStyle = getComputedStyle(header);
         return {
           route: ${JSON.stringify(page.name)}, viewport: { width: innerWidth, height: innerHeight },
           documentWidth: Math.max(document.documentElement.scrollWidth, innerWidth),
-          navigation: { width: rail.getBoundingClientRect().width, position: railStyle.position },
+          header: { position: headerStyle.position, height: Math.round(header.getBoundingClientRect().height) },
+          navigation: {
+            box: { left: Math.round(left), top: Math.round(top), width: Math.round(right - left), height: Math.round(bottom - top) },
+            links: links.length, rows,
+            actionsRightGap: Math.round(row.right - lastLinkRight)
+          },
           heading: { fontFamily: headingStyle.fontFamily, fontSize: headingStyle.fontSize, fontWeight: headingStyle.fontWeight, lineHeight: headingStyle.lineHeight },
           border: { selector: ${JSON.stringify(page.border)}, width: borderStyle.borderTopWidth, color: borderStyle.borderTopColor, radius: borderStyle.borderTopLeftRadius },
           focus: { selector: ${JSON.stringify(page.focus)}, visible: focus.matches(':focus-visible'), boxShadow: focusStyle.boxShadow, outlineStyle: focusStyle.outlineStyle }
@@ -397,6 +460,7 @@ try {
       if (!metrics.focus.visible || metrics.documentWidth > width + 1) {
         throw new Error(`Invalid ${page.name} ${width}px visual baseline: ${JSON.stringify(metrics)}`);
       }
+      browserCommand("mouse", "move", "0", "0");
       browserCommand("screenshot", path.join(baselineDirectory, `${page.name}-${width}.png`));
       baseline.push(metrics);
     }
@@ -779,6 +843,25 @@ try {
 
   clickRole("link", "Agenda", true);
   await waitFor("directory after import", () => browserCommand("is", "visible", 'input[placeholder="Buscar contacto o servicio"]') === "true");
+  // With the last-update label shown (the import just set it), the navigation entries stay on one row at 1024px.
+  // The date-only label shares that row, so the header stays about 49px tall.
+  browserCommand("set", "viewport", "1024", "768");
+  await waitFor("last-update label at 1024px", () => hasText("Actualizado"));
+  const headerWithLabel = JSON.parse(browserCommand("eval", `(() => {
+    const centres = [...document.querySelectorAll('nav[aria-label="Navegación principal"] a, nav[aria-label="Navegación principal"] li > button')]
+      .map((link) => { const box = link.getBoundingClientRect(); return box.top + box.height / 2; }).sort((a, b) => a - b);
+    return {
+      innerWidth,
+      height: Math.round(document.querySelector('header').getBoundingClientRect().height),
+      rows: centres.filter((centre, index) => index === 0 || centre - centres[index - 1] > 8).length,
+      overflow: document.documentElement.scrollWidth - innerWidth
+    };
+  })()`));
+  if (headerWithLabel.innerWidth !== 1024 || headerWithLabel.rows !== 1 || headerWithLabel.height > 55 || headerWithLabel.overflow > 1) {
+    throw new Error(`Header navigation with the last-update label at 1024px must stay on one row: ${JSON.stringify(headerWithLabel)}`);
+  }
+  browserCommand("set", "viewport", "1440", "900");
+  console.log("[agent-browser-e2e] Header navigation keeps one row with the last-update label", headerWithLabel);
   browserCommand("fill", 'input[placeholder="Buscar contacto o servicio"]', "Mostrador E2E");
   await waitFor("imported contact", () => browserCommand("eval", 'Array.from(document.querySelectorAll("button")).some(button => button.textContent.includes("Mostrador E2E"))') === "true");
 
