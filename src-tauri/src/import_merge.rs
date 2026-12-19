@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 
 use crate::{
     import_rows::js_trim,
-    json_import::{dedupe_phones, label_phones_sequentially},
+    json_import::{dedupe_phones, label_phones_sequentially, strip_legacy_phone_flags},
     normalized_phone,
 };
 
@@ -192,6 +192,18 @@ fn canonical_text(value: &Value) -> String {
 }
 
 /// Entries compared as a set: list order and each entry's own `id` do not count.
+/// The phones of a record as they are compared: the legacy flags of old data do not count.
+fn phones_without_legacy_flags(record: &Value) -> Vec<Value> {
+    list_at(record, "/contactMethods/phones")
+        .iter()
+        .cloned()
+        .map(|mut phone| {
+            strip_legacy_phone_flags(&mut phone);
+            phone
+        })
+        .collect()
+}
+
 fn canonical_entries(entries: &[Value]) -> String {
     let mut texts: Vec<String> = entries
         .iter()
@@ -227,7 +239,7 @@ impl Comparable {
             "type": record["type"],
             "status": record["status"],
             "contactMethods": {
-                "phones": canonical_entries(list_at(record, "/contactMethods/phones")),
+                "phones": canonical_entries(&phones_without_legacy_flags(record)),
                 "emails": canonical_entries(list_at(record, "/contactMethods/emails")),
                 "socials": canonical_entries(list_at(record, "/contactMethods/socials")),
             },
@@ -478,18 +490,10 @@ fn fill_missing(target: &mut Value, source: &Value, fields: &[&str]) {
 }
 
 /// Fills the gaps of the stored record from the imported one. Stored values
-/// win, except the privacy flags of a phone both have and the beepers, where
-/// the imported file is the authority.
+/// win, except the beepers, where the imported file is the authority.
 fn merge_record_fields(current: &Value, imported: &Value, timestamp: &str, editor: &str) -> Value {
     let imported_phones = dedupe_phones(list_at(imported, "/contactMethods/phones").to_vec());
-    let mut phones = dedupe_phones(list_at(current, "/contactMethods/phones").to_vec());
-    for phone in &mut phones {
-        let key = phone_key(phone);
-        if let Some(source) = imported_phones.iter().find(|candidate| !key.is_empty() && phone_key(candidate) == key) {
-            phone["confidential"] = source["confidential"].clone();
-            phone["noPatientSharing"] = source["noPatientSharing"].clone();
-        }
-    }
+    let phones = dedupe_phones(list_at(current, "/contactMethods/phones").to_vec());
     let stored_phone_count = phones.len();
     let mut phones = with_missing_entries(&phones, &imported_phones, phone_key);
     if phones.len() > stored_phone_count {
@@ -805,6 +809,28 @@ mod tests {
     }
 
     #[test]
+    fn legacy_phone_flags_of_stored_data_do_not_make_an_identical_import_differ() {
+        let stored = with(record("cnt_a", "Ana", "111"), "/contactMethods/phones/0/confidential", json!(true));
+        let mut imported = record("cnt_csv_0001", "Ana", "111");
+        imported["contactMethods"]["phones"][0].as_object_mut().unwrap().remove("confidential");
+        imported["contactMethods"]["phones"][0].as_object_mut().unwrap().remove("noPatientSharing");
+
+        assert!(same_content(&stored, &imported));
+    }
+
+    #[test]
+    fn merging_fields_writes_no_legacy_phone_flags() {
+        let stored = with(record("cnt_a", "Ana", "111"), "/contactMethods/phones/0/noPatientSharing", json!(true));
+        let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/notes", json!("Nueva"))];
+
+        let outcome = merge(vec![stored], &imported, &[(0, MergePolicy::MergeFields)]);
+
+        assert_eq!(counts(&outcome), (0, 1, 0));
+        let phone = &outcome.contacts["records"][0]["contactMethods"]["phones"][0];
+        assert!(phone.get("confidential").is_none() && phone.get("noPatientSharing").is_none());
+    }
+
+    #[test]
     fn skip_leaves_the_stored_record_untouched_and_counts_nothing() {
         let stored = record("cnt_a", "Ana", "111");
         let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/notes", json!("Nueva"))];
@@ -846,8 +872,7 @@ mod tests {
         let phones = merged["contactMethods"]["phones"].as_array().unwrap();
         assert_eq!(phones.len(), 2);
         assert_eq!(phones[0]["number"], "111");
-        assert_eq!(phones[0]["confidential"], true);
-        assert_eq!(phones[0]["noPatientSharing"], true);
+        assert!(phones[0].get("confidential").is_none() && phones[0].get("noPatientSharing").is_none());
         assert_eq!(phones[0]["isPrimary"], false);
         assert_eq!(phones[1]["number"], "222");
         assert_eq!(phones[1]["label"], "Número 2");

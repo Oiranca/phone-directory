@@ -43,7 +43,7 @@ named "Agenda" and routes it to a dedicated column-position-based parser
 | `Servicio`       | `organization.service`                     | Existing field. |
 | `Número 1`–`Número 7` | `contactMethods.phones[]`              | One phone entry per non-empty cell (a cell may expand to more than one number via the existing compact-range/suffix rules). |
 | `Horario`        | `organization.schedule` **(new field)**    | Operating hours (e.g. "8:00-22:00"). No existing field represented this. Also excluded from phone-number extraction (previously misparsed as a fake phone digit string). |
-| `Confidencial`   | `contactMethods.phones[*].confidential`    | Row-level "Si"/"Sí" (case/accent-insensitive) is applied to **every** phone built from that row's `Número 1`–`Número 7` columns, not just the first — reuses the existing `confidential` phone field (OIR-105/OIR-218), no new field. |
+| `Confidencial`   | none                                       | Read and ignored. The hidden-phone behaviour was removed: every number is shown and no `confidential` value is stored. |
 | `Edificio`       | `location.building`                        | Existing field. |
 | `Planta`         | `location.floor`                           | Existing field. A leading "Planta " word is stripped (e.g. "Planta 4" → "4") because the location-summary display already re-adds the "Planta " prefix. |
 | `Sector`         | `location.sector` **(new field)**          | Distinct from `department`/`service`/`area` (e.g. "Laboratorio", "Enfermería"). |
@@ -305,7 +305,11 @@ Recommended default rules:
 
 ## 6. Sensitive Number Detection Rules
 
-The source file contains explicit warning phrases that should be normalized into privacy flags.
+> Historical. The hidden-phone behaviour was removed: the app shows every
+> number and the importers store neither `confidential` nor `noPatientSharing`.
+> Keep warning phrases in the phone notes instead of mapping them to flags.
+
+The source file contains explicit warning phrases that were once normalized into privacy flags.
 
 Map these phrases to:
 

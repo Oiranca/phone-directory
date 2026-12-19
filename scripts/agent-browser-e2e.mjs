@@ -1208,58 +1208,58 @@ try {
     });
   });
 
-  await runScenario("phone privacy", async () => {
-  const privacyUserDataPath = path.join(workspace, "privacy-user-data");
-  const privacyContactsPath = path.join(privacyUserDataPath, "data", "contacts.json");
-  await launchElectron([], privacyUserDataPath);
+  await runScenario("phone number visibility", async () => {
+  const visibilityUserDataPath = path.join(workspace, "visibility-user-data");
+  const visibilityContactsPath = path.join(visibilityUserDataPath, "data", "contacts.json");
+  await launchElectron([], visibilityUserDataPath);
   await closeElectron();
-  const privateDataset = JSON.parse(await fs.readFile(privacyContactsPath, "utf8"));
-  privateDataset.records = [{
-    id: "cnt_chip_1", externalId: "chip-removal-1", type: "service", displayName: "Consulta Confidencial ",
+  const legacyDataset = JSON.parse(await fs.readFile(visibilityContactsPath, "utf8"));
+  // Stored data from before the hidden-phone behaviour was removed still carries its flags.
+  legacyDataset.records = [{
+    id: "cnt_chip_1", externalId: "chip-removal-1", type: "service", displayName: "Consulta Antigua",
     organization: { department: "Consultas", service: "Consulta Reservada", area: "sanitaria-asistencial" },
-    contactMethods: { phones: [{ id: "ph_chip_1", label: "Directo", number: "80099", kind: "internal",
-      isPrimary: true, confidential: true, noPatientSharing: false }], emails: [], socials: [] },
+    contactMethods: { phones: [
+      { id: "ph_chip_1", label: "Directo", number: "80099", extension: "4411", kind: "internal",
+        isPrimary: true, confidential: true, noPatientSharing: true },
+      { id: "ph_chip_2", label: "Corto", number: "4411", kind: "internal", isPrimary: false }
+    ], emails: [], socials: [] },
     aliases: [], tags: [], status: "active",
     source: { externalId: "chip-removal-1", sheetSlug: "chip-removal", sheetRow: "1" },
     audit: { createdAt: "2026-04-13T00:00:00Z", updatedAt: "2026-04-13T00:00:00Z",
       createdBy: "E2E", updatedBy: "E2E" }
   }];
-  privateDataset.metadata.recordCount = 1;
-  privateDataset.metadata.typeCounts = { service: 1 };
-  privateDataset.metadata.areaCounts = { "sanitaria-asistencial": 1 };
-  await fs.writeFile(privacyContactsPath, JSON.stringify(privateDataset));
-  await launchElectron([], privacyUserDataPath);
-  browserCommand("fill", 'input[placeholder="Buscar contacto o servicio"]', "Consulta Confidencial");
-  await waitFor("private contact", () => browserCommand("is", "visible", '[data-record-id="cnt_chip_1"]') === "true");
+  legacyDataset.metadata.recordCount = 1;
+  legacyDataset.metadata.typeCounts = { service: 1 };
+  legacyDataset.metadata.areaCounts = { "sanitaria-asistencial": 1 };
+  await fs.writeFile(visibilityContactsPath, JSON.stringify(legacyDataset));
+  await launchElectron([], visibilityUserDataPath);
+  browserCommand("fill", 'input[placeholder="Buscar contacto o servicio"]', "Consulta Antigua");
+  await waitFor("legacy flagged contact", () => browserCommand("is", "visible", '[data-record-id="cnt_chip_1"]') === "true");
   browserCommand("click", '[data-record-id="cnt_chip_1"]');
-  const privacy = JSON.parse(browserCommand("eval", `(() => {
+  const visibility = JSON.parse(browserCommand("eval", `(() => {
     const card = document.querySelector('[data-record-id="cnt_chip_1"]')?.innerText || '';
     const phone = document.querySelector('[data-testid="contact-phone-ph_chip_1"]')?.innerText || '';
-    const header = [...document.querySelectorAll('h4')].find(item => item.textContent.includes('Consulta Confidencial'))?.parentElement?.innerText || '';
-    return { card, phone, header };
+    return { card, phone, page: document.body.innerText };
   })()`));
-  if (!privacy.card.includes("80099") || !privacy.card.includes("Confidencial") ||
-    privacy.card.includes("No facilitar a pacientes") ||
-    privacy.card.includes("Contacto restringido") || !privacy.phone.includes("80099") ||
-    !privacy.phone.includes("Confidencial") || privacy.phone.includes("No facilitar a pacientes") ||
-    privacy.phone.includes("No pacientes") || !privacy.header.includes("Confidencial") ||
-    privacy.header.includes("No facilitar a pacientes") || privacy.header.includes("No pacientes")) {
-    throw new Error(`Phone privacy labels failed: ${JSON.stringify(privacy)}`);
+  const hiddenPhoneText = /Confidencial|No facilitar|No pacientes|Ver teléfono|Número corto|Corto:/;
+  if (!visibility.card.includes("80099") || !visibility.phone.includes("80099") ||
+    hiddenPhoneText.test(visibility.page) || visibility.page.split("4411").length - 1 !== 1) {
+    throw new Error(`Phone number visibility failed: ${JSON.stringify(visibility)}`);
   }
-  browserCommand("click", 'a[aria-label^="Editar: Consulta Confidencial"]');
-  await waitFor("private contact edit form", () => browserCommand("is", "visible", "#phone-number-ph_chip_1") === "true");
-  const editPrivacy = JSON.parse(browserCommand("eval", `(() => {
+  browserCommand("click", 'a[aria-label^="Editar: Consulta Antigua"]');
+  await waitFor("legacy flagged contact edit form", () => browserCommand("is", "visible", "#phone-number-ph_chip_1") === "true");
+  const editVisibility = JSON.parse(browserCommand("eval", `(() => {
     const input = document.querySelector('#phone-number-ph_chip_1');
     const section = input?.closest('li');
-    return { value: input?.value, text: section?.innerText || '', pageText: document.body.innerText,
-      labels: [...(section?.querySelectorAll('label') || [])].map(label => label.innerText) };
+    return { value: input?.value, pageText: document.body.innerText,
+      labels: [...(section?.querySelectorAll('label') || [])].map(label => label.innerText),
+      checkboxes: [...document.querySelectorAll('input[type="checkbox"]')].map(box => box.closest('label')?.innerText || '') };
   })()`));
-  if (editPrivacy.value !== "80099" || !editPrivacy.text.includes("Confidencial") ||
-    editPrivacy.pageText.includes("No facilitar a pacientes") || editPrivacy.pageText.includes("No pacientes") ||
-    editPrivacy.labels.some((label) => /no facilitar|no pacientes/i.test(label))) {
-    throw new Error(`Phone privacy edit controls failed: ${JSON.stringify(editPrivacy)}`);
+  if (editVisibility.value !== "80099" || hiddenPhoneText.test(editVisibility.pageText) ||
+    editVisibility.checkboxes.some((label) => /confidencial|no facilitar|no pacientes/i.test(label))) {
+    throw new Error(`Phone number edit controls failed: ${JSON.stringify(editVisibility)}`);
   }
-  console.log("[agent-browser-e2e] Phone privacy labels and edit controls passed");
+  console.log("[agent-browser-e2e] Phone numbers are always visible and no privacy controls exist");
   });
 
   await runScenario("search performance", async () => {
@@ -1329,7 +1329,7 @@ try {
   });
 
   if (failures.length) throw new AggregateError(failures, `${failures.length} E2E scenario(s) failed`);
-  console.log("[agent-browser-e2e] PASS: directory, master import, conflict, persistence, privacy, and search flows");
+  console.log("[agent-browser-e2e] PASS: directory, master import, conflict, persistence, phone visibility, and search flows");
 } finally {
   await closeElectron();
   await stop(vite);

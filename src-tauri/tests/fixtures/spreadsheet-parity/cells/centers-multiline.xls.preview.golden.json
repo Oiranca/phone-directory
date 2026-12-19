@@ -24,9 +24,7 @@
       "number": "600000010",
       "extension": "81001",
       "kind": "external",
-      "isPrimary": true,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": true
      }
     ],
     "emails": [],
@@ -68,9 +66,7 @@
       "number": "600000011",
       "extension": "81002",
       "kind": "external",
-      "isPrimary": true,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": true
      },
      {
       "id": "ph_3_2",
@@ -78,9 +74,7 @@
       "number": "600000012",
       "extension": "81003",
       "kind": "external",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -121,9 +115,7 @@
       "label": "Número 1",
       "number": "600000013",
       "kind": "external",
-      "isPrimary": true,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": true
      }
     ],
     "emails": [],
@@ -165,9 +157,7 @@
       "number": "600000014",
       "extension": "81004",
       "kind": "external",
-      "isPrimary": true,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": true
      }
     ],
     "emails": [],
@@ -209,9 +199,7 @@
       "number": "600000015",
       "extension": "81005",
       "kind": "external",
-      "isPrimary": true,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": true
      }
     ],
     "emails": [],
@@ -253,9 +241,7 @@
       "number": "600000016",
       "extension": "81006",
       "kind": "external",
-      "isPrimary": true,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": true
      },
      {
       "id": "ph_7_2",
@@ -263,9 +249,7 @@
       "number": "600000017",
       "extension": "81007",
       "kind": "external",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],

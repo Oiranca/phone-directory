@@ -19,18 +19,14 @@
       "label": "Número 1",
       "number": "75001",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      },
      {
       "id": "ph_2_2",
       "label": "Número 2",
       "number": "2024",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -65,18 +61,14 @@
       "label": "Número 1",
       "number": "75002",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      },
      {
       "id": "ph_3_2",
       "label": "Número 2",
       "number": "083000",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -111,9 +103,7 @@
       "label": "Número 1",
       "number": "7500300",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -148,9 +138,7 @@
       "label": "Número 1",
       "number": "75004",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],

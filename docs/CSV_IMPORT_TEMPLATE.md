@@ -84,6 +84,11 @@ In addition, each row must contain at least one of the following after normaliza
 - `phone2NoPatientSharing`
 - `phone2Notes`
 
+`phone1Confidential`, `phone1NoPatientSharing`, `phone2Confidential` and
+`phone2NoPatientSharing` are still accepted so older files import, but they are
+ignored: the app has no hidden-phone behaviour, shows every number and stores
+none of these values.
+
 ### Emails
 
 - `email1`

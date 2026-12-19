@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 
 use crate::{
     contacts_settings::{is_ecmascript_whitespace, validated_record},
-    json_import::{dedupe_phones, label_phones_sequentially},
+    json_import::{dedupe_phones, label_phones_sequentially, strip_legacy_phone_flags},
 };
 
 pub(crate) type ImportRow = HashMap<String, String>;
@@ -113,14 +113,13 @@ impl RowReader<'_> {
                     "number": entry["number"],
                     "kind": kind,
                     "isPrimary": entry["isPrimary"],
-                    "confidential": entry["confidential"],
-                    "noPatientSharing": entry["noPatientSharing"],
                 });
                 for field in ["label", "extension", "notes"] {
                     set_optional(&mut phone, field, entry[field].as_str().filter(|value| !value.is_empty()).map(str::to_owned));
                 }
                 if let Some(external_numbers) = entry.get("externalNumbers") {
                     phone["externalNumbers"] = external_numbers.clone();
+                    strip_legacy_phone_flags(&mut phone);
                 }
                 phone
             })
@@ -143,8 +142,6 @@ impl RowReader<'_> {
                 "number": number,
                 "kind": kind,
                 "isPrimary": self.flag(&format!("{prefix}IsPrimary")),
-                "confidential": self.flag(&format!("{prefix}Confidential")),
-                "noPatientSharing": self.flag(&format!("{prefix}NoPatientSharing")),
             });
             for (field, column) in [("label", "Label"), ("extension", "Extension"), ("notes", "Notes")] {
                 set_optional(&mut phone, field, self.cell(&format!("{prefix}{column}")));
@@ -250,11 +247,11 @@ fn is_optional_string(value: &Value) -> bool {
 
 /// A phone entry of the `phones` column with every field of the right type.
 fn is_listed_phone(entry: &Value) -> bool {
-    let is_external_number = |number: &Value| number["number"].is_string() && number["confidential"].is_boolean() && number["noPatientSharing"].is_boolean();
+    let is_external_number = |number: &Value| number["number"].is_string();
 
     entry.is_object()
         && ["number", "label", "kind"].iter().all(|field| entry[*field].is_string())
-        && ["isPrimary", "confidential", "noPatientSharing"].iter().all(|field| entry[*field].is_boolean())
+        && entry["isPrimary"].is_boolean()
         && is_optional_string(&entry["extension"])
         && (entry["externalNumbers"].is_null() || entry["externalNumbers"].as_array().is_some_and(|numbers| numbers.iter().all(is_external_number)))
 }
@@ -495,9 +492,9 @@ mod tests {
 
         let phones = phones_of(&parsed);
         assert_eq!(phones.iter().map(|phone| phone["number"].as_str().unwrap()).collect::<Vec<_>>(), ["1000", "1001", "1002"]);
-        assert_eq!(phones[0], json!({ "id": "ph_2_1", "label": "Número 1", "number": "1000", "kind": "fax", "isPrimary": false, "confidential": true, "noPatientSharing": false }));
+        assert_eq!(phones[0], json!({ "id": "ph_2_1", "label": "Número 1", "number": "1000", "kind": "fax", "isPrimary": false }));
         assert_eq!(phones[1]["kind"], "internal");
-        assert_eq!(phones[1]["noPatientSharing"], true);
+        assert!(phones.iter().all(|phone| phone.get("confidential").is_none() && phone.get("noPatientSharing").is_none()));
         assert_eq!(parsed.preview["warningCount"], 0);
     }
 
@@ -558,7 +555,7 @@ mod tests {
         assert_eq!(record["status"], "active");
         assert_eq!(record["contactMethods"]["phones"][0], json!({
             "id": "ph_2_1", "label": "Número 1", "number": "12345", "kind": "other",
-            "isPrimary": false, "confidential": false, "noPatientSharing": false
+            "isPrimary": false
         }));
         assert_eq!(record["audit"]["createdBy"], "Marta");
         assert_eq!(parsed.preview["totalRowCount"], 1);
@@ -599,7 +596,7 @@ mod tests {
         let phones = &record["contactMethods"]["phones"];
         assert_eq!(phones[0], json!({
             "id": "ph_2_1", "label": "Número 1", "number": "922000000", "extension": "1234", "kind": "internal",
-            "isPrimary": true, "confidential": true, "noPatientSharing": true, "notes": "Solo interno"
+            "isPrimary": true, "notes": "Solo interno"
         }));
         assert_eq!(phones[1]["kind"], "mobile");
         assert_eq!(phones[1]["label"], "Número 2");
@@ -734,7 +731,7 @@ mod tests {
         ]);
         let phones = same.records[0]["contactMethods"]["phones"].as_array().unwrap();
         assert_eq!(phones.len(), 1);
-        assert_eq!(phones[0]["confidential"], true);
+        assert!(phones[0].get("confidential").is_none());
 
         let different = parse_one(&[
             ("type", "person"), ("displayName", "Ana"), ("phone1Number", "922000000"), ("phone1Extension", "12"),

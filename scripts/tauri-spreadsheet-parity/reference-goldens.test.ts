@@ -115,6 +115,20 @@ const PREVIEW_FIELDS = [
 const previewGoldenPathFor = (workbookPath: string) => `${workbookPath}.preview.golden.json`;
 
 /**
+ * The Electron importer still writes the confidential / noPatientSharing flags
+ * on every phone. The Tauri importer no longer does, so the preview contract
+ * leaves them out; Electron is removed along with this file's reference side.
+ */
+const withoutLegacyPhoneFlags = <T extends { contactMethods: { phones: object[] } }>(record: T): T => {
+  const strip = ({ confidential: _c, noPatientSharing: _n, ...rest }: Record<string, unknown>) => rest;
+  const phones = (record.contactMethods.phones as Record<string, unknown>[]).map((phone) => {
+    const externalNumbers = phone.externalNumbers as Record<string, unknown>[] | undefined;
+    return { ...strip(phone), ...(externalNumbers ? { externalNumbers: externalNumbers.map(strip) } : {}) };
+  });
+  return { ...record, contactMethods: { ...record.contactMethods, phones } };
+};
+
+/**
  * Records and preview the Electron importer builds from the workbook's rows,
  * without the audit stamps, which carry the time of the run.
  */
@@ -123,7 +137,7 @@ const referencePreview = async (bytes: Buffer, sourceName: string) => {
   const filePath = path.join(dir, sourceName);
   nodeFs.writeFileSync(filePath, bytes);
   const { dataset, preview } = await buildSpreadsheetImportPreview(filePath, PREVIEW_EDITOR);
-  const records = dataset.records.map(({ audit: _audit, ...record }) => record);
+  const records = dataset.records.map(({ audit: _audit, ...record }) => withoutLegacyPhoneFlags(record));
   const previewFields = Object.fromEntries(PREVIEW_FIELDS.map((field) => [field, preview[field]]));
 
   return JSON.parse(JSON.stringify({ records, preview: previewFields })) as unknown;
