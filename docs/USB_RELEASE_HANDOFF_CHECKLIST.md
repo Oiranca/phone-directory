@@ -41,7 +41,7 @@ HospiAgenda.exe              Tauri executable, frontend embedded
 WebView2Loader.dll           required beside the exe (loaded at startup)
 README.txt                   Spanish operator instructions
 RELEASE_MANIFEST.txt         versions, commit, audit results, signing status
-RELEASE_MANIFEST.txt.sha256  SHA-256 of every other file
+RELEASE_MANIFEST.txt.sha256  SHA-256 of the program files (not portable-data)
 portable-data/               empty, or data/{contacts,beepers,settings}.json
 ```
 
@@ -168,6 +168,11 @@ Copy the whole contents of `dist-portable/usb-package/` (or the local macOS
 carries `portable-data/data/contacts.json` and `portable-data/data/beepers.json`
 (`settings.json` is optional).
 
+When updating a stick that is already in use, copy over the program files only
+(`HospiAgenda.exe`, `WebView2Loader.dll`, `README.txt`, the manifest and its
+checksum file). **Never overwrite or replace `portable-data/`**: it holds the
+real data, and the package's copy is only the initial seed.
+
 ## 4. Smoke test from USB
 
 Open the application directly from the USB drive and confirm:
@@ -205,8 +210,9 @@ If the app does not open:
 
 ### Artifact integrity
 
-`release-usb-tauri.sh` writes `RELEASE_MANIFEST.txt.sha256`: SHA-256 of every
-file except `RELEASE_MANIFEST.txt` itself and the checksum file. Verify on
+`release-usb-tauri.sh` writes `RELEASE_MANIFEST.txt.sha256`: SHA-256 of the
+program files, excluding `RELEASE_MANIFEST.txt`, the checksum file and
+`portable-data/` (it holds user data that changes on first use). Verify on
 macOS/Linux with `shasum -a 256 -c RELEASE_MANIFEST.txt.sha256` inside the
 package; on Windows use the PowerShell loop in the package `README.txt`.
 

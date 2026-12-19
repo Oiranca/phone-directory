@@ -2,7 +2,9 @@
 // beepers.json and (optionally) settings.json into a private directory.
 // Usage: node validate-initial-data.mjs <source-dir> <snapshot-dir>
 // Prints the snapshotted file names, comma separated. Exits 2 on invalid data.
-// Same validation as the inline snippet in scripts/release-usb.sh.
+// Accepts only regular files (no symbolic links), a contacts.json and
+// beepers.json with a records array, and a settings.json whose managedPaths
+// flags are both true.
 import fs from "node:fs";
 import path from "node:path";
 
