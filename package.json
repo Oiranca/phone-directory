@@ -10,7 +10,7 @@
   "type": "module",
   "scripts": {
     "ci": "pnpm lint && pnpm typecheck && pnpm test && pnpm run test:audit-gate && pnpm run build",
-    "clean": "rimraf dist",
+    "clean": "rimraf dist dist-portable",
     "dev:renderer": "vite",
     "build": "vite build",
     "lint": "eslint src",
@@ -27,11 +27,9 @@
     "@tauri-apps/api": "2.12.4",
     "@tauri-apps/plugin-dialog": "2.4.0",
     "fuse.js": "^7.4.2",
-    "papaparse": "^5.5.3",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-router": "^8.5.5",
-    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "^4.6.6",
     "zustand": "^4.5.5"
   },
@@ -41,7 +39,6 @@
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.0.1",
     "@types/node": "^24.12.2",
-    "@types/papaparse": "^5.5.2",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "5.1.0",

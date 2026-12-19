@@ -216,11 +216,14 @@ headless Electron e2e suite (agent-browser, visual baseline, packaged startup
 smoke) and `release-usb.sh` are removed. The Rust application in `src-tauri/`
 is the only runtime. Automated checks are Vitest (renderer and shared code)
 and `cargo test` (backend, including the spreadsheet parity goldens). The USB
-package script for Tauri is tracked in PR #573.
+package script for Tauri is in progress.
 
 The spreadsheet parity goldens under
 `src-tauri/tests/fixtures/spreadsheet-parity` stay as frozen references of the
 Electron parsers' output; see `scripts/tauri-spreadsheet-parity/README.md`.
 The Electron-only overrides (`js-yaml`, `tar`, `tmp`, `undici`, `fast-uri`,
 `joi`, `@xmldom/xmldom`, old `brace-expansion` ranges) were dropped because
-nothing in the dependency tree resolves those packages any more.
+nothing in the dependency tree resolves those packages any more. `papaparse`,
+`@types/papaparse` and `xlsx` (the SheetJS tarball from cdn.sheetjs.com) were
+removed too: only the deleted Electron importers used them; the Rust importers
+parse spreadsheets and CSV.
