@@ -74,11 +74,19 @@ done
 
 cd "$REPO_ROOT"
 
+# Provenance is read before anything is built so generated files cannot
+# make a clean tree look dirty.
+SOURCE_COMMIT="$(git rev-parse --short HEAD)"
+SOURCE_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+if [[ -n "$(git status --porcelain)" ]]; then
+  SOURCE_COMMIT="$SOURCE_COMMIT (uncommitted changes)"
+fi
+
 if [[ -n "$DATA_SOURCE_DIR" ]]; then
   DATA_SOURCE_DIR="$(node -e 'process.stdout.write(require("node:path").resolve(process.argv[1]));' "$DATA_SOURCE_DIR")"
   case "$DATA_SOURCE_DIR" in
     "$DIST_ROOT"|"$DIST_ROOT"/*)
-      echo "The initialized data source cannot be inside dist-portable because release cleanup removes that directory." >&2
+      echo "The initialized data source cannot be inside dist-portable because the previous package there is replaced." >&2
       exit 2
       ;;
   esac
@@ -101,6 +109,14 @@ fi
 if [[ "${SKIP_CARGO_AUDIT:-0}" != "1" ]] && ! cargo audit --version >/dev/null 2>&1; then
   missing+=("cargo-audit (cargo install cargo-audit --locked)")
 fi
+SHA256_CMD=()
+if command -v shasum >/dev/null 2>&1; then
+  SHA256_CMD=(shasum -a 256)
+elif command -v sha256sum >/dev/null 2>&1; then
+  SHA256_CMD=(sha256sum)
+else
+  missing+=("shasum or sha256sum (checksums are part of the release)")
+fi
 if ! pnpm exec tauri --version >/dev/null 2>&1; then
   missing+=("tauri CLI (pnpm install --frozen-lockfile)")
 fi
@@ -110,19 +126,17 @@ if [[ ${#missing[@]} -gt 0 ]]; then
   exit 1
 fi
 
-log "Cleaning previous portable output"
-rm -rf "$DIST_ROOT"
-
 log "Running typecheck"
 pnpm typecheck
 
 log "Running dependency audit"
-# Same gate and same env hygiene as release-usb.sh: only the test-only
-# sentinels are unset; SKIP_AUDIT / SKIP_AUDIT_REASON stay reachable and are
+# Only the test-only sentinels are unset (they would let AUDIT_ALLOWLIST
+# redirect the gate); SKIP_AUDIT / SKIP_AUDIT_REASON stay reachable and are
 # recorded in the manifest by the gate.
 unset AUDIT_GATE_TEST_MODE AUDIT_ALLOWLIST
-# An inherited TAURI_CONFIG would override tauri.conf.json for the build.
-unset TAURI_CONFIG
+# An inherited TAURI_CONFIG or CARGO_TARGET_DIR would change what is built and
+# where the executable lands.
+unset TAURI_CONFIG CARGO_TARGET_DIR
 # shellcheck source=scripts/lib/audit-gate.sh
 source "$REPO_ROOT/scripts/lib/audit-gate.sh"
 AUDIT_STATUS_LINE=""
@@ -137,13 +151,14 @@ log "$CARGO_AUDIT_STATUS_LINE"
 
 log "Running tests"
 pnpm test
-cargo test --manifest-path "$REPO_ROOT/src-tauri/Cargo.toml"
+cargo test --locked --manifest-path "$REPO_ROOT/src-tauri/Cargo.toml"
 
 # Must go through the Tauri CLI: it enables the custom-protocol feature that
 # serves the embedded frontend. A plain `cargo build --release` produces an
 # executable that loads the dev server URL instead.
 log "Building the Windows executable ($RUST_TARGET)"
-pnpm tauri build --no-bundle --target "$RUST_TARGET"
+# --locked: the build uses exactly the Cargo.lock that was audited.
+pnpm tauri build --no-bundle --target "$RUST_TARGET" -- --locked
 
 # A build without custom-protocol still embeds the dev URL string (it is part
 # of devCsp), so that string cannot tell the two apart. The embedded frontend
@@ -206,7 +221,8 @@ Generated: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
 Platform: win (x86_64, built on $(uname -s) with $RUST_TARGET)
 Version: ${PACKAGE_VERSION}
 Executable version: ${EXECUTABLE_VERSION} (src-tauri/tauri.conf.json)
-${VERSION_NOTE}Source commit: $(git rev-parse --short HEAD)
+${VERSION_NOTE}Source commit: ${SOURCE_COMMIT}
+Source branch: ${SOURCE_BRANCH}
 ${AUDIT_STATUS_LINE}
 ${CARGO_AUDIT_STATUS_LINE}
 ${CARGO_AUDIT_WARNINGS:+Rust audit warnings (do not fail the release):
@@ -216,42 +232,37 @@ Signing: UNSIGNED (Windows SmartScreen may warn on first launch)
 
 Copy the contents of this directory to the USB root.
 Double-click HospiAgenda.exe. It stores data in portable-data beside the executable.
+The checksums cover the program files only: portable-data holds the user's data
+and changes on first use. When updating a stick in use, copy the program files
+over it and never overwrite portable-data.
 MANIFEST
 
 log "Computing SHA-256 checksums for release artifacts"
 
 CHECKSUM_FILE="$PACKAGE_ROOT/RELEASE_MANIFEST.txt.sha256"
 
-SHA256_CMD=()
-if command -v shasum >/dev/null 2>&1; then
-  SHA256_CMD=(shasum -a 256)
-elif command -v sha256sum >/dev/null 2>&1; then
-  SHA256_CMD=(sha256sum)
-else
-  log "WARNING: neither shasum nor sha256sum found — skipping checksum generation"
-fi
+# RELEASE_MANIFEST.txt is excluded because the checksum block is appended to
+# it after this step; the .sha256 file is excluded to avoid circularity;
+# portable-data is excluded because it holds user data that changes on first
+# use, so a checksum over it would report a false mismatch.
+(
+  cd "$PACKAGE_ROOT"
+  find . -type f \
+    ! -name 'RELEASE_MANIFEST.txt.sha256' \
+    ! -name 'RELEASE_MANIFEST.txt' \
+    ! -path './portable-data/*' \
+    -print0 \
+    | sort -z \
+    | xargs -0 "${SHA256_CMD[@]}" \
+    > "$CHECKSUM_FILE"
+)
 
-if [ "${#SHA256_CMD[@]}" -gt 0 ]; then
-  # RELEASE_MANIFEST.txt is excluded because the checksum block is appended to
-  # it after this step; the .sha256 file is excluded to avoid circularity.
-  (
-    cd "$PACKAGE_ROOT"
-    find . -type f \
-      ! -name 'RELEASE_MANIFEST.txt.sha256' \
-      ! -name 'RELEASE_MANIFEST.txt' \
-      -print0 \
-      | sort -z \
-      | xargs -0 "${SHA256_CMD[@]}" \
-      > "$CHECKSUM_FILE"
-  )
+log "Checksums written: $CHECKSUM_FILE"
 
-  log "Checksums written: $CHECKSUM_FILE"
-
-  {
-    printf '\n--- SHA-256 Artifact Checksums ---\n'
-    printf 'Verify on target: cd <usb-package> && %s -c RELEASE_MANIFEST.txt.sha256\n\n' "${SHA256_CMD[*]}"
-    cat "$CHECKSUM_FILE"
-  } >> "$PACKAGE_ROOT/RELEASE_MANIFEST.txt"
-fi
+{
+  printf '\n--- SHA-256 Artifact Checksums ---\n'
+  printf 'Verify on target: cd <usb-package> && %s -c RELEASE_MANIFEST.txt.sha256\n\n' "${SHA256_CMD[*]}"
+  cat "$CHECKSUM_FILE"
+} >> "$PACKAGE_ROOT/RELEASE_MANIFEST.txt"
 
 log "USB package ready: $PACKAGE_ROOT"
