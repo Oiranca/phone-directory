@@ -25,7 +25,7 @@ use crate::{
 };
 
 const PENDING_IMPORT_TTL: Duration = Duration::from_secs(5 * 60);
-const STALE_IMPORT: &str = "La importación CSV ya no es válida. Vuelve a seleccionar el archivo.";
+const STALE_IMPORT: &str = "La importación ya no es válida. Vuelve a seleccionar el archivo.";
 const SOURCE_CHANGED: &str = "El archivo seleccionado cambió después de la vista previa. Vuelve a seleccionarlo.";
 const NOTHING_TO_IMPORT: &str = "El archivo no contiene filas válidas para importar.";
 const IMPORT_APPLIED_NOT_RECORDED: &str = "La importación se aplicó, pero no se pudo registrar por completo. Recarga los datos para ver el resultado.";
@@ -225,14 +225,15 @@ fn persist_beepers(paths: &ManagedPaths, parsed: &ParsedRows) -> Value {
     if parsed_cell_count == 0 {
         return json!({ "status": "not-applicable", "parsedCellCount": 0 });
     }
-    let stored = if parsed_cell_count > MAX_IMPORTED_BEEPER_CELLS {
-        Err(String::new())
+    // Past the cap nothing is stored, exactly as when storing fails.
+    let imported_record_count = if parsed_cell_count > MAX_IMPORTED_BEEPER_CELLS {
+        None
     } else {
-        beepers::import_sheet_records(paths, &parsed.beepers, json_import::BEEPERS_BACKUP_PREFIX)
+        beepers::import_sheet_records(paths, &parsed.beepers, json_import::BEEPERS_BACKUP_PREFIX).ok()
     };
-    match stored {
-        Ok(imported_record_count) => json!({ "status": "success", "parsedCellCount": parsed_cell_count, "importedRecordCount": imported_record_count }),
-        Err(_) => json!({ "status": "partial-failure", "parsedCellCount": parsed_cell_count, "message": BEEPERS_NOT_SAVED }),
+    match imported_record_count {
+        Some(imported_record_count) => json!({ "status": "success", "parsedCellCount": parsed_cell_count, "importedRecordCount": imported_record_count }),
+        None => json!({ "status": "partial-failure", "parsedCellCount": parsed_cell_count, "message": BEEPERS_NOT_SAVED }),
     }
 }
 
@@ -877,8 +878,9 @@ mod tests {
         let workspace = workspace();
         let (_, preview) = workspace.previewed(&[NEW_ROW]);
 
-        assert_eq!(workspace.confirm("not-the-token", &json!([])).unwrap_err(), STALE_IMPORT);
-        assert_eq!(workspace.counts("not-the-token", &json!([])).unwrap_err(), STALE_IMPORT);
+        let message = "La importación ya no es válida. Vuelve a seleccionar el archivo.";
+        assert_eq!(workspace.confirm("not-the-token", &json!([])).unwrap_err(), message);
+        assert_eq!(workspace.counts("not-the-token", &json!([])).unwrap_err(), message);
         cancel_import(&workspace.pending, "not-the-token");
 
         assert!(workspace.confirm(&token(&preview), &json!([])).is_ok());
