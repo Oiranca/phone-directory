@@ -12,8 +12,14 @@ mod audit_log;
 mod backups;
 #[allow(dead_code)]
 mod beepers;
+mod directory_update;
 mod imessage_import;
 mod json_import;
+mod csv_reader;
+mod csv_import;
+mod import_rows;
+mod import_merge;
+mod tabular_import;
 
 use std::{
     fs,
@@ -171,8 +177,11 @@ fn save_settings_at_paths(paths: &ManagedPaths, settings: &serde_json::Value) ->
     let (current_data_path, current_backup_path, _) = contacts_settings::configured_paths(&paths).map_err(|error| error.to_string())?;
     let persisted = current.as_object_mut().ok_or_else(|| "settings must be an object".to_owned())?;
 
-    for key in ["editorName", "dataFilePath", "backupDirectoryPath", "ui", "lastImportedAt"] {
+    for key in ["editorName", "dataFilePath", "backupDirectoryPath", "ui", "lastImportedAt", "updateSourcePath"] {
         match editable.get(key) {
+            Some(value) if key == "updateSourcePath" && value.as_str().is_some_and(|path| path.trim().is_empty()) => {
+                persisted.remove(key);
+            }
             Some(value) => { persisted.insert(key.to_owned(), value.clone()); }
             None if key == "lastImportedAt" => { persisted.remove(key); }
             None => {}
@@ -188,6 +197,9 @@ fn save_settings_at_paths(paths: &ManagedPaths, settings: &serde_json::Value) ->
         (Ok(data_path), Ok(settings_path)) if data_path == settings_path
     ) {
         return Err("data file path cannot be the settings file".to_owned());
+    }
+    if let Some(source) = persisted.get("updateSourcePath").and_then(serde_json::Value::as_str) {
+        directory_update::validate_source_path(Path::new(source.trim()), &backup_path)?;
     }
     persisted.insert("managedPaths".to_owned(), serde_json::json!({
         "dataFilePath": data_path == paths.contacts_file_path,
@@ -619,18 +631,73 @@ async fn browse_for_path(app: tauri::AppHandle, path_type: String) -> Result<Opt
 async fn pick_and_import_dataset(
     app: tauri::AppHandle,
     pending: State<'_, json_import::PendingJsonImports>,
+    pending_tabular: State<'_, tabular_import::PendingTabularImports>,
 ) -> Result<serde_json::Value, String> {
     let selected = app
         .dialog()
         .file()
         .set_title("Importar directorio")
-        .add_filter("Archivos importables", &["json"])
+        .add_filter("Archivos importables", &["json", "csv"])
         .blocking_pick_file();
     let Some(selected) = selected else {
         return Ok(serde_json::json!({ "kind": "cancelled" }));
     };
     let source_path = selected.into_path().map_err(|_| "No se pudo acceder al archivo seleccionado.".to_owned())?;
-    json_import::preview_selected_file(&current_managed_paths(&app)?, &pending, &source_path)
+    tabular_import::preview_selected_file(&current_managed_paths(&app)?, &pending, &pending_tabular, &source_path)
+}
+
+#[tauri::command]
+async fn preview_csv_import(
+    app: tauri::AppHandle,
+    pending: State<'_, tabular_import::PendingTabularImports>,
+) -> Result<Option<serde_json::Value>, String> {
+    let selected = app
+        .dialog()
+        .file()
+        .set_title("Preparar importación de agenda")
+        .add_filter("Hojas de cálculo", &["csv"])
+        .blocking_pick_file();
+    let Some(selected) = selected else {
+        return Ok(None);
+    };
+    let source_path = selected.into_path().map_err(|_| "No se pudo acceder al archivo seleccionado.".to_owned())?;
+    tabular_import::preview_csv_file(&current_managed_paths(&app)?, &pending, &source_path).map(Some)
+}
+
+#[tauri::command]
+fn cancel_csv_import_preview(import_token: Option<String>, pending: State<'_, tabular_import::PendingTabularImports>) {
+    if let Some(import_token) = import_token {
+        tabular_import::cancel_import(&pending, &import_token);
+    }
+}
+
+#[tauri::command]
+fn resolve_csv_import_counts(
+    app: tauri::AppHandle,
+    import_token: String,
+    policies: Vec<serde_json::Value>,
+    pending: State<'_, tabular_import::PendingTabularImports>,
+) -> Result<serde_json::Value, String> {
+    tabular_import::resolve_import_counts(&current_managed_paths(&app)?, &pending, &import_token, &policies)
+}
+
+#[tauri::command]
+fn import_csv_dataset(
+    app: tauri::AppHandle,
+    import_token: String,
+    policies: Vec<serde_json::Value>,
+    pending: State<'_, tabular_import::PendingTabularImports>,
+    audit_log: State<'_, Mutex<audit_log::AuditLog>>,
+    write_lock: State<'_, ContactWriteLock>,
+    edit_count: State<'_, EditCount>,
+) -> Result<serde_json::Value, String> {
+    let _guard = write_lock.0.lock().map_err(|_| "contact write lock failed".to_owned())?;
+    let paths = current_managed_paths(&app)?;
+    let outcome = tabular_import::confirm_import(&paths, &pending, &import_token, &policies, &audit_log);
+    if outcome.as_ref().map_or_else(|error| error.data_changed, |_| true) {
+        note_auto_backup_edit(&app, &paths, &edit_count);
+    }
+    outcome.map_err(|error| error.message)
 }
 
 #[tauri::command]
@@ -1037,6 +1104,58 @@ where
     Ok(())
 }
 
+#[tauri::command(async)]
+fn check_directory_update(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    directory_update::check_release(&current_managed_paths(&app)?)
+}
+
+#[tauri::command(async)]
+fn preview_directory_update(
+    app: tauri::AppHandle,
+    pending: State<'_, json_import::PendingJsonImports>,
+    audit_log: State<'_, Mutex<audit_log::AuditLog>>,
+    edit_count: State<'_, EditCount>,
+) -> Result<serde_json::Value, String> {
+    let paths = current_managed_paths(&app)?;
+    let flow = directory_update::JsonImportAdapter { paths: &paths, pending: &pending, audit_log: &audit_log, edit_count: &edit_count };
+    directory_update::preview_release(&paths, &flow)
+}
+
+#[tauri::command(async)]
+fn confirm_directory_update(
+    app: tauri::AppHandle,
+    release: String,
+    import_token: String,
+    pending: State<'_, json_import::PendingJsonImports>,
+    audit_log: State<'_, Mutex<audit_log::AuditLog>>,
+    write_lock: State<'_, ContactWriteLock>,
+    edit_count: State<'_, EditCount>,
+) -> Result<serde_json::Value, String> {
+    let paths = current_managed_paths(&app)?;
+    let flow = directory_update::JsonImportAdapter { paths: &paths, pending: &pending, audit_log: &audit_log, edit_count: &edit_count };
+    directory_update::apply_release(&paths, &write_lock.0, &flow, &release, &import_token)
+}
+
+#[tauri::command]
+fn cancel_directory_update(import_token: String, pending: State<'_, json_import::PendingJsonImports>) {
+    json_import::cancel_json_import(&pending, &import_token);
+}
+
+#[tauri::command(async)]
+fn defer_directory_update(app: tauri::AppHandle, release: String, until_ms: u64, write_lock: State<'_, ContactWriteLock>) -> Result<(), String> {
+    directory_update::defer_release(&current_managed_paths(&app)?, &write_lock.0, &release, until_ms)
+}
+
+#[tauri::command(async)]
+fn clear_skipped_directory_update(app: tauri::AppHandle, write_lock: State<'_, ContactWriteLock>) -> Result<(), String> {
+    directory_update::clear_skipped(&current_managed_paths(&app)?, &write_lock.0)
+}
+
+#[tauri::command(async)]
+fn skip_directory_update(app: tauri::AppHandle, release: String, write_lock: State<'_, ContactWriteLock>) -> Result<(), String> {
+    directory_update::skip_release(&current_managed_paths(&app)?, &write_lock.0, &release)
+}
+
 #[tauri::command]
 fn start_auto_backup(app: tauri::AppHandle, started: State<'_, Mutex<bool>>) -> Result<(), String> {
     start_auto_backup_once(&started, || run_auto_backup(app))?;
@@ -1072,6 +1191,7 @@ fn main() {
         .manage(ContactWriteLock(Mutex::new(())))
         .manage(EditCount(Mutex::new(0)))
         .manage(json_import::PendingJsonImports::default())
+        .manage(tabular_import::PendingTabularImports::default())
         .setup(|app| {
             if let Ok(paths) = current_managed_paths(app.handle()) {
                 let _ = app.state::<Mutex<audit_log::AuditLog>>().lock()
@@ -1108,9 +1228,20 @@ fn main() {
             reset_dataset,
             recover_audit_log,
             start_auto_backup,
+            check_directory_update,
+            preview_directory_update,
+            confirm_directory_update,
+            cancel_directory_update,
+            defer_directory_update,
+            skip_directory_update,
+            clear_skipped_directory_update,
             pick_and_import_dataset,
             confirm_json_import,
             cancel_json_import,
+            preview_csv_import,
+            cancel_csv_import_preview,
+            resolve_csv_import_counts,
+            import_csv_dataset,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HospiAgenda")

@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import { Outlet } from "react-router";
 import { isRecoveryBootstrap } from "../../shared/types/contact";
 import type { ImportContactsResult, JsonImportPreview, ResetContactsResult } from "../../shared/types/contact";
 import { ConfirmDialog } from "../components/feedback/ConfirmDialog";
+import { DirectoryUpdatePrompt } from "../components/feedback/DirectoryUpdatePrompt";
 import { ErrorBoundary } from "../components/feedback/ErrorBoundary";
 import { LoadingStatus } from "../components/feedback/LoadingStatus";
 import { PathDisplay } from "../components/feedback/PathDisplay";
 import { StatePanel } from "../components/feedback/StatePanel";
 import { AppShell } from "../components/layout/AppShell";
 import { useToast } from "../components/feedback/ToastRegion";
+import { useDirectoryUpdateCheck } from "../hooks/useDirectoryUpdateCheck";
 import { useAppStore } from "../store/useAppStore";
 import { toCompactToastMessage } from "../utils/toastMessage";
 
@@ -118,6 +121,7 @@ const RecoveryPanel = () => {
         editorName: settings?.editorName ?? defaults.editorName,
         dataFilePath: defaults.dataFilePath,
         backupDirectoryPath: defaults.backupDirectoryPath,
+        updateSourcePath: settings?.updateSourcePath,
         ui: settings?.ui ?? defaults.ui
       });
 
@@ -217,6 +221,10 @@ export const App = () => {
   const { pushToast } = useToast();
   const bootstrapErrorTitleRef = useRef<HTMLHeadingElement>(null);
   const isDataBridgeUnavailable = typeof window.hospitalDirectory?.getBootstrapData !== "function";
+  // Wait for the bootstrap so a first launch has its settings file before the first check.
+  const directoryUpdate = useDirectoryUpdateCheck(
+    isTauri() && !isDataBridgeUnavailable && !isLoading && !bootstrapError && !recovery
+  );
 
   useEffect(() => {
     void ensureBootstrapLoaded();
@@ -294,6 +302,12 @@ export const App = () => {
       <ErrorBoundary>
         <Outlet />
       </ErrorBoundary>
+      <DirectoryUpdatePrompt
+        release={directoryUpdate.release}
+        onDefer={directoryUpdate.defer}
+        onSkip={directoryUpdate.skip}
+        onApplied={directoryUpdate.markApplied}
+      />
     </AppShell>
   );
 };

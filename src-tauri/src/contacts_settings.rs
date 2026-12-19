@@ -92,6 +92,15 @@ pub fn write_settings(path: &Path, settings: &AppSettings) -> Result<(), Contact
     write_json(path, &normalized)
 }
 
+/// Normalizes and validates one record the way a record of a stored dataset is.
+pub(crate) fn validated_record(record: &Value) -> Option<Value> {
+    let mut dataset = serde_json::json!({ "records": [record] });
+    normalize_contacts(&mut dataset, "import".to_owned()).ok()?;
+    let record = dataset["records"][0].take();
+    validate_record(&record, "import").ok()?;
+    Some(record)
+}
+
 pub fn default_contacts() -> ContactsDataset {
     serde_json::from_str(include_str!("../../data/contacts.example.json"))
         .expect("the bundled contacts fixture is valid JSON")
@@ -118,7 +127,7 @@ pub fn default_settings(paths: &ManagedPaths) -> AppSettings {
 
 pub fn editable_settings(settings: &AppSettings) -> AppSettings {
     let mut editable = serde_json::Map::new();
-    for field in ["editorName", "dataFilePath", "backupDirectoryPath", "ui", "lastImportedAt"] {
+    for field in ["editorName", "dataFilePath", "backupDirectoryPath", "ui", "lastImportedAt", "updateSourcePath"] {
         if let Some(value) = settings.get(field) {
             editable.insert(field.to_owned(), value.clone());
         }
@@ -367,7 +376,7 @@ fn normalize_settings(value: &mut Value, file_name: String) -> Result<(), Contac
         file_name: file_name.clone(),
         reason: "settings must be an object",
     })?;
-    for field in ["dataFilePath", "backupDirectoryPath"] {
+    for field in ["dataFilePath", "backupDirectoryPath", "updateSourcePath"] {
         if let Some(value) = object.get(field).and_then(Value::as_str) {
             object.insert(field.to_owned(), Value::String(value.trim_matches(is_ecmascript_whitespace).to_owned()));
         }
@@ -454,6 +463,23 @@ fn validate_settings(value: &Value, file_name: String) -> Result<(), ContactsSet
     }
     if object.get("lastImportedAt").is_some() {
         required_iso_datetime(object, "lastImportedAt", &file_name)?;
+    }
+    if object.get("updateSourcePath").is_some() {
+        required_nonempty_string(object, "updateSourcePath", &file_name)?;
+    }
+    for field in ["appliedRelease", "skippedRelease"] {
+        if object.get(field).is_some_and(|value| !value.as_str().is_some_and(is_sha256_hex)) {
+            return invalid_data(file_name, "release id must be a SHA-256 hex digest");
+        }
+    }
+    if let Some(deferred) = object.get("deferredRelease") {
+        let valid = deferred.as_object().is_some_and(|deferred| {
+            deferred.get("release").and_then(Value::as_str).is_some_and(is_sha256_hex)
+                && deferred.get("until").is_some_and(Value::is_u64)
+        });
+        if !valid {
+            return invalid_data(file_name, "deferredRelease is invalid");
+        }
     }
     Ok(())
 }
@@ -608,6 +634,10 @@ fn required_number(object: &serde_json::Map<String, Value>, field: &str, file_na
     if object.get(field).is_some_and(Value::is_number) { Ok(()) } else { invalid_data(file_name.to_owned(), "required number field is missing or invalid") }
 }
 
+pub(crate) fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn is_integer_in_range(value: Option<&Value>, minimum: i64, maximum: i64) -> bool {
     value.and_then(Value::as_i64).is_some_and(|value| (minimum..=maximum).contains(&value))
 }
@@ -719,7 +749,7 @@ pub(crate) fn is_rfc3339_without_leap_second(value: &str) -> bool {
             .is_match(time)
 }
 
-fn is_ecmascript_whitespace(character: char) -> bool {
+pub(crate) fn is_ecmascript_whitespace(character: char) -> bool {
     matches!(character,
         '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}' |
         '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' |

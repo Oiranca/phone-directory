@@ -690,6 +690,39 @@ describe("DataManagementSection (Configuración data section)", () => {
     });
   });
 
+  it("reloads the imported data and warns when the import could not be recorded", async () => {
+    window.hospitalDirectory.importCsvDataset = vi.fn().mockResolvedValue({
+      contacts: {
+        ...defaultContacts,
+        records: [{ ...defaultContacts.records[0]!, id: "cnt_csv_imported", displayName: "Directorio CSV" }]
+      },
+      settings: editableSettings,
+      recordCount: 1,
+      warningCount: 0,
+      invalidRowCount: 0,
+      createdCount: 1,
+      updatedCount: 0,
+      conflictCount: 0,
+      rowIssues: [],
+      beeperImportStatus: { status: "not-applicable", parsedCellCount: 0 },
+      recordFailed: true
+    });
+
+    renderPage();
+
+    expect(await screen.findByText("Datos e importación")).toBeInTheDocument();
+    await openImportPicker();
+    expect(await screen.findByText("Vista previa importación")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Confirmar importación/ }));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
+
+    expect(
+      await screen.findByText("Importación aplicada, pero no se pudo registrar. Los datos ya están actualizados.")
+    ).toBeInTheDocument();
+    expect(useAppStore.getState().contacts?.records[0]?.displayName).toBe("Directorio CSV");
+    expect(screen.queryByText(/Importación completada/)).not.toBeInTheDocument();
+  });
+
   it("surfaces partial beeper import failure after contacts import succeeds", async () => {
     window.hospitalDirectory.importCsvDataset = vi.fn().mockResolvedValue({
       contacts: {

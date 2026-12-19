@@ -13,6 +13,12 @@ interface ConfirmDialogProps {
   cancelDisabled?: boolean;
   busyMessage?: string;
   /**
+   * Which button receives focus when the busy status unmounts while the dialog
+   * stays open (the buttons became enabled again). Cancel by default, matching
+   * the open-time choice; a dialog whose confirm is the retry passes "confirm".
+   */
+  focusOnRecover?: 'cancel' | 'confirm';
+  /**
    * Optional extra content rendered between the message and the
    * action buttons (e.g. the merge-fields editor on the Deduplicate page).
    * Purely additive: omitting it preserves the exact prior dialog layout.
@@ -32,6 +38,7 @@ export function ConfirmDialog({
   confirmDisabled = false,
   cancelDisabled = false,
   busyMessage,
+  focusOnRecover = 'cancel',
   children
 }: ConfirmDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -75,6 +82,15 @@ export function ConfirmDialog({
         (document.activeElement === cancelButtonRef.current || document.activeElement === confirmButtonRef.current)
       ) {
         busyStatusRef.current?.focus();
+      } else if (
+        (document.activeElement === document.body || document.activeElement === busyStatusRef.current) &&
+        (!confirmDisabled || !cancelDisabled)
+      ) {
+        // The busy status unmounted as the buttons came back; do not leave focus on the body.
+        const preferred = focusOnRecover === 'confirm' ? confirmButtonRef : cancelButtonRef;
+        const fallback = focusOnRecover === 'confirm' ? cancelButtonRef : confirmButtonRef;
+        const preferredDisabled = focusOnRecover === 'confirm' ? confirmDisabled : cancelDisabled;
+        (preferredDisabled ? fallback : preferred).current?.focus();
       }
     } else {
       const dialog = lastDialogNodeRef.current;
@@ -84,7 +100,7 @@ export function ConfirmDialog({
       triggerRef.current?.focus();
       triggerRef.current = null;
     }
-  }, [isOpen, cancelDisabled, confirmDisabled]);
+  }, [isOpen, cancelDisabled, confirmDisabled, focusOnRecover]);
 
   // Safety net: if the parent unmounts this component entirely while the dialog
   // is still open (rather than flipping isOpen to false first), still close the

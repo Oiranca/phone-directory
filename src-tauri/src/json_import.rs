@@ -38,6 +38,7 @@ const SOURCE_ACCESS: &str = "No se pudo acceder al archivo seleccionado.";
 const STALE_IMPORT: &str = "La importación JSON ya no es válida. Vuelve a seleccionar el archivo.";
 const SOURCE_CHANGED: &str = "El archivo seleccionado cambió después de la vista previa. Vuelve a seleccionarlo.";
 const INVALID_JSON: &str = "El archivo no es un JSON válido.";
+const ROLLBACK_FAILED: &str = "No se pudo importar el archivo combinado ni restaurar los buscas anteriores. Revisa los buscas y restaura la última copia de seguridad.";
 const TOO_MANY_FIELDS: &str = "El archivo JSON contiene demasiados campos para procesarlo de forma segura.";
 
 fn too_large() -> String {
@@ -221,33 +222,43 @@ pub fn deduplicate_phone_methods(dataset: &Value) -> Value {
     let Some(records) = dataset["records"].as_array_mut() else { return dataset };
     for record in records {
         let Some(phones) = record.pointer_mut("/contactMethods/phones").and_then(Value::as_array_mut) else { continue };
-        let mut deduped: Vec<Value> = Vec::new();
-        let mut index_by_key: HashMap<String, usize> = HashMap::new();
-        for phone in phones.drain(..) {
-            let number = crate::normalized_phone(phone["number"].as_str().unwrap_or_default());
-            if number.is_empty() {
-                deduped.push(phone);
-                continue;
-            }
-            let key = format!("{number}|{}", crate::normalized_phone(phone["extension"].as_str().unwrap_or_default()));
-            match index_by_key.get(&key) {
-                None => {
-                    index_by_key.insert(key, deduped.len());
-                    deduped.push(phone);
-                }
-                Some(&index) => {
-                    if let (Some(existing), Some(incoming)) = (deduped[index].as_object_mut(), phone.as_object()) {
-                        merge_duplicate_phone(existing, incoming);
-                    }
-                }
-            }
-        }
-        for (index, phone) in deduped.iter_mut().enumerate() {
-            phone["label"] = Value::String(format!("Número {}", index + 1));
-        }
+        let mut deduped = dedupe_phones(std::mem::take(phones));
+        label_phones_sequentially(&mut deduped);
         *phones = deduped;
     }
     dataset
+}
+
+/// Merges phones that share a number and extension into the first of them.
+pub(crate) fn dedupe_phones(phones: Vec<Value>) -> Vec<Value> {
+    let mut deduped: Vec<Value> = Vec::new();
+    let mut index_by_key: HashMap<String, usize> = HashMap::new();
+    for phone in phones {
+        let number = crate::normalized_phone(phone["number"].as_str().unwrap_or_default());
+        if number.is_empty() {
+            deduped.push(phone);
+            continue;
+        }
+        let key = format!("{number}|{}", crate::normalized_phone(phone["extension"].as_str().unwrap_or_default()));
+        match index_by_key.get(&key) {
+            None => {
+                index_by_key.insert(key, deduped.len());
+                deduped.push(phone);
+            }
+            Some(&index) => {
+                if let (Some(existing), Some(incoming)) = (deduped[index].as_object_mut(), phone.as_object()) {
+                    merge_duplicate_phone(existing, incoming);
+                }
+            }
+        }
+    }
+    deduped
+}
+
+pub(crate) fn label_phones_sequentially(phones: &mut [Value]) {
+    for (index, phone) in phones.iter_mut().enumerate() {
+        phone["label"] = Value::String(format!("Número {}", index + 1));
+    }
 }
 
 fn imported_beeper_total(dataset: &Value) -> usize {
@@ -258,13 +269,18 @@ fn count_of(value: &Value, field: &str) -> usize {
     value[field].as_array().map_or(0, Vec::len)
 }
 
-fn source_name(path: &Path) -> String {
+pub(crate) fn source_name(path: &Path) -> String {
     path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
 /// Reads the file the user picked. Like the Electron flow it follows symlinks
 /// (the user chose this path), but it still requires a regular file within the size limit.
-fn read_source(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_source(path: &Path) -> Result<Vec<u8>, String> {
+    read_source_up_to(path, MAX_JSON_FILE_SIZE_BYTES, too_large)
+}
+
+/// `read_source` with the size limit and the message of the calling import flow.
+pub(crate) fn read_source_up_to(path: &Path, maximum_bytes: usize, too_large: fn() -> String) -> Result<Vec<u8>, String> {
     let access = |_: io::Error| SOURCE_ACCESS.to_owned();
     // Checked before opening so a FIFO or device cannot block the open.
     if !fs::metadata(path).map_err(access)?.is_file() {
@@ -275,8 +291,8 @@ fn read_source(path: &Path) -> Result<Vec<u8>, String> {
         return Err(SOURCE_ACCESS.to_owned());
     }
     let mut contents = Vec::new();
-    file.take(MAX_JSON_FILE_SIZE_BYTES as u64 + 1).read_to_end(&mut contents).map_err(access)?;
-    if contents.len() > MAX_JSON_FILE_SIZE_BYTES {
+    file.take(maximum_bytes as u64 + 1).read_to_end(&mut contents).map_err(access)?;
+    if contents.len() > maximum_bytes {
         return Err(too_large());
     }
     Ok(contents)
@@ -284,7 +300,7 @@ fn read_source(path: &Path) -> Result<Vec<u8>, String> {
 
 /// A staleness guard that tells one preview from the next. It is not a secret:
 /// the renderer can already call every import command.
-fn new_token() -> String {
+pub(crate) fn new_token() -> String {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
     let sequence = TOKEN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     sha256_hex(format!("{nanos}-{sequence}-{}", std::process::id()).as_bytes())[..32].to_owned()
@@ -332,8 +348,9 @@ fn preview_value(parsed: &ParsedJson, token: &str, file_name: &str, paths: &Mana
     preview
 }
 
-/// Previews a picked file by extension. Only JSON is importable until the CSV
-/// and spreadsheet flows are ported; any other extension is reported back.
+/// Previews a picked file by extension. Only JSON is handled here: CSV is
+/// routed to `tabular_import` before this is called, and any other extension
+/// is reported back.
 pub fn preview_selected_file(paths: &ManagedPaths, pending: &PendingJsonImports, source_path: &Path) -> Result<Value, String> {
     let extension = source_path.extension().map(|extension| extension.to_string_lossy().to_lowercase()).unwrap_or_default();
     match extension.as_str() {
@@ -359,6 +376,12 @@ pub fn preview_json_file(paths: &ManagedPaths, pending: &PendingJsonImports, sou
         created: Instant::now(),
     });
     Ok(json!({ "kind": "json-preview", "preview": preview }))
+}
+
+/// The token of the staged import, if any.
+#[cfg(test)]
+pub fn pending_token(pending: &PendingJsonImports) -> Option<String> {
+    pending.0.lock().ok().and_then(|slot| slot.as_ref().map(|import| import.token.clone()))
 }
 
 pub fn cancel_json_import(pending: &PendingJsonImports, token: &str) {
@@ -486,9 +509,8 @@ where
     if let Err(import_error) = crate::write_configured_contacts(paths, &contacts) {
         return Err(match write_beepers(&current_beepers) {
             Ok(()) => import_error,
-            Err(rollback_error) => format!(
-                "No se pudo importar el archivo combinado ni restaurar los buscas anteriores. Importación: {import_error}. Restauración: {rollback_error}."
-            ),
+            // The raw causes stay out of the message: it reaches the user.
+            Err(_) => ROLLBACK_FAILED.to_owned(),
         });
     }
 
@@ -658,7 +680,7 @@ mod tests {
     fn rejects_unknown_malformed_oversized_and_deeply_nested_files() {
         assert_eq!(kind_of(&json!({ "hello": "world" })), Err(INVALID_STRUCTURE.to_owned()));
         assert_eq!(parse_json_import(b"{ nope").unwrap_err(), INVALID_JSON);
-        assert_eq!(parse_json_import(&vec![b' '; MAX_JSON_FILE_SIZE_BYTES + 1]).unwrap_err(), too_large());
+        assert_eq!(parse_json_import(&vec![b' '; 10 * 1024 * 1024 + 1]).unwrap_err(), "El archivo JSON supera el tamaño máximo permitido de 10 MB.");
         let nested = format!("{}1{}", "[".repeat(25), "]".repeat(25));
         assert_eq!(parse_json_import(nested.as_bytes()).unwrap_err(), too_deep());
     }
@@ -794,7 +816,7 @@ mod tests {
         let workspace = workspace();
         let source = workspace.source("agenda.json", &contacts_with_one_record());
         let token = token(&workspace.preview(&source).unwrap());
-        workspace.pending.0.lock().unwrap().as_mut().unwrap().created = Instant::now() - PENDING_IMPORT_TTL - Duration::from_secs(1);
+        workspace.pending.0.lock().unwrap().as_mut().unwrap().created = Instant::now() - Duration::from_secs(5 * 60 + 1);
 
         assert_eq!(workspace.confirm(&token).unwrap_err(), STALE_IMPORT);
     }
@@ -970,12 +992,12 @@ mod tests {
     #[test]
     fn only_json_files_are_previewed_and_other_extensions_are_reported() {
         let workspace = workspace();
-        let csv = workspace.directory.join("agenda.CSV");
-        fs::write(&csv, "a,b").unwrap();
+        let unsupported = workspace.directory.join("agenda.ODS");
+        fs::write(&unsupported, "a,b").unwrap();
 
-        let answer = preview_selected_file(&workspace.paths, &workspace.pending, &csv).unwrap();
+        let answer = preview_selected_file(&workspace.paths, &workspace.pending, &unsupported).unwrap();
 
-        assert_eq!(answer, json!({ "kind": "unsupported-extension", "extension": "csv" }));
+        assert_eq!(answer, json!({ "kind": "unsupported-extension", "extension": "ods" }));
         assert_eq!(workspace.confirm("anything").unwrap_err(), STALE_IMPORT);
     }
 
@@ -1078,7 +1100,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_combined_import_reports_both_failures_when_the_rollback_also_fails() {
+    fn a_combined_import_reports_a_user_facing_message_when_the_rollback_also_fails() {
         let fixture = ReadOnlyContacts::new();
         if !fixture.is_enforced() {
             return;
@@ -1092,8 +1114,18 @@ mod tests {
         })
         .unwrap_err();
 
-        assert!(error.contains("ni restaurar los buscas anteriores"), "{error}");
-        assert!(error.contains("Restauración: disk unavailable"), "{error}");
+        assert_eq!(error, ROLLBACK_FAILED);
+        assert!(!error.contains("disk unavailable"), "raw causes must not reach the user: {error}");
         assert_eq!(fs::read(fixture.contacts_directory.join("contacts.json")).unwrap(), fixture.contacts_before);
+    }
+
+    #[test]
+    fn user_facing_messages_are_capitalised_sentences() {
+        for message in [
+            SOURCE_ACCESS, STALE_IMPORT, SOURCE_CHANGED, INVALID_JSON, TOO_MANY_FIELDS,
+            INVALID_STRUCTURE, ROLLBACK_FAILED, &too_large(), &too_deep(),
+        ] {
+            assert!(message.chars().next().is_some_and(char::is_uppercase), "{message}");
+        }
     }
 }

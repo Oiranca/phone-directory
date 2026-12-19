@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.11.0] - 2026-12-19
+
+### Added
+
+- Import CSV contacts in the Tauri app using the HospiAgenda template: delimiter and quoting detection, row validation, conflict detection with overwrite, skip and merge policies, preview, confirmation, cancel, backup before write and an audit entry.
+
+### Changed
+
+- Show a clear message for spreadsheet-style CSV files, which are not supported until spreadsheet imports are ported.
+
+## [0.10.0] - 2026-12-19
+
+### Added
+
+- Detect published directory releases from a configured JSON file at startup, every 12 hours and after resume, and offer to review, defer, skip or apply them through the existing JSON import preview with a backup before writing (Tauri).
+- Add an update source path setting with inline validation and a last-check status line.
+
 ## [0.9.0] - 2026-12-19
 
 ### Added

@@ -364,6 +364,13 @@ export const DataManagementSection = () => {
       });
       await refreshBackups();
       setCsvPreview(null);
+      if (result.recordFailed) {
+        pushToast({
+          type: "warning",
+          message: "Importación aplicada, pero no se pudo registrar. Los datos ya están actualizados."
+        });
+        return;
+      }
       if (result.beeperImportStatus?.status === "partial-failure") {
         pushToast({
           type: "warning",
