@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { JsonImportPreview } from "../../../shared/types/contact";
 import {
   cancelDirectoryUpdate,
@@ -6,6 +6,7 @@ import {
   previewDirectoryUpdate
 } from "../../services/directory-update-api";
 import { useAppStore } from "../../store/useAppStore";
+import { userFacingMessage } from "../../utils/backendMessage";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useToast } from "./ToastRegion";
 
@@ -17,7 +18,7 @@ interface DirectoryUpdatePromptProps {
 }
 
 const PREVIEW_FAILED = "No se pudo preparar la actualización del directorio.";
-const APPLY_FAILED = "No se pudo aplicar la actualización. Tus datos no han cambiado.";
+const APPLY_FAILED = "No se pudo aplicar la actualización.";
 
 const publishedSummary = (preview: JsonImportPreview) =>
   preview.detectedType === "combined"
@@ -27,16 +28,16 @@ const publishedSummary = (preview: JsonImportPreview) =>
       : null;
 
 const replacementMessage = (preview: JsonImportPreview, summary: string) => {
-  const current = preview.detectedType === "contacts" || preview.detectedType === "combined"
-    ? preview.currentRecordCount
-    : null;
-  const currentClause = current === null ? "el directorio actual" : `el directorio actual (${current} contactos)`;
-  return `Se sustituirá ${currentClause} por el publicado (${summary}). Los cambios hechos en este equipo se perderán. Antes se guardará una copia de seguridad.`;
+  let current = "el directorio actual";
+  if (preview.detectedType === "contacts" && preview.currentRecordCount !== null) {
+    current += ` (${preview.currentRecordCount} contactos)`;
+  } else if (preview.detectedType === "combined" && preview.currentRecordCount !== null) {
+    current += preview.currentBeeperRecordCount === null
+      ? ` (${preview.currentRecordCount} contactos)`
+      : ` (${preview.currentRecordCount} contactos y ${preview.currentBeeperRecordCount} buscas)`;
+  }
+  return `Se sustituirá ${current} por el publicado (${summary}). Los cambios hechos en este equipo se perderán. Antes se guardará una copia de seguridad.`;
 };
-
-// Backend refusals for a release that cannot be applied are already Spanish.
-const failureText = (error: unknown, fallback: string) =>
-  typeof error === "string" && error.trim() ? error : fallback;
 
 export const DirectoryUpdatePrompt = ({ release, onDefer, onSkip, onApplied }: DirectoryUpdatePromptProps) => {
   const initialize = useAppStore((state) => state.initialize);
@@ -45,6 +46,19 @@ export const DirectoryUpdatePrompt = ({ release, onDefer, onSkip, onApplied }: D
   const [error, setError] = useState("");
   const [isBusy, setIsBusy] = useState(false);
   const inFlightRef = useRef(false);
+  const stagedRef = useRef(staged);
+  stagedRef.current = staged;
+
+  // The release went away (applied elsewhere, skipped, changed): drop what was staged for it.
+  useEffect(() => {
+    if (release !== null) return;
+    const pending = stagedRef.current;
+    if (pending) {
+      void cancelDirectoryUpdate(pending.preview.importToken).catch(() => {});
+      setStaged(null);
+    }
+    setError("");
+  }, [release]);
 
   const withLock = async (work: () => Promise<void>) => {
     if (inFlightRef.current) return;
@@ -76,7 +90,7 @@ export const DirectoryUpdatePrompt = ({ release, onDefer, onSkip, onApplied }: D
       }
       setStaged({ release: previewed, preview, summary });
     } catch (failure) {
-      setError(failureText(failure, PREVIEW_FAILED));
+      setError(userFacingMessage(failure, PREVIEW_FAILED));
     }
   });
 
@@ -87,10 +101,12 @@ export const DirectoryUpdatePrompt = ({ release, onDefer, onSkip, onApplied }: D
       initialize(result.result);
       setStaged(null);
       onApplied();
-      pushToast({ type: "success", message: "Directorio actualizado." });
-    } catch {
+      pushToast(result.recordFailed
+        ? { type: "error", message: "Directorio actualizado, pero no se pudo registrar la versión. Puede volver a ofrecerse." }
+        : { type: "success", message: "Directorio actualizado." });
+    } catch (failure) {
       setStaged(null);
-      setError(APPLY_FAILED);
+      setError(userFacingMessage(failure, APPLY_FAILED));
     }
   });
 
@@ -111,7 +127,7 @@ export const DirectoryUpdatePrompt = ({ release, onDefer, onSkip, onApplied }: D
       <ConfirmDialog
         isOpen={release !== null && staged === null}
         title="Actualización del directorio disponible"
-        message="Hay una versión nueva del directorio publicada. Puedes revisarla ahora o más tarde; te avisaremos de nuevo la próxima vez que abras la aplicación."
+        message="Hay una versión nueva del directorio publicada. Puedes revisarla ahora o más tarde. Si eliges «Más tarde», volveremos a avisarte en unas 12 horas."
         confirmLabel={error ? "Reintentar" : "Revisar actualización"}
         cancelLabel="Más tarde"
         confirmDisabled={isBusy}

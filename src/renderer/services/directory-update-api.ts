@@ -3,7 +3,7 @@ import type { JsonFileImportResult, JsonImportPreview } from "../../shared/types
 
 export type DirectoryUpdateCheck =
   | { status: "not-configured" }
-  | { status: "unavailable"; message: string }
+  | { status: "unavailable" }
   | { status: "up-to-date"; release: string }
   | { status: "deferred"; release: string }
   | { status: "skipped"; release: string }
@@ -16,7 +16,10 @@ export interface DirectoryUpdatePreview {
 
 // The backend only stages a contacts or combined dataset, so a confirmed
 // directory update always reloads from one of these.
-export type DirectoryUpdateResult = Extract<JsonFileImportResult, { kind: "contacts-import" | "combined-import" }>;
+export type DirectoryUpdateResult = Extract<JsonFileImportResult, { kind: "contacts-import" | "combined-import" }> & {
+  // The data was replaced but the release could not be recorded as applied.
+  recordFailed?: true;
+};
 
 // Tauri-only: directory updates have no Electron counterpart.
 export const checkDirectoryUpdate = (): Promise<DirectoryUpdateCheck> =>
@@ -38,3 +41,7 @@ export const deferDirectoryUpdate = (release: string, untilMs: number): Promise<
 /** Stops offering `release` until a different one is published. */
 export const skipDirectoryUpdate = (release: string): Promise<void> =>
   invoke<void>("skip_directory_update", { release });
+
+/** Forgets a skipped version so the next check offers it again. */
+export const clearSkippedDirectoryUpdate = (): Promise<void> =>
+  invoke<void>("clear_skipped_directory_update");

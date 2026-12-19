@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use crate::{
     audit_log::AuditLog,
-    contacts_settings::{self, is_sha256_hex, MAX_JSON_FILE_SIZE_BYTES},
+    contacts_settings::{self, is_sha256_hex},
     data_paths::ManagedPaths,
     json_import::{self, sha256_hex, PendingJsonImports},
     EditCount,
@@ -314,7 +314,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        contacts_settings::{default_contacts, default_settings, read_settings, write_contacts, write_settings},
+        contacts_settings::{default_contacts, default_settings, read_settings, write_contacts, write_settings, MAX_JSON_FILE_SIZE_BYTES},
         data_paths::managed_paths,
     };
 

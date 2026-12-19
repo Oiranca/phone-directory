@@ -268,6 +268,9 @@ export const editableAppSettingsSchema = appSettingsSchema.pick({
   ui: true,
   lastImportedAt: true,
   updateSourcePath: true
+}).extend({
+  // "" is how a save clears the source; the backend never stores it.
+  updateSourcePath: z.string().trim().optional()
 });
 
 const optionalTextField = () =>

@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../services/directory-update-api";
@@ -6,7 +7,7 @@ import {
   CHECK_INTERVAL_MS,
   RESUME_GAP_MS,
   TICK_MS,
-  dueCheckReason,
+  isCheckDue,
   nextPrompted,
   useDirectoryUpdateCheck
 } from "./useDirectoryUpdateCheck";
@@ -17,25 +18,22 @@ vi.mock("../services/directory-update-api", () => ({
   skipDirectoryUpdate: vi.fn().mockResolvedValue(undefined)
 }));
 
-describe("dueCheckReason", () => {
-  it("checks at startup before any check has run", () => {
-    expect(dueCheckReason({ now: 10, lastTick: 10, lastCheck: null })).toBe("startup");
+describe("isCheckDue", () => {
+  it("is due at startup before any check has run", () => {
+    expect(isCheckDue({ now: 10, lastTick: 10, lastCheck: null })).toBe(true);
   });
 
-  it("stays quiet between checks", () => {
-    expect(dueCheckReason({ now: TICK_MS, lastTick: 0, lastCheck: 0 })).toBeNull();
+  it("is quiet between checks", () => {
+    expect(isCheckDue({ now: TICK_MS, lastTick: 0, lastCheck: 0 })).toBe(false);
   });
 
-  it("checks when twelve hours have passed", () => {
-    expect(dueCheckReason({ now: CHECK_INTERVAL_MS, lastTick: CHECK_INTERVAL_MS - TICK_MS, lastCheck: 0 })).toBe("interval");
+  it("is due when twelve hours have passed", () => {
+    expect(isCheckDue({ now: CHECK_INTERVAL_MS, lastTick: CHECK_INTERVAL_MS - TICK_MS, lastCheck: 0 })).toBe(true);
   });
 
-  it("checks after a gap that only a sleeping machine produces", () => {
-    expect(dueCheckReason({ now: RESUME_GAP_MS + 1, lastTick: 0, lastCheck: 0 })).toBe("resume");
-  });
-
-  it("reports an interval check when the machine slept past twelve hours", () => {
-    expect(dueCheckReason({ now: CHECK_INTERVAL_MS + 3 * RESUME_GAP_MS, lastTick: 0, lastCheck: 0 })).toBe("interval");
+  it("is due after a gap that only a sleeping machine produces", () => {
+    expect(isCheckDue({ now: RESUME_GAP_MS + 1, lastTick: 0, lastCheck: 0 })).toBe(true);
+    expect(isCheckDue({ now: RESUME_GAP_MS, lastTick: 0, lastCheck: 0 })).toBe(false);
   });
 });
 
@@ -54,8 +52,8 @@ describe("nextPrompted", () => {
   });
 
   it("keeps an open prompt when the source is unreachable", () => {
-    expect(nextPrompted("r1", { status: "unavailable", message: "" })).toBe("r1");
-    expect(nextPrompted(null, { status: "unavailable", message: "" })).toBeNull();
+    expect(nextPrompted("r1", { status: "unavailable" })).toBe("r1");
+    expect(nextPrompted(null, { status: "unavailable" })).toBeNull();
   });
 });
 
@@ -144,7 +142,7 @@ describe("useDirectoryUpdateCheck", () => {
   it("keeps the open prompt when a later check cannot reach the source", async () => {
     const check = vi.fn()
       .mockResolvedValueOnce(available)
-      .mockResolvedValueOnce({ status: "unavailable", message: "" });
+      .mockResolvedValueOnce({ status: "unavailable" });
     const { result } = renderHook(() => useDirectoryUpdateCheck(true, check));
     await act(async () => {});
     await act(async () => { vi.advanceTimersByTime(CHECK_INTERVAL_MS); });
@@ -210,5 +208,30 @@ describe("useDirectoryUpdateCheck", () => {
     act(() => result.current.skip());
     expect(result.current.release).toBeNull();
     expect(api.skipDirectoryUpdate).toHaveBeenCalledWith("abc");
+  });
+
+  it("still runs its startup check under React.StrictMode's double mount", async () => {
+    const check = vi.fn().mockResolvedValue(available);
+    const { result } = renderHook(() => useDirectoryUpdateCheck(true, check), { wrapper: StrictMode });
+    await act(async () => {});
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(result.current.release).toBe("abc");
+  });
+
+  it("updates the Settings status line when the user defers, skips or applies", async () => {
+    const check = vi.fn().mockResolvedValue(available);
+    const { result } = renderHook(() => useDirectoryUpdateCheck(true, check));
+    await act(async () => {});
+
+    act(() => result.current.defer());
+    expect(useDirectoryUpdateStatus.getState().lastCheck?.result).toEqual({ status: "deferred", release: "abc" });
+
+    await act(async () => { useDirectoryUpdateStatus.getState().checkNow(); });
+    act(() => result.current.skip());
+    expect(useDirectoryUpdateStatus.getState().lastCheck?.result).toEqual({ status: "skipped", release: "abc" });
+
+    await act(async () => { useDirectoryUpdateStatus.getState().checkNow(); });
+    act(() => result.current.markApplied());
+    expect(useDirectoryUpdateStatus.getState().lastCheck?.result).toEqual({ status: "up-to-date", release: "abc" });
   });
 });

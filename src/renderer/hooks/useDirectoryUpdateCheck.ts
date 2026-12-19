@@ -12,22 +12,15 @@ export const TICK_MS = 60 * 1000;
 // A tick that arrives much later than scheduled means the machine was asleep.
 export const RESUME_GAP_MS = 5 * TICK_MS;
 
-export type CheckReason = "startup" | "resume" | "interval";
-
 interface Clock {
   now: number;
   lastTick: number;
   lastCheck: number | null;
 }
 
-// "interval" wins over "resume": a machine that slept past twelve hours is due
-// for the scheduled check, and the reason says why.
-export const dueCheckReason = ({ now, lastTick, lastCheck }: Clock): CheckReason | null => {
-  if (lastCheck === null) return "startup";
-  if (now - lastCheck >= CHECK_INTERVAL_MS) return "interval";
-  if (now - lastTick > RESUME_GAP_MS) return "resume";
-  return null;
-};
+/** Due at startup, every twelve hours, and after a gap only a sleeping machine produces. */
+export const isCheckDue = ({ now, lastTick, lastCheck }: Clock): boolean =>
+  lastCheck === null || now - lastCheck >= CHECK_INTERVAL_MS || now - lastTick > RESUME_GAP_MS;
 
 /**
  * The release to prompt for after a check. A prompt that is already open is
@@ -40,6 +33,10 @@ export const nextPrompted = (prompted: string | null, result: DirectoryUpdateChe
   if (result.status === "unavailable") return prompted;
   return null;
 };
+
+// Keeps the Settings status line in step with what the user just decided.
+const record = (result: DirectoryUpdateCheck) =>
+  useDirectoryUpdateStatus.setState({ lastCheck: { at: Date.now(), result } });
 
 export interface DirectoryUpdateCheckState {
   release: string | null;
@@ -73,6 +70,7 @@ export const useDirectoryUpdateCheck = (
     if (current === null) return;
     // Hide it until the next scheduled check, which is twelve hours after the last one.
     const until = (lastCheck.current ?? Date.now()) + CHECK_INTERVAL_MS;
+    record({ status: "deferred", release: current });
     void deferDirectoryUpdate(current, until).catch(() => {
       // Not persisted: the release may be offered again on the next check.
     });
@@ -82,12 +80,17 @@ export const useDirectoryUpdateCheck = (
     const current = prompted.current;
     show(null);
     if (current === null) return;
+    record({ status: "skipped", release: current });
     void skipDirectoryUpdate(current).catch(() => {
       // Not persisted: the release may be offered again on the next check.
     });
   }, [show]);
 
-  const markApplied = useCallback(() => show(null), [show]);
+  const markApplied = useCallback(() => {
+    const current = prompted.current;
+    show(null);
+    if (current !== null) record({ status: "up-to-date", release: current });
+  }, [show]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -103,14 +106,12 @@ export const useDirectoryUpdateCheck = (
         .then((result) => {
           if (cancelled) return;
           show(nextPrompted(prompted.current, result));
-          useDirectoryUpdateStatus.setState({ lastCheck: { at: Date.now(), result } });
+          record(result);
         })
         .catch(() => {
           // An unreachable source is routine; the next scheduled check retries.
           if (!cancelled) {
-            useDirectoryUpdateStatus.setState({
-              lastCheck: { at: Date.now(), result: { status: "unavailable", message: "" } }
-            });
+            record({ status: "unavailable" });
           }
         })
         .finally(() => {
@@ -122,9 +123,9 @@ export const useDirectoryUpdateCheck = (
       // Leave lastTick alone while a check runs so a resume gap is not lost.
       if (inFlight) return;
       const now = Date.now();
-      const reason = dueCheckReason({ now, lastTick, lastCheck: lastCheck.current });
+      const due = isCheckDue({ now, lastTick, lastCheck: lastCheck.current });
       lastTick = now;
-      if (reason) run();
+      if (due) run();
     };
 
     useDirectoryUpdateStatus.setState({ checkNow: () => { if (!inFlight) run(); } });
@@ -133,6 +134,9 @@ export const useDirectoryUpdateCheck = (
     return () => {
       cancelled = true;
       clearInterval(timer);
+      // A remount (React.StrictMode) must run its own startup check, because
+      // this effect's in-flight result is dropped by `cancelled`.
+      lastCheck.current = null;
       useDirectoryUpdateStatus.setState({ checkNow: () => {} });
     };
   }, [enabled, check, show]);

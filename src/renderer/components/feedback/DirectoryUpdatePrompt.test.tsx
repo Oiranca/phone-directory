@@ -53,9 +53,9 @@ describe("DirectoryUpdatePrompt", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("tells the user when the release will be offered again", () => {
+  it("tells the user when a deferred release will be offered again", () => {
     renderPrompt();
-    expect(screen.getByText(/te avisaremos de nuevo la próxima vez que abras la aplicación/)).toBeInTheDocument();
+    expect(screen.getByText(/volveremos a avisarte en unas 12 horas/)).toBeInTheDocument();
   });
 
   it("defers without staging anything", () => {
@@ -129,13 +129,15 @@ describe("DirectoryUpdatePrompt", () => {
     expect(api.confirmDirectoryUpdate).not.toHaveBeenCalled();
   });
 
-  it("a failed apply says the data is unchanged and offers a retry that previews again", async () => {
-    vi.mocked(api.confirmDirectoryUpdate).mockRejectedValue("boom");
+  it("a failed apply shows the backend reason without claiming the data is untouched, and offers a retry", async () => {
+    vi.mocked(api.confirmDirectoryUpdate).mockRejectedValue("No se pudo importar el archivo combinado ni restaurar los buscas anteriores.");
     const { onApplied, onDefer } = renderPrompt();
     await openReview();
     fireEvent.click(screen.getByRole("button", { name: "Aplicar actualización" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("No se pudo aplicar la actualización. Tus datos no han cambiado.");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("No se pudo importar el archivo combinado ni restaurar los buscas anteriores.");
+    expect(alert).not.toHaveTextContent("no han cambiado");
     expect(onApplied).not.toHaveBeenCalled();
     expect(onDefer).not.toHaveBeenCalled();
     expect(initialize).not.toHaveBeenCalled();
@@ -143,6 +145,57 @@ describe("DirectoryUpdatePrompt", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
     await screen.findByText(/Se sustituirá el directorio actual/);
     expect(api.previewDirectoryUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it("hides internal English errors behind a generic apply failure", async () => {
+    vi.mocked(api.confirmDirectoryUpdate).mockRejectedValue("contact write lock failed");
+    renderPrompt();
+    await openReview();
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar actualización" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^No se pudo aplicar la actualización\.$/);
+  });
+
+  it("reloads the data and warns when the release was imported but could not be recorded", async () => {
+    vi.mocked(api.confirmDirectoryUpdate).mockResolvedValue({
+      kind: "contacts-import", result: importResult, recordFailed: true
+    } as never);
+    const { onApplied } = renderPrompt();
+    await openReview();
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar actualización" }));
+
+    await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1));
+    expect(initialize).toHaveBeenCalledWith(importResult);
+    expect(await screen.findByText(/no se pudo registrar la versión/)).toBeInTheDocument();
+  });
+
+  it("puts focus on Reintentar after a rejected preview instead of dropping it to the page", async () => {
+    vi.mocked(api.previewDirectoryUpdate).mockRejectedValue("El archivo publicado cambió mientras se preparaba la actualización. Vuelve a intentarlo.");
+    renderPrompt();
+    fireEvent.click(screen.getByRole("button", { name: "Revisar actualización" }));
+    const retry = await screen.findByRole("button", { name: "Reintentar" });
+    await waitFor(() => expect(retry).toHaveFocus());
+  });
+
+  it("names the combined counts of the current directory in the replacement warning", async () => {
+    vi.mocked(api.previewDirectoryUpdate).mockResolvedValue({
+      release: "r1",
+      preview: {
+        importToken: "token-2", fileName: "d.json", detectedType: "combined", recordCount: 42,
+        beeperRecordCount: 3, importedBeeperRecordCount: 2, teamCount: 0, currentRecordCount: 40, currentBeeperRecordCount: 7
+      }
+    } as never);
+    renderPrompt();
+    await openReview();
+    expect(screen.getByText(/el directorio actual \(40 contactos y 7 buscas\) por el publicado \(42 contactos y 5 buscas\)/)).toBeInTheDocument();
+  });
+
+  it("discards the staged import when the release goes away while the review is open", async () => {
+    const handlers = { onDefer: vi.fn(), onSkip: vi.fn(), onApplied: vi.fn() };
+    const { rerender } = render(<ToastProvider><DirectoryUpdatePrompt release="r1" {...handlers} /></ToastProvider>);
+    await openReview();
+    rerender(<ToastProvider><DirectoryUpdatePrompt release={null} {...handlers} /></ToastProvider>);
+    expect(api.cancelDirectoryUpdate).toHaveBeenCalledWith("token-1");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("a refused preview shows the backend reason, stays open and still allows skipping", async () => {

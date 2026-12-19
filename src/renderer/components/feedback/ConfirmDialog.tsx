@@ -75,6 +75,12 @@ export function ConfirmDialog({
         (document.activeElement === cancelButtonRef.current || document.activeElement === confirmButtonRef.current)
       ) {
         busyStatusRef.current?.focus();
+      } else if (
+        (document.activeElement === document.body || document.activeElement === busyStatusRef.current) &&
+        (!confirmDisabled || !cancelDisabled)
+      ) {
+        // The busy status unmounted as the buttons came back; do not leave focus on the body.
+        (!confirmDisabled ? confirmButtonRef : cancelButtonRef).current?.focus();
       }
     } else {
       const dialog = lastDialogNodeRef.current;

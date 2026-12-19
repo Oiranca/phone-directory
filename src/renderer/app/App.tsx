@@ -221,7 +221,10 @@ export const App = () => {
   const { pushToast } = useToast();
   const bootstrapErrorTitleRef = useRef<HTMLHeadingElement>(null);
   const isDataBridgeUnavailable = typeof window.hospitalDirectory?.getBootstrapData !== "function";
-  const directoryUpdate = useDirectoryUpdateCheck(isTauri() && !isDataBridgeUnavailable);
+  // Wait for the bootstrap so a first launch has its settings file before the first check.
+  const directoryUpdate = useDirectoryUpdateCheck(
+    isTauri() && !isDataBridgeUnavailable && !isLoading && !bootstrapError && !recovery
+  );
 
   useEffect(() => {
     void ensureBootstrapLoaded();
