@@ -1,40 +1,53 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useAppStore } from "../../store/useAppStore";
 import { toCompactToastMessage } from "../../utils/toastMessage";
 import { useToast } from "./ToastRegion";
 
+/** Id of the manual backup button in the backup card: where focus goes when this notice goes away. */
+export const CREATE_BACKUP_BUTTON_ID = "settings-create-backup";
+
 /**
  * Fixed notice for an automatic backup that failed. The toast is gone in
  * seconds; this stays until a backup newer than the failure exists, whether
- * made from here, from the backup card or by the next automatic run.
+ * made from here, from the backup card or by the next automatic run. It is a
+ * plain region, not an alert: the toast already announced the failure.
  */
 export const AutoBackupFailureBanner = () => {
   const failure = useAppStore((state) => state.autoBackupFailure);
   const clearFailure = useAppStore((state) => state.clearAutoBackupFailure);
   const { pushToast } = useToast();
+  const headingId = useId();
   const [isCreating, setIsCreating] = useState(false);
   const [retryError, setRetryError] = useState("");
+  // The failure this notice has already been checked against the backup list for,
+  // so a failure a later backup already resolved is never shown, not even for a frame.
+  const [checkedFailedAt, setCheckedFailedAt] = useState<string | null>(null);
   const failedAt = failure?.failedAt;
 
   useEffect(() => {
     if (!failedAt) return;
     let cancelled = false;
-    void window.hospitalDirectory.listBackups().then((backups) => {
-      const failedTime = new Date(failedAt).getTime();
-      if (!cancelled && backups.some((backup) => new Date(backup.createdAt).getTime() > failedTime)) {
-        clearFailure();
-      }
-    }).catch(() => undefined);
+    const failedTime = new Date(failedAt).getTime();
+    window.hospitalDirectory.listBackups().then((backups) => {
+      if (cancelled) return;
+      if (backups.some((backup) => new Date(backup.createdAt).getTime() > failedTime)) clearFailure();
+      else setCheckedFailedAt(failedAt);
+    }).catch(() => {
+      if (!cancelled) setCheckedFailedAt(failedAt);
+    });
     return () => { cancelled = true; };
   }, [failedAt, clearFailure]);
 
-  if (!failure) return null;
+  if (!failure || checkedFailedAt !== failure.failedAt) return null;
 
   const retry = async () => {
+    if (isCreating) return;
     setIsCreating(true);
     setRetryError("");
     try {
       await window.hospitalDirectory.createBackup();
+      // Move focus out before this notice unmounts so it does not fall to the body.
+      document.getElementById(CREATE_BACKUP_BUTTON_ID)?.focus();
       clearFailure();
       pushToast({ type: "success", message: "Copia de seguridad creada." });
     } catch (error) {
@@ -45,20 +58,21 @@ export const AutoBackupFailureBanner = () => {
   };
 
   return (
-    <div role="alert" className="rounded-3xl border border-red-300 bg-red-50 p-5 text-red-950">
-      <p className="text-lg font-semibold">La copia de seguridad automática ha fallado</p>
+    <section aria-labelledby={headingId} className="rounded-3xl border border-red-300 bg-red-50 p-5 text-red-950">
+      <h3 id={headingId} className="text-lg font-semibold">La copia de seguridad automática ha fallado</h3>
       {failure.message && <p className="mt-2 text-sm">{failure.message}</p>}
       <p className="mt-1 text-sm">Libera espacio o revisa los permisos de la carpeta de copias y crea una copia ahora.</p>
       <p className="mt-1 text-sm">Este aviso desaparece cuando se cree una copia correctamente.</p>
-      {retryError && <p className="mt-3 text-sm font-semibold">{retryError}</p>}
+      {retryError && <p role="alert" className="mt-3 text-sm font-semibold">{retryError}</p>}
+      {/* aria-disabled, not disabled: a disabled button would drop keyboard focus mid-click. */}
       <button
         type="button"
         onClick={() => void retry()}
-        disabled={isCreating}
-        className="focus-ring mt-4 rounded-2xl bg-red-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+        aria-disabled={isCreating}
+        className="focus-ring mt-4 rounded-2xl bg-red-800 px-4 py-2 text-sm font-semibold text-white aria-disabled:opacity-60"
       >
         {isCreating ? "Creando copia…" : "Crear copia ahora"}
       </button>
-    </div>
+    </section>
   );
 };

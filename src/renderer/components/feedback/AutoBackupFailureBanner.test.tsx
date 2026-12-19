@@ -34,12 +34,35 @@ describe("AutoBackupFailureBanner", () => {
     expect(window.hospitalDirectory.listBackups).not.toHaveBeenCalled();
   });
 
-  it("states the problem, the reason and the next step, and says when it will go away", () => {
+  it("is a labelled region with a heading, not an alert, once the backup list has been checked", async () => {
     useAppStore.setState({ autoBackupFailure: FAILURE });
 
     renderBanner();
 
-    const alert = screen.getByRole("alert");
+    const region = await screen.findByRole("region", { name: "La copia de seguridad automática ha fallado" });
+    expect(region.querySelector("h3")).toHaveTextContent("La copia de seguridad automática ha fallado");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("renders nothing until the backup list has been checked, so a resolved failure never flashes", async () => {
+    let resolveList!: (value: unknown[]) => void;
+    window.hospitalDirectory.listBackups = vi.fn().mockReturnValue(new Promise((resolve) => { resolveList = resolve; }));
+    useAppStore.setState({ autoBackupFailure: FAILURE });
+
+    renderBanner();
+
+    expect(screen.queryByRole("region", { name: /copia de seguridad automática/ })).not.toBeInTheDocument();
+    resolveList([{ fileName: "new.json", createdAt: "2026-12-01T10:30:00.000Z", sizeBytes: 1 }]);
+    await waitFor(() => expect(useAppStore.getState().autoBackupFailure).toBeNull());
+    expect(screen.queryByRole("region", { name: /copia de seguridad automática/ })).not.toBeInTheDocument();
+  });
+
+  it("states the problem, the reason and the next step, and says when it will go away", async () => {
+    useAppStore.setState({ autoBackupFailure: FAILURE });
+
+    renderBanner();
+
+    const alert = await screen.findByRole("region", { name: /copia de seguridad automática/ });
     expect(alert).toHaveTextContent("La copia de seguridad automática ha fallado");
     expect(alert).toHaveTextContent("No hay espacio suficiente en el disco.");
     expect(alert).toHaveTextContent("Libera espacio o revisa los permisos de la carpeta de copias");
@@ -47,24 +70,39 @@ describe("AutoBackupFailureBanner", () => {
     expect(screen.getByRole("button", { name: "Crear copia ahora" })).toBeInTheDocument();
   });
 
-  it("shows only the next step when the failure carries no readable reason", () => {
+  it("shows only the next step when the failure carries no readable reason", async () => {
     useAppStore.setState({ autoBackupFailure: { message: "", failedAt: FAILURE.failedAt } });
 
     renderBanner();
 
-    expect(screen.getByRole("alert").querySelectorAll("p")).toHaveLength(3);
+    expect((await screen.findByRole("region", { name: /copia de seguridad automática/ })).querySelectorAll("p")).toHaveLength(2);
   });
 
   it("creates a backup, clears the failure and confirms with a toast", async () => {
     useAppStore.setState({ autoBackupFailure: FAILURE });
     renderBanner();
 
-    fireEvent.click(screen.getByRole("button", { name: "Crear copia ahora" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Crear copia ahora" }));
 
     await waitFor(() => expect(useAppStore.getState().autoBackupFailure).toBeNull());
     expect(window.hospitalDirectory.createBackup).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("alert", { name: /copia de seguridad automática/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /copia de seguridad automática/ })).not.toBeInTheDocument();
     expect(await screen.findByText("Copia de seguridad creada.")).toBeInTheDocument();
+  });
+
+  it("moves focus to the manual backup button before the notice goes away", async () => {
+    useAppStore.setState({ autoBackupFailure: FAILURE });
+    render(
+      <ToastProvider>
+        <button type="button" id="settings-create-backup">Crear copia de seguridad</button>
+        <AutoBackupFailureBanner />
+      </ToastProvider>
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Crear copia ahora" }));
+
+    await waitFor(() => expect(useAppStore.getState().autoBackupFailure).toBeNull());
+    expect(screen.getByRole("button", { name: "Crear copia de seguridad" })).toHaveFocus();
   });
 
   it("keeps the notice and explains the failure when the backup cannot be created now", async () => {
@@ -72,22 +110,26 @@ describe("AutoBackupFailureBanner", () => {
     useAppStore.setState({ autoBackupFailure: FAILURE });
     renderBanner();
 
-    fireEvent.click(screen.getByRole("button", { name: "Crear copia ahora" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Crear copia ahora" }));
 
-    expect(await screen.findByText("No se pudo crear la copia ahora. El disco está lleno.")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("No se pudo crear la copia ahora. El disco está lleno.");
     expect(useAppStore.getState().autoBackupFailure).toEqual(FAILURE);
     expect(screen.getByRole("button", { name: "Crear copia ahora" })).toBeEnabled();
   });
 
-  it("disables the action while the backup is being created", async () => {
+  it("keeps focus on the action while the backup is being created", async () => {
     let finish!: () => void;
     window.hospitalDirectory.createBackup = vi.fn().mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
     useAppStore.setState({ autoBackupFailure: FAILURE });
     renderBanner();
 
-    fireEvent.click(screen.getByRole("button", { name: "Crear copia ahora" }));
+    const button = await screen.findByRole("button", { name: "Crear copia ahora" });
+    button.focus();
+    fireEvent.click(button);
 
-    expect(await screen.findByRole("button", { name: "Creando copia…" })).toBeDisabled();
+    const busy = await screen.findByRole("button", { name: "Creando copia…" });
+    expect(busy).toHaveAttribute("aria-disabled", "true");
+    expect(busy).toHaveFocus();
     finish();
     await waitFor(() => expect(useAppStore.getState().autoBackupFailure).toBeNull());
   });
@@ -112,7 +154,7 @@ describe("AutoBackupFailureBanner", () => {
 
     renderBanner();
 
-    await waitFor(() => expect(window.hospitalDirectory.listBackups).toHaveBeenCalled());
+    expect(await screen.findByRole("region", { name: /copia de seguridad automática/ })).toBeInTheDocument();
     expect(useAppStore.getState().autoBackupFailure).toEqual(FAILURE);
   });
 });

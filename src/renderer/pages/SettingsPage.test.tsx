@@ -75,13 +75,12 @@ describe("SettingsPage automatic backup notice", () => {
     useAppStore.setState({ autoBackupFailure: null });
   });
 
-  it("shows the failure as the first thing on the page, ahead of the settings", () => {
+  it("shows the failure as the first thing on the page, ahead of the settings", async () => {
     useAppStore.setState({ autoBackupFailure: { message: "No hay espacio suficiente en el disco.", failedAt: "2026-12-01T10:00:00.000Z" } });
 
     renderPage();
 
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("La copia de seguridad automática ha fallado");
+    const alert = await screen.findByRole("region", { name: "La copia de seguridad automática ha fallado" });
     const firstSection = screen.getByRole("heading", { name: "Configuración básica" });
     expect(alert.compareDocumentPosition(firstSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -89,7 +88,6 @@ describe("SettingsPage automatic backup notice", () => {
   it("shows no notice when no backup has failed", () => {
     renderPage();
 
-    expect(screen.queryByRole("alert", { name: /copia de seguridad automática/i })).not.toBeInTheDocument();
     expect(screen.queryByText("La copia de seguridad automática ha fallado")).not.toBeInTheDocument();
   });
 });

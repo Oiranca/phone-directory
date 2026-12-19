@@ -2,6 +2,7 @@ import { startTransition, useCallback, useEffect, useRef, useState } from "react
 import type { BackupListItem, CsvImportCounts, CsvImportPolicySelection, CsvImportPreviewWithConflicts, JsonImportPreview, MergePolicy } from "../../../shared/types/contact";
 import { ConfirmDialog } from "../feedback/ConfirmDialog";
 import { CsvImportPreviewPanel, type CountsError } from "../feedback/CsvImportPreviewPanel";
+import { CREATE_BACKUP_BUTTON_ID } from "../feedback/AutoBackupFailureBanner";
 import { ImportSteps, type ImportStep } from "../feedback/ImportSteps";
 import { PathDisplay } from "../feedback/PathDisplay";
 import { LoadingStatus } from "../feedback/LoadingStatus";
@@ -705,6 +706,7 @@ export const DataManagementSection = () => {
             </p>
             <div className="mt-4 flex flex-wrap gap-3">
               <button
+                id={CREATE_BACKUP_BUTTON_ID}
                 type="button"
                 onClick={() => void handleCreateBackup()}
                 disabled={isMutating}
