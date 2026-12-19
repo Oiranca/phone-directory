@@ -245,11 +245,11 @@ export const App = () => {
       // toast and in the console; a Spanish backend sentence is shown as-is.
       const userMessage = userFacingMessage(message, "");
       if (!userMessage) console.error("Automatic backup failed:", message);
-      const failureMessage = toCompactToastMessage(new Error(userMessage), AUTO_BACKUP_FAILURE_MESSAGE);
+      const reason = toCompactToastMessage(new Error(userMessage), "");
       // Outlives the toast: Settings shows it until a later backup succeeds. Only the
       // Spanish reason is kept (empty for internal errors); the banner adds the next step.
-      setAutoBackupFailure({ message: toCompactToastMessage(new Error(userMessage), ""), failedAt: new Date().toISOString() });
-      pushToast({ type: "error", message: failureMessage });
+      setAutoBackupFailure({ message: reason, failedAt: new Date().toISOString() });
+      pushToast({ type: "error", message: reason || AUTO_BACKUP_FAILURE_MESSAGE });
     });
   }, [pushToast, setAutoBackupFailure]);
 

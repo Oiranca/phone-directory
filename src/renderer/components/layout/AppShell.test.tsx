@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { FormEvent } from "react";
-import { MemoryRouter, useLocation } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
 import { useAppStore } from "../../store/useAppStore";
@@ -290,7 +290,7 @@ describe("AppShell — default mode", () => {
     );
 
     fireEvent.keyDown(window, { key: "/", isComposing: true });
-    fireEvent.keyDown(window, { key: "Process", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true, isComposing: true });
 
     expect(screen.getByLabelText("Buscar contactos")).not.toHaveFocus();
   });
@@ -309,19 +309,39 @@ describe("AppShell — default mode", () => {
     expect(screen.getByLabelText("Buscar contactos")).not.toHaveFocus();
   });
 
-  it("keeps focus on a search field that autofocused on a route change", () => {
-    const AutofocusSearch = () => (
-      <input data-page-search aria-label="Buscar contactos" ref={(node) => node?.focus()} />
+  it("keeps focus on a search field that autofocused after a route change", () => {
+    const SearchRoutes = () => (
+      <Routes>
+        <Route path="/" element={<p>Sin búsqueda</p>} />
+        <Route path="/beeper" element={<input data-page-search aria-label="Buscar contactos" ref={(node) => node?.focus()} />} />
+      </Routes>
     );
     render(
       <MemoryRouter future={future}>
         <AppShell>
-          <AutofocusSearch />
+          <SearchRoutes />
+        </AppShell>
+      </MemoryRouter>
+    );
+    expect(screen.queryByLabelText("Buscar contactos")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("link", { name: "Buscas" })[0]!);
+
+    expect(screen.getByLabelText("Buscar contactos")).toHaveFocus();
+  });
+
+  it("still moves focus to the main region on a route change when the page has no search", () => {
+    render(
+      <MemoryRouter future={future}>
+        <AppShell>
+          <p>child</p>
         </AppShell>
       </MemoryRouter>
     );
 
-    expect(screen.getByLabelText("Buscar contactos")).toHaveFocus();
+    fireEvent.click(screen.getAllByRole("link", { name: "Buscas" })[0]!);
+
+    expect(screen.getByRole("main")).toHaveFocus();
   });
 
   it("opens the new record route with modifier+n", () => {
