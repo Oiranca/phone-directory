@@ -995,12 +995,11 @@ try {
 
       const membersList = [...team.querySelectorAll(":scope > ul")]
         .find((list) => list.getAttribute("aria-label") === \`Buscas de \${name}\`);
+      if (members.length === 0) return !membersList;
       if (!membersList) return false;
 
       const listedMembers = [...membersList.querySelectorAll(":scope > li")].map((member) => member.textContent?.trim());
-      return members.length > 0
-        ? members.every((member) => listedMembers.includes(member))
-        : listedMembers.length === 1 && listedMembers[0] === "Sin buscas asignados.";
+      return members.every((member) => listedMembers.includes(member));
     }) &&
       buttons.length === 1 && buttons[0] === "Cerrar" &&
       !dialog.querySelector("input, select, textarea");
