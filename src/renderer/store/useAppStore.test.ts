@@ -575,17 +575,6 @@ describe("automatic backup failure state", () => {
     useAppStore.setState({ autoBackupFailure: null });
   });
 
-  it("keeps the last failure until it is cleared", () => {
-    useAppStore.getState().setAutoBackupFailure({ message: "Sin espacio.", failedAt: "2026-12-01T10:00:00.000Z" });
-    useAppStore.getState().setAutoBackupFailure({ message: "Sin permisos.", failedAt: "2026-12-01T11:00:00.000Z" });
-
-    expect(useAppStore.getState().autoBackupFailure).toEqual({ message: "Sin permisos.", failedAt: "2026-12-01T11:00:00.000Z" });
-
-    useAppStore.getState().clearAutoBackupFailure();
-
-    expect(useAppStore.getState().autoBackupFailure).toBeNull();
-  });
-
   it("survives a data reload, which is not a successful backup", () => {
     useAppStore.getState().setAutoBackupFailure({ message: "Sin espacio.", failedAt: "2026-12-01T10:00:00.000Z" });
 

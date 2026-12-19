@@ -35,6 +35,9 @@ interface AppStore {
   bootstrapError: string;
   bootstrapHelp: string;
   autoBackupFailure: AutoBackupFailure | null;
+  /** Bumped whenever a backup is created outside the backup card, so its "last backup" line refreshes. */
+  backupsRevision: number;
+  bumpBackupsRevision: () => void;
   setAutoBackupFailure: (failure: AutoBackupFailure) => void;
   clearAutoBackupFailure: () => void;
   initialize: (payload: BootstrapData) => void;
@@ -76,6 +79,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
   bootstrapError: "",
   bootstrapHelp: "",
   autoBackupFailure: null,
+  backupsRevision: 0,
+  bumpBackupsRevision: () => set((state) => ({ backupsRevision: state.backupsRevision + 1 })),
   setAutoBackupFailure: (autoBackupFailure) => set({ autoBackupFailure }),
   clearAutoBackupFailure: () => set({ autoBackupFailure: null }),
   initialize: (payload) =>

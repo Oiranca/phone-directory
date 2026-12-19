@@ -1,5 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BACKUP_RECHECK_INTERVAL_MS } from "./AutoBackupFailureBanner";
 import { useAppStore } from "../../store/useAppStore";
 import { AutoBackupFailureBanner } from "./AutoBackupFailureBanner";
 import { ToastProvider } from "./ToastRegion";
@@ -156,5 +158,58 @@ describe("AutoBackupFailureBanner", () => {
 
     expect(await screen.findByRole("region", { name: /copia de seguridad automática/ })).toBeInTheDocument();
     expect(useAppStore.getState().autoBackupFailure).toEqual(FAILURE);
+  });
+
+  describe("while it stays on screen", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("clears itself when a later automatic backup appears in the list", async () => {
+      window.hospitalDirectory.listBackups = vi.fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([{ fileName: "auto-backup-new.json", createdAt: "2026-12-01T10:30:00.000Z", sizeBytes: 1 }]);
+      useAppStore.setState({ autoBackupFailure: FAILURE });
+      renderBanner();
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByRole("region", { name: /copia de seguridad automática/ })).toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(BACKUP_RECHECK_INTERVAL_MS); });
+
+      expect(useAppStore.getState().autoBackupFailure).toBeNull();
+    });
+
+    it("does not count a backup made within a second of the failure as newer", async () => {
+      window.hospitalDirectory.listBackups = vi.fn().mockResolvedValue([
+        { fileName: "contacts-edge.json", createdAt: "2026-12-01T10:00:00.500Z", sizeBytes: 1 }
+      ]);
+      useAppStore.setState({ autoBackupFailure: FAILURE });
+      renderBanner();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(BACKUP_RECHECK_INTERVAL_MS * 2); });
+
+      expect(useAppStore.getState().autoBackupFailure).toEqual(FAILURE);
+    });
+
+    it("stops checking when it unmounts", async () => {
+      useAppStore.setState({ autoBackupFailure: FAILURE });
+      const { unmount } = renderBanner();
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      const calls = vi.mocked(window.hospitalDirectory.listBackups).mock.calls.length;
+
+      unmount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(BACKUP_RECHECK_INTERVAL_MS * 3); });
+
+      expect(vi.mocked(window.hospitalDirectory.listBackups).mock.calls.length).toBe(calls);
+    });
+  });
+
+  it("tells the backup card to refresh its last-backup line after a successful retry", async () => {
+    useAppStore.setState({ autoBackupFailure: FAILURE });
+    const before = useAppStore.getState().backupsRevision;
+    renderBanner();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Crear copia ahora" }));
+
+    await waitFor(() => expect(useAppStore.getState().backupsRevision).toBe(before + 1));
   });
 });

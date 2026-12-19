@@ -183,6 +183,16 @@ export const DataManagementSection = () => {
     }
   };
 
+  // A backup made elsewhere (the failure notice's retry) refreshes the "last backup" line.
+  const backupsRevision = useAppStore((state) => state.backupsRevision);
+  const seenBackupsRevisionRef = useRef(backupsRevision);
+  useEffect(() => {
+    if (seenBackupsRevisionRef.current === backupsRevision) return;
+    seenBackupsRevisionRef.current = backupsRevision;
+    void refreshBackups();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshBackups only closes over stable setters and pushToast
+  }, [backupsRevision]);
+
   const handleCreateBackup = async () => {
     try {
       setIsCreatingBackup(true);
