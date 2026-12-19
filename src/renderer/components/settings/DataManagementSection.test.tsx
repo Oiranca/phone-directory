@@ -698,10 +698,11 @@ describe("DataManagementSection (Configuración data section)", () => {
       fireEvent.click(screen.getByRole("button", { name: /Confirmar importación/ }));
       const dialog = await screen.findByRole("dialog");
 
-      expect(currentStep(dialog)).toEqual([expect.stringContaining("Confirmar")]);
+      expect(currentStep()).toEqual([expect.stringContaining("Confirmar")]);
+      expect(within(dialog).queryByRole("list", { name: "Pasos de la importación" })).not.toBeInTheDocument();
     });
 
-    it("shows the confirm step in the JSON dialog, which already states the backup", async () => {
+    it("keeps a JSON file on the review step, since its one dialog is the review, and states the backup", async () => {
       window.hospitalDirectory.pickAndImportDataset = vi.fn().mockResolvedValue({
         kind: "json-preview",
         preview: { importToken: "contacts-json", fileName: "contacts.json", detectedType: "contacts", recordCount: 1, currentRecordCount: 2 }
@@ -712,7 +713,8 @@ describe("DataManagementSection (Configuración data section)", () => {
 
       const dialog = await screen.findByRole("dialog");
 
-      expect(currentStep(dialog)).toEqual([expect.stringContaining("Confirmar")]);
+      expect(currentStep()).toEqual([expect.stringContaining("Revisar")]);
+      expect(within(dialog).queryByRole("list", { name: "Pasos de la importación" })).not.toBeInTheDocument();
       expect(dialog).toHaveTextContent("Se creará una copia de seguridad antes de aplicar los cambios.");
     });
 
@@ -723,7 +725,7 @@ describe("DataManagementSection (Configuración data section)", () => {
       fireEvent.click(await screen.findByRole("button", { name: /Confirmar importación/ }));
       fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
 
-      const notice = await screen.findByRole("status", { name: "Copia de seguridad de la importación" });
+      const notice = await screen.findByRole("region", { name: "Copia de seguridad de la importación" });
 
       expect(notice).toHaveTextContent("Antes de importar se guardó una copia de seguridad");
       expect(notice).toHaveTextContent("backups");
@@ -732,6 +734,72 @@ describe("DataManagementSection (Configuración data section)", () => {
       fireEvent.click(within(notice).getByRole("button", { name: "Ver cómo recuperar la copia" }));
 
       expect(screen.getByText("Recuperación avanzada").closest("details")).toHaveAttribute("open");
+    });
+
+    it("closes the backup notice with its Cerrar button and returns focus to Importar", async () => {
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+      fireEvent.click(await screen.findByRole("button", { name: /Confirmar importación/ }));
+      fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
+      const notice = await screen.findByRole("region", { name: "Copia de seguridad de la importación" });
+      within(notice).getByRole("button", { name: "Cerrar" }).focus();
+
+      fireEvent.click(within(notice).getByRole("button", { name: "Cerrar" }));
+
+      expect(screen.queryByRole("region", { name: "Copia de seguridad de la importación" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Importar" })).toHaveFocus();
+    });
+
+    it.each([
+      ["settings", { kind: "settings-import", settings: editableSettings }, { importToken: "s", fileName: "settings.json", detectedType: "settings" }],
+      ["beepers", { kind: "beepers-import", recordCount: 1, importedRecordCount: 0 }, { importToken: "b", fileName: "beepers.json", detectedType: "beepers", recordCount: 1, importedBeeperRecordCount: 0, teamCount: 0, currentBeeperRecordCount: 0 }]
+    ])("does not point to a restorable backup after a %s-only JSON import", async (_name, confirmResult, preview) => {
+      window.hospitalDirectory.pickAndImportDataset = vi.fn().mockResolvedValue({ kind: "json-preview", preview });
+      window.hospitalDirectory.confirmJsonImport = vi.fn().mockResolvedValue(confirmResult);
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Importar archivo" }));
+
+      await screen.findByText("Importación completada.");
+      expect(screen.queryByRole("region", { name: "Copia de seguridad de la importación" })).not.toBeInTheDocument();
+    });
+
+    it("shows the backup notice after a contacts JSON import", async () => {
+      window.hospitalDirectory.pickAndImportDataset = vi.fn().mockResolvedValue({
+        kind: "json-preview",
+        preview: { importToken: "contacts-json", fileName: "contacts.json", detectedType: "contacts", recordCount: 1, currentRecordCount: 2 }
+      });
+      window.hospitalDirectory.confirmJsonImport = vi.fn().mockResolvedValue({ kind: "contacts-import", result: defaultJsonImportResult });
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Importar archivo" }));
+
+      expect(await screen.findByRole("region", { name: "Copia de seguridad de la importación" })).toBeInTheDocument();
+    });
+
+    it.each([
+      ["could not be recorded", { recordFailed: true }],
+      ["lost the buscas", { beeperImportStatus: { status: "partial-failure", parsedCellCount: 1 } }]
+    ])("does not claim a clean import when a spreadsheet import %s", async (_name, override) => {
+      window.hospitalDirectory.importCsvDataset = vi.fn().mockResolvedValue({
+        contacts: defaultContacts, settings: editableSettings, recordCount: 1, warningCount: 0, invalidRowCount: 0,
+        createdCount: 1, updatedCount: 0, conflictCount: 0, rowIssues: [],
+        beeperImportStatus: { status: "not-applicable", parsedCellCount: 0 }, ...override
+      });
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+      fireEvent.click(await screen.findByRole("button", { name: /Confirmar importación/ }));
+      fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
+
+      await waitFor(() => expect(window.hospitalDirectory.importCsvDataset).toHaveBeenCalled());
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(screen.queryByRole("region", { name: "Copia de seguridad de la importación" })).not.toBeInTheDocument();
     });
 
     it("clears the backup notice when another file is picked", async () => {
@@ -743,11 +811,11 @@ describe("DataManagementSection (Configuración data section)", () => {
       await openImportPicker();
       fireEvent.click(await screen.findByRole("button", { name: /Confirmar importación/ }));
       fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
-      await screen.findByRole("status", { name: "Copia de seguridad de la importación" });
+      await screen.findByRole("region", { name: "Copia de seguridad de la importación" });
 
       await openImportPicker();
 
-      await waitFor(() => expect(screen.queryByRole("status", { name: "Copia de seguridad de la importación" })).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Copia de seguridad de la importación" })).not.toBeInTheDocument());
     });
   });
 

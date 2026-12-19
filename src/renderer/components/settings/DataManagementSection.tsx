@@ -4,7 +4,7 @@ import { ConfirmDialog } from "../feedback/ConfirmDialog";
 import { CsvImportPreviewPanel, type CountsError } from "../feedback/CsvImportPreviewPanel";
 import { CREATE_BACKUP_BUTTON_ID } from "../feedback/AutoBackupFailureBanner";
 import { ImportSteps, type ImportStep } from "../feedback/ImportSteps";
-import { PathDisplay } from "../feedback/PathDisplay";
+import { ImportBackupNotice } from "./ImportBackupNotice";
 import { LoadingStatus } from "../feedback/LoadingStatus";
 import { useToast } from "../feedback/ToastRegion";
 import { useAppStore } from "../../store/useAppStore";
@@ -311,7 +311,8 @@ export const DataManagementSection = () => {
         initialize({ contacts, settings: response.settings });
       }
       await refreshBackups();
-      setShowImportBackupNotice(true);
+      // Only imports that replace contacts leave a restorable contacts backup to point to.
+      if (response.kind === "contacts-import" || response.kind === "combined-import") setShowImportBackupNotice(true);
       pushToast({ type: "success", message: "Importación completada." });
     } catch (error) {
       pushToast({ type: "error", message: toCompactToastMessage(error, "No se pudo importar el archivo seleccionado.") });
@@ -375,7 +376,6 @@ export const DataManagementSection = () => {
       });
       await refreshBackups();
       setCsvPreview(null);
-      setShowImportBackupNotice(true);
       if (result.recordFailed) {
         pushToast({
           type: "warning",
@@ -390,6 +390,7 @@ export const DataManagementSection = () => {
         });
         return;
       }
+      setShowImportBackupNotice(true);
       pushToast({
         type: "success",
         message: `Importación completada. ${result.createdCount} ${result.createdCount === 1 ? "alta" : "altas"} y ${result.updatedCount} ${result.updatedCount === 1 ? "actualización" : "actualizaciones"}.${
@@ -647,8 +648,10 @@ export const DataManagementSection = () => {
     return new Date(backup.createdAt).getTime() > new Date(latest).getTime() ? backup.createdAt : latest;
   }, null);
 
-  // Both import dialogs are the confirm step; the spreadsheet preview panel is the review step.
-  const importStep: ImportStep = pendingConfirmation && pendingConfirmation.kind !== "recover-audit-log" ? 3 : csvPreview ? 2 : 1;
+  // The spreadsheet preview panel is the review step and its dialog the confirm step. A JSON
+  // file has no preview panel: its one dialog is titled "Revisar importación JSON" and carries
+  // the review, so it stays on the review step instead of claiming a review already happened.
+  const importStep: ImportStep = pendingConfirmation?.kind === "import-csv" ? 3 : pendingConfirmation?.kind === "import-json" || csvPreview ? 2 : 1;
 
   const openRecoveryInstructions = () => {
     const details = recoveryDetailsRef.current;
@@ -772,27 +775,12 @@ export const DataManagementSection = () => {
         )}
 
         {showImportBackupNotice && (
-          <div
-            role="status"
-            aria-label="Copia de seguridad de la importación"
-            className="mt-6 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950"
-          >
-            <p className="font-semibold">Importación aplicada.</p>
-            <p className="mt-1">
-              Antes de importar se guardó una copia de seguridad en la carpeta de copias. Si necesitas deshacer
-              la importación, importa esa copia desde «Importar».
-            </p>
-            <PathDisplay path={settings.backupDirectoryPath} className="mt-2" />
-            <div className="mt-3">
-              <button
-                type="button"
-                onClick={openRecoveryInstructions}
-                className="focus-ring rounded-full border border-emerald-300 bg-white px-3 py-1 text-sm font-semibold text-emerald-900"
-              >
-                Ver cómo recuperar la copia
-              </button>
-            </div>
-          </div>
+          <ImportBackupNotice
+            backupDirectoryPath={settings.backupDirectoryPath}
+            onDismiss={() => setShowImportBackupNotice(false)}
+            onShowRecovery={openRecoveryInstructions}
+            returnFocusRef={triggerButtonRef}
+          />
         )}
 
         {csvPreview && (
@@ -916,9 +904,7 @@ export const DataManagementSection = () => {
           }
           setPendingConfirmation(null);
         }}
-      >
-        {importStep === 3 && <ImportSteps current={3} />}
-      </ConfirmDialog>
+      />
     </section>
   );
 };

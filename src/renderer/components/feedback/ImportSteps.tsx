@@ -21,7 +21,7 @@ export const ImportSteps = ({ current }: { current: ImportStep }) => (
                 ? "border-amber-900 bg-amber-900 text-white"
                 : isDone
                   ? "border-amber-900 bg-white text-amber-900"
-                  : "border-slate-400 bg-white text-slate-600"
+                  : "border-slate-500 bg-white text-slate-600"
             }`}
           >
             {isDone ? "✓" : step}
