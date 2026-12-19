@@ -270,6 +270,7 @@ export const BeepersPage = () => {
     return () => cancelAnimationFrame(frame);
   }, [chooserReady]);
   useFocusOnMount(teamNameRef, teamCreateMode);
+  useFocusOnMount(searchRef, !isLoading && !loadError && !isCreateRoute);
 
   const visibleImportedRecords = useMemo(() => {
     const visibleKeys = new Set(filteredRecords.map(manualBeeperDisplayKey));
@@ -599,6 +600,7 @@ export const BeepersPage = () => {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Número, titular, departamento o rol…"
                 type="search"
+                aria-label="Buscar en Buscas"
                 title="Buscar buscas — pulsa / para enfocar"
                 className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-hidden ring-scs-blue transition focus-visible:border-scs-blue focus-visible:bg-white focus-visible:ring-2"
               />

@@ -569,3 +569,17 @@ describe("ensureBootstrapLoaded", () => {
     expect(useAppStore.getState().bootstrapStatus).toBe("success");
   });
 });
+
+describe("automatic backup failure state", () => {
+  beforeEach(() => {
+    useAppStore.setState({ autoBackupFailure: null });
+  });
+
+  it("survives a data reload, which is not a successful backup", () => {
+    useAppStore.getState().setAutoBackupFailure({ message: "Sin espacio.", failedAt: "2026-12-01T10:00:00.000Z" });
+
+    useAppStore.getState().initialize({ contacts: defaultContacts, settings: { editorName: "", dataFilePath: "/d", backupDirectoryPath: "/b", ui: { showInactiveByDefault: false, autoBackup: { enabled: false, trigger: "launch", intervalHours: 2, editCountThreshold: 10, retentionCount: 5 } } } } as BootstrapData);
+
+    expect(useAppStore.getState().autoBackupFailure).not.toBeNull();
+  });
+});

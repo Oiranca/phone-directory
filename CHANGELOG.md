@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.13.0] - 2026-12-19
+
+### Added
+
+- Focus the search field when a page with a search opens, and add the Ctrl/Cmd+K shortcut to return to it.
+- Show the import as three visible steps with four review counts (new, updates, unchanged, rejected) and a backup closing notice that goes away on its own.
+- Keep a fixed notice in Settings, and a mark on the Configuración menu entry, while the automatic backup is failing.
+
+### Changed
+
+- Name the main screen "Agenda" everywhere it is shown.
+- Use the destructive style and a consistent button order in every dialog; "Salir sin guardar" is now destructive.
+- Name search fields after the view they search, for screen readers.
+
 ## [0.12.1] - 2026-12-19
 
 ### Fixed

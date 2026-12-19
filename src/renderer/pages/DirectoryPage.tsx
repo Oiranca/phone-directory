@@ -9,6 +9,7 @@ import { LoadingStatus } from "../components/feedback/LoadingStatus";
 import { StatePanel } from "../components/feedback/StatePanel";
 import { normalizeDisplayName } from "../../shared/utils/matching";
 import { formatLocationFloor, formatLocationRoom } from "../../shared/utils/contacts";
+import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { useRovingTabIndex } from "../hooks/useRovingTabIndex";
 import { DirectoryHighlightCard } from "../components/directory/DirectoryHighlightCard";
 import { GENERIC_CCEE_APPOINTMENTS } from "../../shared/constants/directoryHighlights";
@@ -228,6 +229,9 @@ export const DirectoryPage = () => {
   } = useAppStore();
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedHealthCenter, setSelectedHealthCenter] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  // Focus the search on open and again whenever the center changes.
+  useFocusOnMount(searchRef, !isLoading && contacts && settings && centerDestinationId);
 
   useEffect(() => {
     void ensureBootstrapLoaded();
@@ -412,12 +416,14 @@ export const DirectoryPage = () => {
                 Buscar
               </label>
               <input
+                ref={searchRef}
                 id="directory-search"
                 data-page-search
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Buscar contacto o servicio"
                 type="search"
+                aria-label={`Buscar en ${directoryTitle}`}
                 title={`Buscar en ${directoryTitle} — pulsa / para enfocar`}
                 className="h-12 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 text-sm outline-hidden ring-scs-blue transition focus-visible:border-scs-blue focus-visible:bg-white focus-visible:ring-2"
               />
@@ -497,7 +503,7 @@ export const DirectoryPage = () => {
           <ul
             ref={listRef}
             onKeyDown={handleListKeyDown}
-            aria-label="Resultados del directorio"
+            aria-label="Resultados de la agenda"
             // overflow-y-auto turns this into a scroll container, which
             // also computes overflow-x to "auto" per spec and clips any ink outside the
             // padding box — including the selected card's `ring-1 ring-scs-blue` box

@@ -31,11 +31,11 @@ describe("ErrorBoundary", () => {
   it("renders children normally when no error is thrown", () => {
     render(
       <ErrorBoundary>
-        <div>Directorio disponible</div>
+        <div>Agenda disponible</div>
       </ErrorBoundary>
     );
 
-    expect(screen.getByText("Directorio disponible")).toBeInTheDocument();
+    expect(screen.getByText("Agenda disponible")).toBeInTheDocument();
   });
 
   it("catches a render error in a child component and shows the fallback panel instead of crashing", () => {
