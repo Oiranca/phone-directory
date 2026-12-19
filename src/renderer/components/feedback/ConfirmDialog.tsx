@@ -100,7 +100,7 @@ export function ConfirmDialog({
       triggerRef.current?.focus();
       triggerRef.current = null;
     }
-  }, [isOpen, cancelDisabled, confirmDisabled]);
+  }, [isOpen, cancelDisabled, confirmDisabled, focusOnRecover]);
 
   // Safety net: if the parent unmounts this component entirely while the dialog
   // is still open (rather than flipping isOpen to false first), still close the
