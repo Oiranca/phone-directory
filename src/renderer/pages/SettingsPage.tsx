@@ -23,6 +23,8 @@ export const SettingsPage = () => {
   const [hasEditorDraft, setHasEditorDraft] = useState(false);
   const [dataFilePath, setDataFilePath] = useState("");
   const [backupDirectoryPath, setBackupDirectoryPath] = useState("");
+  const [updateSourcePath, setUpdateSourcePath] = useState("");
+  const [isBrowsingUpdateSource, setIsBrowsingUpdateSource] = useState(false);
   const [managedDefaults, setManagedDefaults] = useState<null | {
     dataFilePath: string;
     backupDirectoryPath: string;
@@ -51,6 +53,7 @@ export const SettingsPage = () => {
     setHasEditorDraft(false);
     setDataFilePath(settings.dataFilePath);
     setBackupDirectoryPath(settings.backupDirectoryPath);
+    setUpdateSourcePath(settings.updateSourcePath ?? "");
     setAutoBackupEnabled(settings.ui.autoBackup.enabled);
     setAutoBackupTrigger(settings.ui.autoBackup.trigger);
     setAutoBackupIntervalHours(String(settings.ui.autoBackup.intervalHours));
@@ -98,6 +101,7 @@ export const SettingsPage = () => {
     (hasEditorDraft && editorName !== settings.editorName) ||
     dataFilePath !== settings.dataFilePath ||
     backupDirectoryPath !== settings.backupDirectoryPath ||
+    updateSourcePath !== (settings.updateSourcePath ?? "") ||
     autoBackupEnabled !== settings.ui.autoBackup.enabled ||
     autoBackupTrigger !== settings.ui.autoBackup.trigger ||
     autoBackupIntervalHours !== String(settings.ui.autoBackup.intervalHours) ||
@@ -130,6 +134,7 @@ export const SettingsPage = () => {
     setHasEditorDraft(false);
     setDataFilePath(settings.dataFilePath);
     setBackupDirectoryPath(settings.backupDirectoryPath);
+    setUpdateSourcePath(settings.updateSourcePath ?? "");
     setAutoBackupEnabled(settings.ui.autoBackup.enabled);
     setAutoBackupTrigger(settings.ui.autoBackup.trigger);
     setAutoBackupIntervalHours(String(settings.ui.autoBackup.intervalHours));
@@ -169,6 +174,23 @@ export const SettingsPage = () => {
       pushToast({ type: "error", message });
     } finally {
       setIsBrowsingBackupDir(false);
+    }
+  };
+
+  const handleBrowseUpdateSource = async () => {
+    setIsBrowsingUpdateSource(true);
+    try {
+      const picked = await window.hospitalDirectory.browseForPath("dataFile");
+      if (picked) {
+        setUpdateSourcePath(picked);
+        setSaveError("");
+      }
+    } catch (error) {
+      const message = toCompactToastMessage(error, "No se pudo abrir el selector de archivo.");
+      setSaveError(message);
+      pushToast({ type: "error", message });
+    } finally {
+      setIsBrowsingUpdateSource(false);
     }
   };
 
@@ -221,6 +243,7 @@ export const SettingsPage = () => {
         editorName,
         dataFilePath,
         backupDirectoryPath,
+        updateSourcePath: updateSourcePath.trim() || undefined,
         ui: {
           // The "Mostrar inactivos al iniciar" UI toggle was removed
           // along with the Inactivo feature. showInactiveByDefault is left as
@@ -449,6 +472,37 @@ export const SettingsPage = () => {
                   </div>
                   <p id="settings-backup-directory-path-hint" className="mt-2 text-xs text-slate-500">
                     Debe ser una ruta absoluta. La carpeta debe existir y permitir lectura y escritura para crear copias de seguridad.
+                  </p>
+                </div>
+
+                <div>
+                  <label htmlFor="settings-update-source-path" className="block text-sm font-semibold text-slate-700">Archivo de actualizaciones del directorio</label>
+                  <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                    <input
+                      id="settings-update-source-path"
+                      type="text"
+                      value={updateSourcePath}
+                      onChange={(event) => {
+                        setUpdateSourcePath(event.target.value);
+                        setSaveError("");
+                      }}
+                      placeholder="/ruta/compartida/directorio-publicado.json"
+                      aria-describedby="settings-update-source-path-hint"
+                      className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 shadow-xs outline-hidden transition focus-visible:border-scs-blue focus-visible:ring-2 focus-visible:ring-scs-blue/20"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleBrowseUpdateSource()}
+                      disabled={isBrowsingUpdateSource || isSaving || isResettingPaths}
+                      aria-label="Seleccionar archivo de actualizaciones"
+                      aria-busy={isBrowsingUpdateSource}
+                      className="focus-ring shrink-0 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {isBrowsingUpdateSource ? "…" : "Examinar"}
+                    </button>
+                  </div>
+                  <p id="settings-update-source-path-hint" className="mt-2 text-xs text-slate-500">
+                    Opcional. Ruta absoluta a un archivo `.json` publicado fuera de la carpeta de copias de seguridad. Déjalo vacío para no buscar actualizaciones.
                   </p>
                 </div>
               </div>

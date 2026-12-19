@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import { Outlet } from "react-router";
 import { isRecoveryBootstrap } from "../../shared/types/contact";
 import type { ImportContactsResult, JsonImportPreview, ResetContactsResult } from "../../shared/types/contact";
@@ -9,6 +10,7 @@ import { PathDisplay } from "../components/feedback/PathDisplay";
 import { StatePanel } from "../components/feedback/StatePanel";
 import { AppShell } from "../components/layout/AppShell";
 import { useToast } from "../components/feedback/ToastRegion";
+import { useDirectoryUpdateCheck } from "../hooks/useDirectoryUpdateCheck";
 import { useAppStore } from "../store/useAppStore";
 import { toCompactToastMessage } from "../utils/toastMessage";
 
@@ -118,6 +120,7 @@ const RecoveryPanel = () => {
         editorName: settings?.editorName ?? defaults.editorName,
         dataFilePath: defaults.dataFilePath,
         backupDirectoryPath: defaults.backupDirectoryPath,
+        updateSourcePath: settings?.updateSourcePath,
         ui: settings?.ui ?? defaults.ui
       });
 
@@ -217,6 +220,8 @@ export const App = () => {
   const { pushToast } = useToast();
   const bootstrapErrorTitleRef = useRef<HTMLHeadingElement>(null);
   const isDataBridgeUnavailable = typeof window.hospitalDirectory?.getBootstrapData !== "function";
+  // The prompt that consumes this arrives with applying updates.
+  useDirectoryUpdateCheck(isTauri() && !isDataBridgeUnavailable);
 
   useEffect(() => {
     void ensureBootstrapLoaded();

@@ -110,7 +110,7 @@ pub fn default_settings(paths: &ManagedPaths) -> AppSettings {
 
 pub fn editable_settings(settings: &AppSettings) -> AppSettings {
     let mut editable = serde_json::Map::new();
-    for field in ["editorName", "dataFilePath", "backupDirectoryPath", "ui", "lastImportedAt"] {
+    for field in ["editorName", "dataFilePath", "backupDirectoryPath", "ui", "lastImportedAt", "updateSourcePath"] {
         if let Some(value) = settings.get(field) {
             editable.insert(field.to_owned(), value.clone());
         }
@@ -358,7 +358,7 @@ fn normalize_settings(value: &mut Value, file_name: String) -> Result<(), Contac
         file_name: file_name.clone(),
         reason: "settings must be an object",
     })?;
-    for field in ["dataFilePath", "backupDirectoryPath"] {
+    for field in ["dataFilePath", "backupDirectoryPath", "updateSourcePath"] {
         if let Some(value) = object.get(field).and_then(Value::as_str) {
             object.insert(field.to_owned(), Value::String(value.trim_matches(is_ecmascript_whitespace).to_owned()));
         }
@@ -445,6 +445,17 @@ fn validate_settings(value: &Value, file_name: String) -> Result<(), ContactsSet
     }
     if object.get("lastImportedAt").is_some() {
         required_iso_datetime(object, "lastImportedAt", &file_name)?;
+    }
+    if object.get("updateSourcePath").is_some() {
+        required_nonempty_string(object, "updateSourcePath", &file_name)?;
+    }
+    if let Some(applied_release) = object.get("appliedRelease") {
+        let is_sha256 = applied_release
+            .as_str()
+            .is_some_and(|value| value.len() == 64 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
+        if !is_sha256 {
+            return invalid_data(file_name, "appliedRelease must be a SHA-256 hex digest");
+        }
     }
     Ok(())
 }

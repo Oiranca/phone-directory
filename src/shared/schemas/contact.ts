@@ -255,7 +255,10 @@ export const appSettingsSchema = z.object({
   // external file import (JSON dataset-replace or CSV/spreadsheet bulk-import).
   // Not user-editable — written only by AppDataService.importDataset /
   // importCsvDataset. Absent until the first import ever happens.
-  lastImportedAt: isoDateTimeString.optional()
+  lastImportedAt: isoDateTimeString.optional(),
+  // Absolute path to the single JSON file where directory releases are
+  // published. Never a directory and never inside backupDirectoryPath.
+  updateSourcePath: z.string().trim().min(1).optional()
 });
 
 export const editableAppSettingsSchema = appSettingsSchema.pick({
@@ -263,7 +266,8 @@ export const editableAppSettingsSchema = appSettingsSchema.pick({
   dataFilePath: true,
   backupDirectoryPath: true,
   ui: true,
-  lastImportedAt: true
+  lastImportedAt: true,
+  updateSourcePath: true
 });
 
 const optionalTextField = () =>

@@ -12,6 +12,7 @@ mod audit_log;
 mod backups;
 #[allow(dead_code)]
 mod beepers;
+mod directory_update;
 
 use std::{
     fs,
@@ -169,10 +170,13 @@ fn save_settings_at_paths(paths: &ManagedPaths, settings: &serde_json::Value) ->
     let (current_data_path, current_backup_path, _) = contacts_settings::configured_paths(&paths).map_err(|error| error.to_string())?;
     let persisted = current.as_object_mut().ok_or_else(|| "settings must be an object".to_owned())?;
 
-    for key in ["editorName", "dataFilePath", "backupDirectoryPath", "ui", "lastImportedAt"] {
+    for key in ["editorName", "dataFilePath", "backupDirectoryPath", "ui", "lastImportedAt", "updateSourcePath"] {
         match editable.get(key) {
+            Some(value) if key == "updateSourcePath" && value.as_str().is_some_and(|path| path.trim().is_empty()) => {
+                persisted.remove(key);
+            }
             Some(value) => { persisted.insert(key.to_owned(), value.clone()); }
-            None if key == "lastImportedAt" => { persisted.remove(key); }
+            None if key == "lastImportedAt" || key == "updateSourcePath" => { persisted.remove(key); }
             None => {}
         }
     }
@@ -186,6 +190,9 @@ fn save_settings_at_paths(paths: &ManagedPaths, settings: &serde_json::Value) ->
         (Ok(data_path), Ok(settings_path)) if data_path == settings_path
     ) {
         return Err("data file path cannot be the settings file".to_owned());
+    }
+    if let Some(source) = persisted.get("updateSourcePath").and_then(serde_json::Value::as_str) {
+        directory_update::validate_source_path(Path::new(source.trim()), &backup_path)?;
     }
     persisted.insert("managedPaths".to_owned(), serde_json::json!({
         "dataFilePath": data_path == paths.contacts_file_path,
@@ -987,6 +994,11 @@ where
 }
 
 #[tauri::command]
+fn check_directory_update(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    directory_update::check_release(&current_managed_paths(&app)?)
+}
+
+#[tauri::command]
 fn start_auto_backup(app: tauri::AppHandle, started: State<'_, Mutex<bool>>) -> Result<(), String> {
     start_auto_backup_once(&started, || run_auto_backup(app))?;
     Ok(())
@@ -1056,6 +1068,7 @@ fn main() {
             reset_dataset,
             recover_audit_log,
             start_auto_backup,
+            check_directory_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HospiAgenda")

@@ -137,6 +137,41 @@ describe("SettingsPage", () => {
     expect(screen.getByLabelText("Nombre del editor")).toHaveValue("Guardia tarde");
   });
 
+  it("saves a configured update source and keeps it when other settings change", async () => {
+    renderPage();
+
+    expect(await screen.findByText("Configuración básica")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Archivo de actualizaciones del directorio"), {
+      target: { value: "  /srv/published/directory.json " }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar configuración" }));
+
+    await waitFor(() => {
+      expect(window.hospitalDirectory.saveSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ updateSourcePath: "/srv/published/directory.json" })
+      );
+    });
+  });
+
+  it("sends no update source when the field is cleared", async () => {
+    vi.mocked(window.hospitalDirectory.getBootstrapData).mockResolvedValue({
+      contacts: defaultContacts,
+      settings: { ...editableSettings, updateSourcePath: "/srv/published/directory.json" }
+    });
+    renderPage();
+
+    expect(await screen.findByLabelText("Archivo de actualizaciones del directorio"))
+      .toHaveValue("/srv/published/directory.json");
+    fireEvent.change(screen.getByLabelText("Archivo de actualizaciones del directorio"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar configuración" }));
+
+    await waitFor(() => {
+      expect(window.hospitalDirectory.saveSettings).toHaveBeenCalled();
+    });
+    const saved = vi.mocked(window.hospitalDirectory.saveSettings).mock.calls[0][0];
+    expect(saved.updateSourcePath).toBeUndefined();
+  });
+
   it("restores the last persisted values when discarding changes", async () => {
     renderPage();
 
