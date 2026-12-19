@@ -1,7 +1,8 @@
 //! Replays the Electron spreadsheet fixtures through the Tauri parser.
 //!
-//! Each fixture has a golden file holding the Electron parser's output;
-//! `scripts/tauri-spreadsheet-parity` checks the same goldens from that side.
+//! Each fixture has a golden file holding the output of the Electron parser,
+//! which no longer exists. The goldens are frozen references; see
+//! `scripts/tauri-spreadsheet-parity/README.md`.
 
 use std::{fs, path::PathBuf};
 

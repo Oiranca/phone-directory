@@ -2,11 +2,11 @@
 // audit-gate-core.test.mjs — table-driven Vitest tests for evaluateAudit()
 //
 // These tests exercise the pure JS logic extracted into audit-gate-core.mjs.
-// The shell smoke harness (release-usb.audit.test.sh) remains the end-to-end
+// The shell smoke harness (audit-gate.test.sh) remains the end-to-end
 // parity check for the full shell entrypoint; this suite covers the decision
 // logic exhaustively without spawning processes.
 //
-// Fixtures are derived from the JSON payloads in release-usb.audit.test.sh
+// Fixtures are derived from the JSON payloads in audit-gate.test.sh
 // and the JSON files under scripts/lib/fixtures/audit/.
 
 import { describe, it, expect } from "vitest";
@@ -52,7 +52,7 @@ function activeTestAllowlist() {
 }
 
 // ---------------------------------------------------------------------------
-// Fixture JSON strings (matching the payloads in release-usb.audit.test.sh)
+// Fixture JSON strings (matching the payloads in audit-gate.test.sh)
 // ---------------------------------------------------------------------------
 
 // Read from fixture files where they exist; define inline for variants

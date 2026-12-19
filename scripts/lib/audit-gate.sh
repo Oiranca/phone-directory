@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# audit-gate.sh — sourceable dependency-audit gate for release-usb.sh
+# audit-gate.sh — sourceable dependency-audit gate for a release script
 #
 # Usage (source this file, then call run_audit_gate):
 #   source "$(dirname "${BASH_SOURCE[0]}")/lib/audit-gate.sh"
@@ -15,13 +15,13 @@
 
 # Resolve the allowlist path from the gate script's own directory so that an
 # operator cannot redirect the gate to an arbitrary allowlist by setting
-# AUDIT_ALLOWLIST in the environment before invoking release-usb.sh.
+# AUDIT_ALLOWLIST in the environment before invoking the release script.
 #
 # In normal (release) use the path is always fixed to:
 #   <script_dir>/../audit-allowlist.json
 #
 # Test-only override: AUDIT_ALLOWLIST may be set to an alternate path ONLY when
-# AUDIT_GATE_TEST_MODE=1 is also set.  The real release-usb.sh never sets
+# AUDIT_GATE_TEST_MODE=1 is also set.  A real release script never sets
 # AUDIT_GATE_TEST_MODE, so this bypass is unreachable from a production release.
 _AUDIT_GATE_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ "${AUDIT_GATE_TEST_MODE:-0}" == "1" && -n "${AUDIT_ALLOWLIST:-}" ]]; then
@@ -30,7 +30,7 @@ if [[ "${AUDIT_GATE_TEST_MODE:-0}" == "1" && -n "${AUDIT_ALLOWLIST:-}" ]]; then
   # itself).  Any path that resolves outside — including /tmp/... or absolute
   # paths in other trees — is silently ignored and the pinned repo allowlist is
   # used instead.  This closes the two-var attack
-  #   AUDIT_GATE_TEST_MODE=1 AUDIT_ALLOWLIST=/tmp/evil.json pnpm run release:usb
+  #   AUDIT_GATE_TEST_MODE=1 AUDIT_ALLOWLIST=/tmp/evil.json <release command>
   # even if the caller forgot to unset the sentinels.
   # _AUDIT_GATE_SCRIPT_DIR is scripts/lib/; the allowed scope is its parent
   # (scripts/), so test fixtures written anywhere under scripts/ are accepted.
@@ -98,7 +98,7 @@ run_audit_gate() {
     if [[ -z "${SKIP_AUDIT_REASON:-}" ]]; then
       printf '[audit-gate] ✗ SKIP_AUDIT=1 is set but SKIP_AUDIT_REASON is empty.\n' >&2
       printf '[audit-gate]   Bypass requires an explicit reason. Set SKIP_AUDIT_REASON="<why>" and re-run.\n' >&2
-      printf '[audit-gate]   Example: SKIP_AUDIT=1 SKIP_AUDIT_REASON="GHSA-xxx accepted per SECURITY.md §Accepted Risks" pnpm run release:usb\n' >&2
+      printf '[audit-gate]   Example: SKIP_AUDIT=1 SKIP_AUDIT_REASON="GHSA-xxx accepted per SECURITY.md §Accepted Risks" <release command>\n' >&2
       exit 1
     fi
     # Sanitize SKIP_AUDIT_REASON to prevent manifest injection.
@@ -168,7 +168,7 @@ run_audit_gate() {
   #
   # Temp-file cleanup: we install function-scoped EXIT/INT/TERM traps that save
   # and restore any pre-existing traps set by the caller (this file is sourced
-  # into release-usb.sh which may have its own traps).  The temp file is always
+  # into the calling release script which may have its own traps).  The temp file is always
   # cleaned up before each exit/return path AND on interruption.
   local audit_json
   local pnpm_stderr
