@@ -266,6 +266,7 @@ export const RecordFormPage = () => {
         cancelLabel="Seguir editando"
         onConfirm={() => blocker.proceed?.()}
         onCancel={() => blocker.reset?.()}
+        isDestructive
       />
       <ConfirmDialog
         isOpen={deleteConfirmOpen}

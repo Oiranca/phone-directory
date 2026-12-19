@@ -174,6 +174,30 @@ describe('ConfirmDialog', () => {
     expect(confirmButton).toHaveClass('state-destructive');
   });
 
+  it('puts Cancel before the primary action and aligns the pair to the right', () => {
+    render(<ConfirmDialog {...defaultProps} />);
+    const cancel = screen.getByRole('button', { name: 'Cancelar' });
+    const confirm = screen.getByRole('button', { name: 'Confirmar' });
+
+    expect(cancel.parentElement).toBe(confirm.parentElement);
+    expect(cancel.parentElement).toHaveClass('justify-end');
+    expect(cancel.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('never focuses a destructive primary action when it opens', () => {
+    render(<ConfirmDialog {...defaultProps} isDestructive={true} />);
+
+    expect(screen.getByRole('button', { name: 'Confirmar' })).toHaveClass('state-destructive');
+    expect(screen.getByRole('button', { name: 'Confirmar' })).not.toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toHaveFocus();
+  });
+
+  it('does not style a non-destructive primary action as destructive', () => {
+    render(<ConfirmDialog {...defaultProps} />);
+
+    expect(screen.getByRole('button', { name: 'Confirmar' })).not.toHaveClass('state-destructive');
+  });
+
   // ── Acceptance criterion 1: disabled-confirm state ──────────────────────────
 
   it('marks confirm button as disabled when confirmDisabled is true', () => {
