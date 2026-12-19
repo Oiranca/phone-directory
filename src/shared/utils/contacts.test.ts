@@ -93,9 +93,9 @@ describe("reconcilePrimaryEntries (never invents a primary)", () => {
 describe("dedupePhoneMethods", () => {
   it("deduplicates normalized number and extension while preserving distinct extensions", () => {
     const phones = [
-      { id: "ph-1", label: "Corporativo 1", number: "928-700-000", extension: "70-055", kind: "corporativo", isPrimary: false, confidential: false, noPatientSharing: false },
-      { id: "ph-2", label: "Corporativo 1", number: "928700000", extension: "70055", kind: "corporativo", isPrimary: true, confidential: true, noPatientSharing: false },
-      { id: "ph-3", label: "Corporativo 1", number: "928700000", extension: "70056", kind: "corporativo", isPrimary: false, confidential: false, noPatientSharing: false }
+      { id: "ph-1", label: "Corporativo 1", number: "928-700-000", extension: "70-055", kind: "corporativo", isPrimary: false },
+      { id: "ph-2", label: "Corporativo 1", number: "928700000", extension: "70055", kind: "corporativo", isPrimary: true },
+      { id: "ph-3", label: "Corporativo 1", number: "928700000", extension: "70056", kind: "corporativo", isPrimary: false }
     ];
 
     const result = dedupePhoneMethods(phones);
@@ -106,8 +106,7 @@ describe("dedupePhoneMethods", () => {
       label: "Corporativo 1",
       number: "928-700-000",
       extension: "70-055",
-      isPrimary: true,
-      confidential: true
+      isPrimary: true
     });
     expect(result[1]?.extension).toBe("70056");
   });
@@ -116,16 +115,16 @@ describe("dedupePhoneMethods", () => {
     const phones = [
       {
         id: "ph-1", number: "928700000", extension: "70055", kind: "corporativo",
-        isPrimary: false, confidential: false, noPatientSharing: false,
-        externalNumbers: [{ number: "928123456", confidential: false, noPatientSharing: false }],
+        isPrimary: false,
+        externalNumbers: [{ number: "928123456" }],
         notes: "Centralita"
       },
       {
         id: "ph-2", number: "928-700-000", extension: "70-055", kind: "corporativo",
-        isPrimary: false, confidential: false, noPatientSharing: false,
+        isPrimary: false,
         externalNumbers: [
-          { number: "928123456", confidential: true, noPatientSharing: false },
-          { number: "928654321", confidential: false, noPatientSharing: true }
+          { number: "928123456" },
+          { number: "928654321" }
         ],
         notes: "Horario de tarde"
       }
@@ -135,8 +134,8 @@ describe("dedupePhoneMethods", () => {
 
     expect(result).toHaveLength(1);
     expect(result[0]?.externalNumbers).toEqual([
-      { number: "928123456", confidential: true, noPatientSharing: false },
-      { number: "928654321", confidential: false, noPatientSharing: true }
+      { number: "928123456" },
+      { number: "928654321" }
     ]);
     expect(result[0]?.notes).toBe("Centralita | Horario de tarde");
   });
@@ -145,8 +144,8 @@ describe("dedupePhoneMethods", () => {
 describe("normalizeDuplicatePhoneLabels", () => {
   it("replaces repeated source labels with sequential number labels", () => {
     const phones = [
-      { id: "ph-1", label: "Corporativo 1", number: "928700000", kind: "corporativo", isPrimary: false, confidential: false, noPatientSharing: false },
-      { id: "ph-2", label: "Corporativo 1", number: "928700000", extension: "70055", kind: "corporativo", isPrimary: false, confidential: false, noPatientSharing: false }
+      { id: "ph-1", label: "Corporativo 1", number: "928700000", kind: "corporativo", isPrimary: false },
+      { id: "ph-2", label: "Corporativo 1", number: "928700000", extension: "70055", kind: "corporativo", isPrimary: false }
     ];
 
     expect(normalizeDuplicatePhoneLabels(phones).map((phone) => phone.label)).toEqual(["Número 1", "Número 2"]);
@@ -154,8 +153,8 @@ describe("normalizeDuplicatePhoneLabels", () => {
 
   it("repairs gaps and replaces source-specific labels with sequential numbers", () => {
     const generated = [
-      { id: "ph-1", label: "Número 1", number: "70001", kind: "internal", isPrimary: false, confidential: false, noPatientSharing: false },
-      { id: "ph-2", label: "Número 3", number: "70002", kind: "internal", isPrimary: false, confidential: false, noPatientSharing: false }
+      { id: "ph-1", label: "Número 1", number: "70001", kind: "internal", isPrimary: false },
+      { id: "ph-2", label: "Número 3", number: "70002", kind: "internal", isPrimary: false }
     ];
     const custom = [{ ...generated[0]!, label: "Admisión" }];
 

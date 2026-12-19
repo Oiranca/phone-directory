@@ -4,14 +4,15 @@ import type { ContactRecord } from "../../../shared/types/contact";
 import { DIRECTORY_INDEX_ITEMS } from "../../services/directory-index";
 import { DirectoryServiceModal } from "./DirectoryServiceModal";
 
-const makeRecord = (id: string, displayName: string, department: string, noPatientSharing = false): ContactRecord => ({
+const makeRecord = (id: string, displayName: string, department: string, legacyHiddenFlag = false): ContactRecord => ({
   id,
   externalId: id,
   type: "service",
   displayName,
   organization: { department },
   contactMethods: {
-    phones: [{ id: `${id}-p`, label: "General", number: "928000000", kind: "internal", isPrimary: true, confidential: false, noPatientSharing }],
+    // A stored phone may still carry the removed hidden-phone flag; it must not affect display.
+    phones: [{ id: `${id}-p`, label: "General", number: "928000000", kind: "internal", isPrimary: true, noPatientSharing: legacyHiddenFlag }],
     emails: [],
     socials: []
   },
@@ -84,14 +85,14 @@ describe("DirectoryServiceModal", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
-  it("shows phone numbers even when they are marked not to be shared with patients", () => {
+  it("shows the number of a stored phone that still carries the removed hidden-phone flag", () => {
     render(
       <DirectoryServiceModal item={item("Almacenes")} records={[makeRecord("h1", "Oculto", "Almacenes", true)]} onClose={() => undefined} />
     );
     const dialog = screen.getByRole("dialog", { name: "Almacenes" });
 
     expect(within(dialog).getByText("928000000")).toBeInTheDocument();
-    expect(within(dialog).queryByText(/No facilitar|Ver teléfono/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/No facilitar|Ver teléfono|Corto/)).not.toBeInTheDocument();
   });
 
   describe("backdrop click", () => {

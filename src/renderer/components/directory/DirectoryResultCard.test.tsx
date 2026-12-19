@@ -36,7 +36,7 @@ describe("DirectoryResultCard", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("shows every phone and no privacy text in the read-only variant", () => {
+  it("shows every phone and no privacy text for a stored phone that still carries the removed flags", () => {
     const hidden: ContactRecord = {
       ...record,
       contactMethods: {
@@ -52,14 +52,31 @@ describe("DirectoryResultCard", () => {
     expect(screen.queryByText(/Confidencial|No facilitar|Ver teléfono/)).not.toBeInTheDocument();
   });
 
+  it("shows the preferred number on the list card whatever flags the stored phone carries", () => {
+    const flagged: ContactRecord = {
+      ...record,
+      contactMethods: {
+        ...record.contactMethods,
+        phones: [
+          { id: "p1", label: "General", number: "928111111", kind: "internal", isPrimary: false },
+          { id: "p2", label: "General", number: "928222222", kind: "internal", isPrimary: true, confidential: true, noPatientSharing: true }
+        ]
+      }
+    };
+    render(<ul><DirectoryResultCard record={flagged} onSelect={() => undefined} /></ul>);
+
+    expect(screen.getByText("928222222")).toBeInTheDocument();
+    expect(screen.queryByText(/Confidencial|No facilitar|Ver teléfono/)).not.toBeInTheDocument();
+  });
+
   it("shows a number once when it is also the extension of a longer phone", () => {
     const duplicated: ContactRecord = {
       ...record,
       contactMethods: {
         ...record.contactMethods,
         phones: [
-          { id: "p1", label: "General", number: "928111111", extension: "1234", kind: "internal", isPrimary: true, confidential: false, noPatientSharing: false },
-          { id: "p2", label: "Corto", number: "1234", kind: "internal", isPrimary: false, confidential: false, noPatientSharing: false }
+          { id: "p1", label: "General", number: "928111111", extension: "1234", kind: "internal", isPrimary: true },
+          { id: "p2", label: "Corto", number: "1234", kind: "internal", isPrimary: false }
         ]
       }
     };
@@ -74,7 +91,7 @@ describe("DirectoryResultCard", () => {
       ...record,
       contactMethods: {
         ...record.contactMethods,
-        phones: [{ id: "p1", label: "General", number: "928111111", extension: "1234", kind: "internal", isPrimary: true, confidential: false, noPatientSharing: false }]
+        phones: [{ id: "p1", label: "General", number: "928111111", extension: "1234", kind: "internal", isPrimary: true }]
       }
     };
     render(<ul><DirectoryResultCard record={withExtension} onSelect={() => undefined} /></ul>);
@@ -88,7 +105,7 @@ describe("DirectoryResultCard", () => {
       ...record,
       contactMethods: {
         ...record.contactMethods,
-        phones: [{ id: "p1", label: "General", number: "1234", extension: "1234", kind: "internal", isPrimary: true, confidential: false, noPatientSharing: false }]
+        phones: [{ id: "p1", label: "General", number: "1234", extension: "1234", kind: "internal", isPrimary: true }]
       }
     };
     render(<ul><DirectoryResultCard record={sameValue} onSelect={() => undefined} /></ul>);

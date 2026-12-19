@@ -7,9 +7,7 @@ const phone = (id: string, number: string, extension?: string): PhoneContact => 
   number,
   extension,
   kind: "internal",
-  isPrimary: false,
-  confidential: false,
-  noPatientSharing: false
+  isPrimary: false
 });
 
 describe("getPhoneExtensionsToShow", () => {

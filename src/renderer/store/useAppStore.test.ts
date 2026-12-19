@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { selectVisibleRecords, useAppStore, resetBootstrapInFlight } from "./useAppStore";
 import type { BootstrapData, EditableAppSettings, RecoveryState } from "../../shared/types/contact";
 import { defaultContacts } from "../../shared/fixtures/defaultContacts";
-import { getPhonePrivacyFlags, getPreferredResultPhone } from "../services/search.service";
+import { getPreferredResultPhone } from "../services/search.service";
 
 describe("selectVisibleRecords", () => {
   it("matches operational search fields beyond the display name", () => {
@@ -48,49 +48,14 @@ describe("selectVisibleRecords", () => {
 });
 
 describe("search service helpers", () => {
-  it("prefers a non-sensitive phone for result cards", () => {
+  it("prefers the primary phone for result cards", () => {
     const record = structuredClone(defaultContacts.records[0]);
     record.contactMethods.phones = [
-      {
-        ...record.contactMethods.phones[0],
-        id: "sensitive",
-        number: "999",
-        confidential: true,
-        noPatientSharing: true,
-        isPrimary: true
-      },
-      {
-        ...record.contactMethods.phones[0],
-        id: "safe",
-        number: "111",
-        confidential: false,
-        noPatientSharing: false,
-        isPrimary: false
-      }
+      { ...record.contactMethods.phones[0], id: "first", number: "999", isPrimary: false },
+      { ...record.contactMethods.phones[0], id: "primary", number: "111", isPrimary: true }
     ];
 
     expect(getPreferredResultPhone(record)?.number).toBe("111");
-    expect(getPhonePrivacyFlags(record)).toEqual(["Confidencial"]);
-  });
-
-  it("returns only the Confidencial flag regardless of noPatientSharing", () => {
-    const record = structuredClone(defaultContacts.records[0]);
-    record.contactMethods.phones = [
-      {
-        ...record.contactMethods.phones[0],
-        id: "no-patient-sharing-first",
-        noPatientSharing: true,
-        confidential: false
-      },
-      {
-        ...record.contactMethods.phones[0],
-        id: "confidential-second",
-        noPatientSharing: false,
-        confidential: true
-      }
-    ];
-
-    expect(getPhonePrivacyFlags(record)).toEqual(["Confidencial"]);
   });
 });
 

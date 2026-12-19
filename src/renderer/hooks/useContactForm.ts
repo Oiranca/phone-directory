@@ -102,8 +102,6 @@ export const createPhoneDraft = (): EditablePhoneContact => ({
   extension: "",
   kind: "internal",
   isPrimary: true,
-  confidential: false,
-  noPatientSharing: false,
   notes: ""
 });
 

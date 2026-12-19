@@ -3,7 +3,6 @@ import type { ContactRecord } from "../../../shared/types/contact";
 import {
   buildDisplayTitle,
   buildLocationTitleFallback,
-  getPhoneInlinePrivacyFlags,
   isComposedHealthCenterName,
   isDuplicateOfDisplayName
 } from "../../utils/directory-display";
@@ -18,11 +17,9 @@ interface DirectoryResultCardProps {
 
 export const DirectoryResultCard = ({ record, isSelected = false, onSelect }: DirectoryResultCardProps) => {
   const primaryPhone = getPreferredResultPhone(record);
-  // The read-only variant always shows every phone number and no privacy marks.
+  // The read-only variant shows every phone number; the list card shows the preferred one.
   const readOnly = !onSelect;
-  const privacyFlags = readOnly ? [] : getPhoneInlinePrivacyFlags(record.contactMethods.phones);
-  const showPhoneOnCard = Boolean(primaryPhone && !primaryPhone.noPatientSharing);
-  const shownPhones = readOnly ? getDistinctPhones(record.contactMethods.phones) : primaryPhone && showPhoneOnCard ? [primaryPhone] : [];
+  const shownPhones = readOnly ? getDistinctPhones(record.contactMethods.phones) : primaryPhone ? [primaryPhone] : [];
   const extensions = getPhoneExtensionsToShow(shownPhones);
   const listContext = [record.organization.department, buildLocationTitleFallback(record.location)]
     .filter((value, contextIndex, values) => Boolean(value?.trim()) && values.indexOf(value) === contextIndex)
@@ -63,19 +60,9 @@ export const DirectoryResultCard = ({ record, isSelected = false, onSelect }: Di
             </span>
           ))
         ) : (
-          <span className="font-medium text-slate-700">{primaryPhone ? "Ver teléfono en detalle" : "Sin teléfono"}</span>
+          <span className="font-medium text-slate-700">Sin teléfono</span>
         )}
         <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-600">{record.status === "active" ? "Activo" : "Inactivo"}</span>
-        {privacyFlags.map((flag) => (
-          <span
-            key={flag}
-            className={flag === "Confidencial"
-              ? "rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-700"
-              : "rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900"}
-          >
-            {flag}
-          </span>
-        ))}
       </div>
     </div>
   );

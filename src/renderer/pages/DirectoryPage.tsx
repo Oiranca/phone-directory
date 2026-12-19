@@ -559,18 +559,6 @@ export const DirectoryPage = () => {
                               )}
                             </div>
                           </div>
-                          <div className="mt-4 flex flex-wrap gap-2">
-                            {phone.confidential && (
-                              <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700 border border-red-200">
-                                Confidencial
-                              </span>
-                            )}
-                            {phone.noPatientSharing && (
-                              <span className="rounded-full border border-amber-200 bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">
-                                No facilitar a pacientes
-                              </span>
-                            )}
-                          </div>
                         </div>
                       ))}
                     </div>

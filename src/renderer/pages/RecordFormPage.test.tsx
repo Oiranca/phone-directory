@@ -431,6 +431,25 @@ describe("RecordFormPage", () => {
     expect(submittedPayload.contactMethods.phones[0]?.isPrimary).toBe(false);
   });
 
+  it("offers no hidden-phone control and saves a phone without the removed flags", async () => {
+    renderWithRoute("/contacts/new");
+
+    expect(await screen.findByText("Alta de contacto")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/nombre visible/i), { target: { value: "Sin marcas" } });
+    fireEvent.change(screen.getByLabelText(/número/i), { target: { value: "556677" } });
+
+    expect(screen.queryByRole("checkbox", { name: /confidencial|facilitar/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Crear registro" }));
+    await waitFor(() => {
+      expect(window.hospitalDirectory.createRecord).toHaveBeenCalledTimes(1);
+    });
+
+    const submittedPhone = (window.hospitalDirectory.createRecord as ReturnType<typeof vi.fn>).mock.calls[0]![0].contactMethods.phones[0];
+    expect(submittedPhone).not.toHaveProperty("confidential");
+    expect(submittedPhone).not.toHaveProperty("noPatientSharing");
+  });
+
   it("announces and focuses the new phone row when adding a phone", async () => {
     renderWithRoute("/contacts/new");
 
