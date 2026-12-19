@@ -86,6 +86,9 @@ fn read_xlsx_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRo
     let mut sheets = Vec::with_capacity(metadata.len());
 
     for sheet in metadata {
+        // Scanning a sheet is the cost, and a sheet of junk returns no cell to
+        // check per cell, so a late deadline is noticed before the next scan.
+        budget.check_time()?;
         let mut cells = Vec::new();
         let mut declared_bounds = None;
 
@@ -240,6 +243,15 @@ mod tests {
     fn an_xlsx_read_past_its_deadline_is_stopped() {
         // Cells without a value never reach the grid, so only the reader can stop this.
         let workbook = xlsx(r#"<sheetData><row r="1"><c r="A1"/><c r="B1"/></row></sheetData>"#);
+
+        assert_eq!(read_zip_sheets(&workbook, &mut expired_budget()).map(|_| ()), Err(timed_out()));
+    }
+
+    #[test]
+    fn an_xlsx_sheet_without_cells_is_still_stopped_by_the_deadline() {
+        // A sheet of junk yields no cell for a per-cell check to see; scanning
+        // it is what costs, so the check must come before each sheet.
+        let workbook = xlsx(r#"<sheetData><junk/><junk/></sheetData>"#);
 
         assert_eq!(read_zip_sheets(&workbook, &mut expired_budget()).map(|_| ()), Err(timed_out()));
     }
