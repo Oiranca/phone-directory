@@ -48,7 +48,7 @@ Files exceeding these limits will be rejected with an error message instructing 
 
 ### Pre-Release Audit Gate
 
-`scripts/lib/audit-gate.sh` runs `pnpm audit --json` and is meant to be sourced by the USB package script before every build (the Tauri package script is in progress, PR #573; the former Electron `release-usb.sh` was removed). Its tests run in `pnpm run ci`. The raw JSON output is filtered through `scripts/audit-allowlist.json`: advisories whose GHSA ID appears in the allowlist are accepted; any remaining high-severity or critical advisory that is **not** in the allowlist aborts the release with a non-zero exit code. Infrastructure errors (missing lockfile, registry unreachable, invalid output) also abort the release — the gate fails safe rather than fail-open. No USB artifact will be produced until the gate passes.
+`scripts/lib/audit-gate.sh` runs `pnpm audit --json` and is meant to be sourced by the USB package script before every build (the Tauri USB package script is in progress; the former Electron `release-usb.sh` was removed). Its tests run in `pnpm run ci`. The raw JSON output is filtered through `scripts/audit-allowlist.json`: advisories whose GHSA ID appears in the allowlist are accepted; any remaining high-severity or critical advisory that is **not** in the allowlist aborts the release with a non-zero exit code. Infrastructure errors (missing lockfile, registry unreachable, invalid output) also abort the release — the gate fails safe rather than fail-open. No USB artifact will be produced until the gate passes.
 
 ### Manual Update Cadence
 

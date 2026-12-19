@@ -4,8 +4,8 @@
 
 `scripts/lib/audit-gate.sh` is a sourceable library; `run_audit_gate` sets
 `AUDIT_STATUS_LINE` for the caller to record. Its tests run in `pnpm run ci`
-(`pnpm run test:audit-gate`); the Tauri USB package script, in progress
-(PR #573), is meant to source it. The former
+(`pnpm run test:audit-gate`); the Tauri USB package script (in progress)
+is meant to source it. The former
 `release-usb.sh` (Electron) has been removed. The gate:
 
 1. Runs `pnpm audit --json` to collect the current advisory list.

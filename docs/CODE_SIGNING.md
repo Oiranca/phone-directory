@@ -9,7 +9,7 @@ This project ships unsigned portable builds by default, including USB releases. 
 - The Tauri application (`src-tauri/`) is the only runtime. Electron and electron-builder, which the earlier signing setup relied on, were removed (see `docs/DECISIONS.md`, 2026-12-19).
 - Tauri bundling is disabled in `src-tauri/tauri.conf.json` (`bundle.active: false`) and no signing identity, certificate or notarization setting is configured. `pnpm tauri:build:raw` produces an unsigned executable.
 - The macOS hardened-runtime entitlements that electron-builder used were removed with it. A signed macOS build needs entitlements chosen for Tauri, not the Electron ones.
-- The Tauri USB package script is in progress (PR #573). Signing is not part of it.
+- The Tauri USB package script is in progress. Signing is not part of it.
 
 ## Enabling signing later
 

@@ -224,7 +224,7 @@ type Props = {
   onConfirm: () => void;
   onPoliciesChange: (recordIndices: readonly number[] | "all", policy: MergePolicy) => void;
   onClose: () => void;
-  /** A policy change is waiting on the main process for fresh counts. */
+  /** A policy change is waiting on the Tauri backend for fresh counts. */
   isRecomputingCounts?: boolean;
   countsError?: CountsError | null;
   onRetryCounts?: () => void;

@@ -6,12 +6,12 @@ it replaced.
 
 The Electron app (`src/main/services/spreadsheet-*.ts`) has been removed. The
 goldens were captured from its parsers and are not regenerated: the last commit
-that still contained them is `6f5c548bbae0dd9dc28b92384104b0a4d473f9f5`
-(`git show 6f5c548:src/main/services/spreadsheet-import.service.ts`).
+that still contained them is `b841c34` (the tip of `main` before the removal;
+`git show b841c34:src/main/services/spreadsheet-import.service.ts`).
 
 Fixtures live in `src-tauri/tests/fixtures/spreadsheet-parity`. Do not rename
-the directories or edit the files: `parity_tests.rs` asserts their names and
-counts.
+the directories: `parity_tests.rs` asserts their names and counts. Edit a
+golden only deliberately and record it here.
 
 | Directory | Content |
 |---|---|

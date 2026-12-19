@@ -1,9 +1,9 @@
 # USB Release Handoff Checklist
 
-Tauri is the only runtime. The Electron USB package and its `pnpm run
-release:usb` script were removed on 2026-12-19. The Tauri USB package script is
-in progress (PR #573); until it lands there is no scripted USB release, and the
-steps below cover the manual Tauri workflow and the checks that still apply.
+This checklist covers the Tauri USB release. The Tauri USB package script is in
+progress; until it lands there is no scripted USB release, and the steps below
+cover the manual workflow and the checks that still apply. Automated checks are
+`pnpm run ci` and `cargo test --manifest-path src-tauri/Cargo.toml`.
 
 ## Tauri package status
 
@@ -46,14 +46,6 @@ or **Ruta de la carpeta de copias de seguridad** under **Configuración →
 Avanzado** points outside `portable-data/`, copy and restore those locations
 too. The managed data path has Rust tests; Windows and physical USB behavior
 remain pending in #553/#554.
-
-## Electron USB package (removed)
-
-The sections that described `pnpm run release:usb`, `electron-builder`
-payloads, `launch.sh`, the agent-browser e2e run and the packaged startup smoke
-were removed together with Electron. Automated checks are now `pnpm run ci`
-(lint, typecheck, Vitest, audit-gate tests, renderer build) and
-`cargo test --manifest-path src-tauri/Cargo.toml`.
 
 ## 1. Pre-release checks
 
@@ -135,9 +127,8 @@ If the app does not open:
 
 ### Artifact integrity
 
-The Electron script's SHA-256 checksum manifest (`RELEASE_MANIFEST.txt.sha256`)
-was removed with it. Whether the Tauri package script produces one is decided in
-PR #573.
+There is no checksum manifest yet. Whether the Tauri USB package script
+produces one is decided when that script lands.
 
 ### Allowlist review cadence
 

@@ -47,7 +47,7 @@ an unsigned local test bundle, not a distributable release. `portable-data/`
 sits beside the app. The command above generated this bundle on macOS, but it
 does not verify launch from physical USB or create a Windows package. Tauri
 bundling remains disabled in the default config. The scripted Tauri USB
-package is in progress (PR #573).
+package is in progress.
 
 The `pnpm tauri:build:raw` executable stores default managed data in
 `portable-data/` beside that executable:
@@ -152,7 +152,7 @@ Equivalent shell helper:
 bash scripts/ci-local.sh
 ```
 
-The Tauri USB package script is in progress (PR #573). See
+The Tauri USB package script is in progress. See
 [USB_RELEASE_HANDOFF_CHECKLIST.md](./docs/USB_RELEASE_HANDOFF_CHECKLIST.md) for
 the release and operator handoff checklist.
 

@@ -31,7 +31,7 @@ Comentarios
 
 The importer detects this exact header (accent/case-insensitive) on a sheet
 named "Agenda" and routes it to a dedicated column-position-based parser
-(`normalizeTabularAgendaSheet` in `src/main/services/spreadsheet-parsers.ts`),
+(`resolve_agenda_columns` and `is_agenda_tabular_header` in `src-tauri/src/spreadsheet_import/agenda.rs`),
 **not** the generic label+phone heuristics used for the older sheet families.
 
 ### 0.2 Column mapping
