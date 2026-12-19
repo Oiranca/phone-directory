@@ -51,7 +51,7 @@ const renderApp = () => {
         children: [
           {
             index: true,
-            element: <div>Directorio disponible</div>
+            element: <div>Agenda disponible</div>
           }
         ]
       }
@@ -171,8 +171,8 @@ describe("App recovery flow", () => {
     expect(await screen.findByText("Recuperación obligatoria")).toBeInTheDocument();
     expect(screen.getByText("Importar JSON válido")).toBeInTheDocument();
     expect(screen.getByText("Restablecer directorio vacío")).toBeInTheDocument();
-    expect(screen.queryByText("Directorio disponible")).not.toBeInTheDocument();
-    // "Directorio" appears in the AppShell h1 regardless of mode; check nav/page content instead
+    expect(screen.queryByText("Agenda disponible")).not.toBeInTheDocument();
+    // "Agenda" appears in the AppShell h1 regardless of mode; check nav/page content instead
     expect(screen.queryByRole("navigation", { name: "Navegación principal" })).not.toBeInTheDocument();
   });
 
@@ -195,7 +195,7 @@ describe("App recovery flow", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Importar copia" }));
     await waitFor(() => expect(window.hospitalDirectory.confirmJsonImport).toHaveBeenCalledWith("recovery-ok"));
-    expect(await screen.findByText("Directorio disponible")).toBeInTheDocument();
+    expect(await screen.findByText("Agenda disponible")).toBeInTheDocument();
   });
 
   it("keeps the JSON confirmation open and disables both actions while applying it", async () => {
@@ -218,7 +218,7 @@ describe("App recovery flow", () => {
     expect(window.hospitalDirectory.confirmJsonImport).toHaveBeenCalledTimes(1);
 
     resolveImport({ kind: "contacts-import", result: { contacts: defaultContacts, settings: editableSettings, recordCount: defaultContacts.records.length } });
-    expect(await screen.findByText("Directorio disponible")).toBeInTheDocument();
+    expect(await screen.findByText("Agenda disponible")).toBeInTheDocument();
   });
 
   it("cancels a spreadsheet preview selected from recovery", async () => {
@@ -273,7 +273,7 @@ describe("App recovery flow", () => {
     await waitFor(() => {
       expect(window.hospitalDirectory.resetDataset).toHaveBeenCalledTimes(1);
     });
-    expect(await screen.findByText("Directorio disponible")).toBeInTheDocument();
+    expect(await screen.findByText("Agenda disponible")).toBeInTheDocument();
   });
 
   it("shows the error message in the recovery panel when confirmation throws", async () => {
@@ -362,7 +362,7 @@ describe("App recovery flow", () => {
       expect(window.hospitalDirectory.getBootstrapData).toHaveBeenCalledTimes(2);
     });
 
-    expect(await screen.findByText("Directorio disponible")).toBeInTheDocument();
+    expect(await screen.findByText("Agenda disponible")).toBeInTheDocument();
   });
 
   it("confirmation throws with a custom message → custom message appears (not the hardcoded fallback)", async () => {

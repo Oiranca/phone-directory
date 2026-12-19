@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ContactRecord } from "../../shared/types/contact";
-import { getHealthCenterNames, getHealthCenterName, matchesDirectoryCenter, matchesHealthCenterName } from "./directory-centers";
+import { getDirectoryCenterDestination, getHealthCenterNames, getHealthCenterName, matchesDirectoryCenter, matchesHealthCenterName } from "./directory-centers";
 
 const recordAt = (center?: string, sheetSlug = "test"): ContactRecord => ({
   id: "cnt_0001",
@@ -19,14 +19,14 @@ const recordAt = (center?: string, sheetSlug = "test"): ContactRecord => ({
 });
 
 describe("matchesDirectoryCenter", () => {
-  it("places named Negrín in Directorio", () => {
+  it("places named Negrín in Agenda", () => {
     expect(matchesDirectoryCenter(recordAt("HUGCDN"))).toBe(true);
     expect(matchesDirectoryCenter(recordAt("Hospital San Roque de Guía"))).toBe(false);
     expect(matchesDirectoryCenter(recordAt(undefined, "centros-de-salud"))).toBe(false);
   });
 
   it.each(["admision-central", "hospitales-de-dia", "rayos", "secretarias", "umi", "urgencias"])(
-    "places centerless %s source rows in Directorio",
+    "places centerless %s source rows in Agenda",
     (sheetSlug) => {
       expect(matchesDirectoryCenter(recordAt(undefined, sheetSlug))).toBe(true);
     }
@@ -77,7 +77,7 @@ describe("matchesDirectoryCenter", () => {
     expect(matchesDirectoryCenter(recordAt("Hospital desconocido"), "health-centers")).toBe(false);
   });
 
-  it("places a centerless non-health source row in Directorio", () => {
+  it("places a centerless non-health source row in Agenda", () => {
     expect(matchesDirectoryCenter(recordAt(undefined, "future-source"))).toBe(true);
     expect(matchesDirectoryCenter(recordAt(undefined, "future-source"), "health-centers")).toBe(false);
   });
@@ -112,5 +112,13 @@ describe("health center names", () => {
   it("matches selected centers without accent or case differences", () => {
     expect(matchesHealthCenterName(recordAt("Gáldar", "centros-de-salud"), "galdar")).toBe(true);
     expect(matchesHealthCenterName(recordAt("Agaete", "centros-de-salud"), "galdar")).toBe(false);
+  });
+});
+
+describe("main screen name", () => {
+  it("is Agenda in both the label and the title of the first destination", () => {
+    const destination = getDirectoryCenterDestination("hugcdn");
+
+    expect(destination).toMatchObject({ label: "Agenda", title: "Agenda — Alt+1" });
   });
 });

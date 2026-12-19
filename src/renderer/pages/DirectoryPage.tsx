@@ -507,7 +507,7 @@ export const DirectoryPage = () => {
           <ul
             ref={listRef}
             onKeyDown={handleListKeyDown}
-            aria-label="Resultados del directorio"
+            aria-label="Resultados de la agenda"
             // overflow-y-auto turns this into a scroll container, which
             // also computes overflow-x to "auto" per spec and clips any ink outside the
             // padding box — including the selected card's `ring-1 ring-scs-blue` box

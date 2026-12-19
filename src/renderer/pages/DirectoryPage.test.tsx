@@ -170,7 +170,7 @@ describe("DirectoryPage", () => {
     expect(screen.getByRole("status")).toHaveTextContent("2 resultados");
   });
 
-  it("keeps non-Negrín centers out of Directorio", async () => {
+  it("keeps non-Negrín centers out of Agenda", async () => {
     const contacts = structuredClone(defaultContacts);
     contacts.records[1]!.location = { center: "HSRG" };
     useAppStore.setState({
@@ -331,7 +331,7 @@ describe("DirectoryPage", () => {
     expect(search).toHaveAttribute("placeholder", "Buscar contacto o servicio");
   });
 
-  it("keeps book shortcuts in Directorio and hides them in a secondary center", async () => {
+  it("keeps book shortcuts in Agenda and hides them in a secondary center", async () => {
     useAppStore.setState({
       contacts: defaultContacts,
       settings: { editorName: "", dataFilePath: "/tmp/data/contacts.json", backupDirectoryPath: "/tmp/backups", ui: { showInactiveByDefault: false } },
@@ -572,7 +572,7 @@ describe("DirectoryPage", () => {
     expect(highlight).toHaveTextContent("No gestiona");
     expect(highlight).toHaveTextContent("Rehabilitación, Tórax, RXVI, Dermatología, RX y Banco de Sangre.");
 
-    const resultsList = screen.getByRole("list", { name: "Resultados del directorio" });
+    const resultsList = screen.getByRole("list", { name: "Resultados de la agenda" });
     expect(highlight.parentElement).toBe(resultsList.parentElement);
     expect(highlight.nextElementSibling).toBe(resultsList);
 
@@ -682,7 +682,7 @@ describe("DirectoryPage", () => {
     renderPage();
 
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = await screen.findByRole("list", { name: "Resultados del directorio" });
+    const list = await screen.findByRole("list", { name: "Resultados de la agenda" });
     // The subtitle now combines the name and role/category with " · " —
     // record[0]'s displayName ("Admisión General") is not a duplicate of its
     // service ("Información"), so both segments render.
@@ -707,7 +707,7 @@ describe("DirectoryPage", () => {
     renderPage();
 
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Resultados del directorio" });
+    const list = screen.getByRole("list", { name: "Resultados de la agenda" });
     const row = within(list).getByRole("button", { name: /admisión general/i });
     expect(within(row).getByText("70005")).toBeInTheDocument();
     expect(within(row).getByText("Confidencial")).toBeInTheDocument();
@@ -731,7 +731,7 @@ describe("DirectoryPage", () => {
 
     renderPage();
 
-    const list = await screen.findByRole("list", { name: "Resultados del directorio" });
+    const list = await screen.findByRole("list", { name: "Resultados de la agenda" });
     const row = within(list).getByRole("button", { name: /admisión general/i });
     expect(await within(row).findByText("70005")).toBeInTheDocument();
     expect(within(row).queryByText("70006")).not.toBeInTheDocument();
@@ -775,7 +775,7 @@ describe("DirectoryPage", () => {
 
     renderPage();
 
-    const list = await screen.findByRole("list", { name: "Resultados del directorio" });
+    const list = await screen.findByRole("list", { name: "Resultados de la agenda" });
     expect(list).toHaveClass("overflow-y-auto", "p-2", "-m-2");
     // Scroll-into-view (keyboard navigation, focus) must leave the same room.
     for (const button of within(list).getAllByRole("button")) {
@@ -801,7 +801,7 @@ describe("DirectoryPage", () => {
     renderPage();
 
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Resultados del directorio" });
+    const list = screen.getByRole("list", { name: "Resultados de la agenda" });
     const row = within(list).getByRole("button", { name: /admisión general/i });
     expect(within(row).getByText("70005")).toBeInTheDocument();
     expect(within(row).queryByText("Confidencial")).not.toBeInTheDocument();
@@ -821,7 +821,7 @@ describe("DirectoryPage", () => {
     renderPage();
 
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Resultados del directorio" });
+    const list = screen.getByRole("list", { name: "Resultados de la agenda" });
     // The title is composed as "{service} - {displayName}" when the
     // service adds context, so match with a regex instead of the exact name.
     // Scoped to the heading role since the subtitle now also shows the raw
@@ -855,7 +855,7 @@ describe("DirectoryPage", () => {
     renderPage();
 
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Resultados del directorio" });
+    const list = screen.getByRole("list", { name: "Resultados de la agenda" });
     const heading = within(list).getByRole("heading", { name: contacts.records[0]!.displayName });
     const card = heading.closest("button");
     expect(card?.querySelector("p.mt-2.truncate.text-sm.text-slate-600")).not.toBeInTheDocument();
@@ -876,7 +876,7 @@ describe("DirectoryPage", () => {
     renderPage();
 
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Resultados del directorio" });
+    const list = screen.getByRole("list", { name: "Resultados de la agenda" });
     expect(within(list).queryByText(/Sin unidad/)).not.toBeInTheDocument();
     // Old "Tipo · Unidad" line for record[0] (type "service", department "Admisión").
     expect(within(list).queryByText("Servicio · Admisión")).not.toBeInTheDocument();
@@ -901,7 +901,7 @@ describe("DirectoryPage", () => {
     renderPage();
 
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Resultados del directorio" });
+    const list = screen.getByRole("list", { name: "Resultados de la agenda" });
     // The name renders once (the title) — the duplicate service line is skipped.
     expect(within(list).getAllByText("Helipuerto (Secretaría)")).toHaveLength(1);
   });
@@ -923,7 +923,7 @@ describe("DirectoryPage", () => {
     renderPage();
 
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Resultados del directorio" });
+    const list = screen.getByRole("list", { name: "Resultados de la agenda" });
     // defaultContacts.records[0].organization.service === "Información", distinct
     // from displayName "Admisión General" — the subtitle shows the name itself
     // (not the raw service value, which the list card no longer renders on its
@@ -954,7 +954,7 @@ describe("DirectoryPage", () => {
     renderPage();
 
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Resultados del directorio" });
+    const list = screen.getByRole("list", { name: "Resultados de la agenda" });
     const heading = within(list).getByRole("heading", { name: /taller comunicaciones/i });
     const card = heading.closest("button");
 
@@ -1022,7 +1022,7 @@ describe("DirectoryPage", () => {
     });
 
     renderPage();
-    const list = await screen.findByRole("list", { name: "Resultados del directorio" });
+    const list = await screen.findByRole("list", { name: "Resultados de la agenda" });
     const row = within(list).getByRole("button", { name: /admisión general/i });
     expect(within(row).getByText("No facilitar a pacientes")).toBeInTheDocument();
     expect(within(row).queryByText("Confidencial")).not.toBeInTheDocument();
@@ -1094,7 +1094,7 @@ describe("DirectoryPage", () => {
     renderPage();
 
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Resultados del directorio" });
+    const list = screen.getByRole("list", { name: "Resultados de la agenda" });
     expect(within(list).getByText("Alergia - Nereida")).toBeInTheDocument();
 
     const detail = screen.getByRole("region", { name: "Detalle del registro seleccionado" });
@@ -1123,7 +1123,7 @@ describe("DirectoryPage", () => {
     renderPage();
 
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Resultados del directorio" });
+    const list = screen.getByRole("list", { name: "Resultados de la agenda" });
     // Service already contains the full name — must NOT render as
     // "Cocina Francisco Artíles - Francisco Artíles". The title (h3) itself
     // must be exactly "Cocina Francisco Artíles" with no appended name — the
@@ -1170,7 +1170,7 @@ describe("DirectoryPage", () => {
     renderPage();
 
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Resultados del directorio" });
+    const list = screen.getByRole("list", { name: "Resultados de la agenda" });
     expect(within(list).queryByText(/Helipuerto \(Secretaría\) - Helipuerto \(Secretaría\)/)).not.toBeInTheDocument();
     expect(within(list).getAllByText("Helipuerto (Secretaría)")).toHaveLength(1);
 
@@ -1203,7 +1203,7 @@ describe("DirectoryPage", () => {
     renderPage();
 
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Resultados del directorio" });
+    const list = screen.getByRole("list", { name: "Resultados de la agenda" });
     expect(within(list).getByRole("heading", { name: "Lencería - San Roque de Guía" })).toBeInTheDocument();
 
     const detail = screen.getByRole("region", { name: "Detalle del registro seleccionado" });
@@ -1256,7 +1256,7 @@ describe("DirectoryPage", () => {
     renderPage();
 
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Resultados del directorio" });
+    const list = screen.getByRole("list", { name: "Resultados de la agenda" });
     // "Recepción Central" now appears twice in the list card too — once as
     // the (uncomposed, no-service) title, and once as the subtitle's name
     // line (organization.service is absent, so it isn't treated as a
@@ -1586,7 +1586,7 @@ describe("DirectoryPage", () => {
 
     renderPage();
 
-    const list = await screen.findByRole("list", { name: "Resultados del directorio" });
+    const list = await screen.findByRole("list", { name: "Resultados de la agenda" });
     const row = within(list).getByRole("button", { name: /admisión general/i });
     expect(within(row).queryByLabelText("Resultado 1")).not.toBeInTheDocument();
     expect(within(row).queryByLabelText("Servicio")).not.toBeInTheDocument();
@@ -1614,7 +1614,7 @@ describe("DirectoryPage", () => {
 
     renderPage();
 
-    const list = await screen.findByRole("list", { name: "Resultados del directorio" });
+    const list = await screen.findByRole("list", { name: "Resultados de la agenda" });
     const row = within(list).getByRole("button", { name: /admisión general/i });
     expect(within(row).getByText("Corto: 55102")).toBeInTheDocument();
     const detail = screen.getByRole("region", { name: "Detalle del registro seleccionado" });
@@ -1674,7 +1674,7 @@ describe("DirectoryPage", () => {
     const filterBar = searchInput.closest("div.lg\\:sticky");
     expect(filterBar).toHaveClass("lg:sticky");
 
-    const resultsList = screen.getByRole("list", { name: "Resultados del directorio" });
+    const resultsList = screen.getByRole("list", { name: "Resultados de la agenda" });
     expect(resultsList).toHaveClass("overflow-y-auto");
 
     const detailPanel = screen.getByRole("heading", { name: "Detalle del registro" }).closest("div.overflow-y-auto");
@@ -1773,7 +1773,7 @@ describe("DirectoryPage", () => {
 
     renderPage();
 
-    await screen.findByRole("list", { name: "Resultados del directorio" });
+    await screen.findByRole("list", { name: "Resultados de la agenda" });
 
     // First record should be selected by default
     const firstButton = screen.getByRole("button", { name: /admisión general/i });
@@ -1800,7 +1800,7 @@ describe("DirectoryPage", () => {
 
     renderPage();
 
-    await screen.findByRole("list", { name: "Resultados del directorio" });
+    await screen.findByRole("list", { name: "Resultados de la agenda" });
 
     // Move to second record first
     const firstButton = screen.getByRole("button", { name: /admisión general/i });
@@ -1829,7 +1829,7 @@ describe("DirectoryPage", () => {
 
     renderPage();
 
-    await screen.findByRole("list", { name: "Resultados del directorio" });
+    await screen.findByRole("list", { name: "Resultados de la agenda" });
 
     // Move to last record (index 1 of 2)
     const firstButton = screen.getByRole("button", { name: /admisión general/i });
@@ -1856,7 +1856,7 @@ describe("DirectoryPage", () => {
 
     renderPage();
 
-    await screen.findByRole("list", { name: "Resultados del directorio" });
+    await screen.findByRole("list", { name: "Resultados de la agenda" });
 
     // First record is selected; Arrow Up should wrap to last
     const firstButton = screen.getByRole("button", { name: /admisión general/i });
@@ -1880,7 +1880,7 @@ describe("DirectoryPage", () => {
 
     renderPage();
 
-    await screen.findByRole("list", { name: "Resultados del directorio" });
+    await screen.findByRole("list", { name: "Resultados de la agenda" });
 
     // Move to the last record first
     const firstButton = screen.getByRole("button", { name: /admisión general/i });
@@ -1909,7 +1909,7 @@ describe("DirectoryPage", () => {
 
     renderPage();
 
-    await screen.findByRole("list", { name: "Resultados del directorio" });
+    await screen.findByRole("list", { name: "Resultados de la agenda" });
 
     // First record is selected by default; End jumps to the last record
     const firstButton = screen.getByRole("button", { name: /admisión general/i });
@@ -1945,7 +1945,7 @@ describe("DirectoryPage", () => {
     it("ArrowDown moves both DOM focus and selection to the next record", async () => {
       bootstrap();
       renderPage();
-      await screen.findByRole("list", { name: "Resultados del directorio" });
+      await screen.findByRole("list", { name: "Resultados de la agenda" });
 
       const firstButton = screen.getByRole("button", { name: /admisión general/i });
       const secondButton = screen.getByRole("button", { name: /centro de salud demo/i });
@@ -1961,7 +1961,7 @@ describe("DirectoryPage", () => {
     it("ArrowUp moves both DOM focus and selection to the previous record", async () => {
       bootstrap();
       renderPage();
-      await screen.findByRole("list", { name: "Resultados del directorio" });
+      await screen.findByRole("list", { name: "Resultados de la agenda" });
 
       const firstButton = screen.getByRole("button", { name: /admisión general/i });
       const secondButton = screen.getByRole("button", { name: /centro de salud demo/i });
@@ -1980,7 +1980,7 @@ describe("DirectoryPage", () => {
     it("Home moves both DOM focus and selection to the first record", async () => {
       bootstrap();
       renderPage();
-      await screen.findByRole("list", { name: "Resultados del directorio" });
+      await screen.findByRole("list", { name: "Resultados de la agenda" });
 
       const firstButton = screen.getByRole("button", { name: /admisión general/i });
       const secondButton = screen.getByRole("button", { name: /centro de salud demo/i });
@@ -1999,7 +1999,7 @@ describe("DirectoryPage", () => {
     it("End moves both DOM focus and selection to the last record", async () => {
       bootstrap();
       renderPage();
-      await screen.findByRole("list", { name: "Resultados del directorio" });
+      await screen.findByRole("list", { name: "Resultados de la agenda" });
 
       const firstButton = screen.getByRole("button", { name: /admisión general/i });
       const lastButton = screen.getByRole("button", { name: /centro de salud demo/i });
@@ -2026,7 +2026,7 @@ describe("DirectoryPage", () => {
 
     renderPage();
 
-    await screen.findByRole("list", { name: "Resultados del directorio" });
+    await screen.findByRole("list", { name: "Resultados de la agenda" });
 
     const firstButton = screen.getByRole("button", { name: /admisión general/i });
     expect(firstButton).toHaveAttribute("aria-pressed", "true");
@@ -2051,7 +2051,7 @@ describe("DirectoryPage", () => {
 
     renderPage();
 
-    await screen.findByRole("list", { name: "Resultados del directorio" });
+    await screen.findByRole("list", { name: "Resultados de la agenda" });
 
     const initialId = useAppStore.getState().selectedRecordId;
     expect(initialId).toBe(defaultContacts.records[0]!.id);
@@ -2078,7 +2078,7 @@ describe("DirectoryPage", () => {
 
     renderPage();
 
-    await screen.findByRole("list", { name: "Resultados del directorio" });
+    await screen.findByRole("list", { name: "Resultados de la agenda" });
 
     // Move to second via keyboard
     const firstButton = screen.getByRole("button", { name: /admisión general/i });
@@ -2332,7 +2332,7 @@ describe("DirectoryPage", () => {
     useAppStore.getState().setContacts(savedContacts);
 
     await waitFor(() => {
-      const list = screen.getByRole("list", { name: "Resultados del directorio" });
+      const list = screen.getByRole("list", { name: "Resultados de la agenda" });
       const row = within(list).getByRole("button", { name: /admisión general/i });
       expect(within(row).getByText("Confidencial")).toBeInTheDocument();
     });

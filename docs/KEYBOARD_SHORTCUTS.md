@@ -9,7 +9,7 @@ The app supports a small global shortcut set for fixed-workstation use.
 | `Ctrl+N` / `Cmd+N` | Open the new record form |
 | `Ctrl+S` / `Cmd+S` | Save the active record form |
 | `Escape` | Cancel the active record form when focus is not inside a text field |
-| `Alt+1` | Go to Directory |
+| `Alt+1` | Go to Agenda |
 | `Alt+2` | Go to New record |
 | `Alt+3` | Go to Settings |
 | `Alt+4` | Go to Buscas |

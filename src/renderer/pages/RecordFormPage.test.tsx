@@ -38,7 +38,7 @@ const editableSettings = {
 const renderWithRoute = (initialEntry: string) => {
   const router = createMemoryRouter(
     [
-      { path: "/", element: <div>Directorio</div> },
+      { path: "/", element: <div>Agenda</div> },
       { path: "/contacts/new", element: <RecordFormPage /> },
       { path: "/contacts/:id/edit", element: <RecordFormPage /> }
     ],
@@ -326,7 +326,7 @@ describe("RecordFormPage", () => {
     expect(
       screen.getByText("El registro solicitado ya no está disponible o fue eliminado.")
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Volver al directorio" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Volver a la agenda" })).toBeInTheDocument();
 
     // Focus moves to the heading on mount since this state can be reached via
     // direct navigation (e.g. a stale link) with no prior focus context.
