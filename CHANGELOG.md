@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.0] - 2026-12-19
+
+### Added
+
+- Build the Windows USB package of the Tauri app from macOS (`pnpm run release:usb:tauri -- win`): `HospiAgenda.exe` with its `WebView2Loader.dll`, a `portable-data` folder with optional initial data, a Spanish README, a release manifest and SHA-256 checksums, using the same dependency audit gate as the Electron package.
+
 ## [0.12.1] - 2026-12-19
 
 ### Fixed
