@@ -2,9 +2,9 @@
 //! token, and apply it only on confirmation.
 
 use std::{
-    collections::{hash_map::RandomState, HashMap, HashSet},
-    hash::{BuildHasher, Hasher},
-    io,
+    collections::HashMap,
+    fs::{self, File},
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -19,28 +19,34 @@ use sha2::{Digest, Sha256};
 use crate::{
     audit_log::AuditLog,
     backups, beepers,
-    contacts_settings::{self, assert_bounded_structure, parse_contacts_bytes, validated_settings},
+    contacts_settings::{
+        self, check_bounded_structure, parse_contacts_bytes, validated_settings, BoundsViolation, MAX_JSON_DEPTH, MAX_JSON_FILE_SIZE_BYTES,
+    },
     data_paths::ManagedPaths,
-    fs_json::read_file_up_to,
+    imessage_import::{convert_imessage_export, validated_imessage},
     EditCount,
 };
 
-const MAX_JSON_FILE_SIZE_BYTES: usize = 10 * 1024 * 1024;
-const MAX_DATASET_RECORDS: usize = 10_000;
 const MAX_BEEPER_IMPORT_ROWS: usize = 5000;
 const PENDING_IMPORT_TTL: Duration = Duration::from_secs(5 * 60);
 const BEEPERS_BACKUP_PREFIX: &str = "beepers-before-import-";
 const SETTINGS_BACKUP_PREFIX: &str = "settings-before-import-";
 const COMBINED_FORMAT: &str = "hospiagenda-data";
 const COMBINED_VERSION: &str = "1.0.0";
-const INVALID_STRUCTURE: &str = "El archivo JSON no es un archivo combinado, una agenda, un archivo de buscas ni una configuración válida de HospiAgenda.";
+pub(crate) const INVALID_STRUCTURE: &str = "El archivo JSON no es un archivo combinado, una agenda, un archivo de buscas ni una configuración válida de HospiAgenda.";
 const SOURCE_ACCESS: &str = "No se pudo acceder al archivo seleccionado.";
 const STALE_IMPORT: &str = "La importación JSON ya no es válida. Vuelve a seleccionar el archivo.";
 const SOURCE_CHANGED: &str = "El archivo seleccionado cambió después de la vista previa. Vuelve a seleccionarlo.";
 const INVALID_JSON: &str = "El archivo no es un JSON válido.";
-const TOO_LARGE: &str = "El archivo JSON supera el tamaño máximo permitido de 10 MB.";
 const TOO_MANY_FIELDS: &str = "El archivo JSON contiene demasiados campos para procesarlo de forma segura.";
-const TOO_DEEP: &str = "El archivo JSON supera el límite seguro de 20 niveles anidados.";
+
+fn too_large() -> String {
+    format!("El archivo JSON supera el tamaño máximo permitido de {} MB.", MAX_JSON_FILE_SIZE_BYTES / (1024 * 1024))
+}
+
+fn too_deep() -> String {
+    format!("El archivo JSON supera el límite seguro de {MAX_JSON_DEPTH} niveles anidados.")
+}
 
 static TOKEN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -70,17 +76,31 @@ struct PendingJsonImport {
 
 /// The app has one window, so one preview at a time can be pending; a new
 /// preview replaces the previous one.
+///
+/// Electron also clears a pending import when its renderer navigates or is
+/// destroyed. Here the single slot lives until it is confirmed, cancelled,
+/// replaced by the next preview, or expires after `PENDING_IMPORT_TTL`. The
+/// difference is harmless: the token still has to match and the source file
+/// is re-checked on confirmation.
 #[derive(Default)]
 pub struct PendingJsonImports(Mutex<Option<PendingJsonImport>>);
 
 pub fn parse_json_import(contents: &[u8]) -> Result<ParsedJson, String> {
     if contents.len() > MAX_JSON_FILE_SIZE_BYTES {
-        return Err(TOO_LARGE.to_owned());
+        return Err(too_large());
     }
-    let raw: Value = serde_json::from_slice(contents).map_err(|_| INVALID_JSON.to_owned())?;
-    assert_bounded_structure(&raw, "import.json").map_err(|error| match error.to_string() {
-        message if message.contains("deeply nested") => TOO_DEEP.to_owned(),
-        _ => TOO_MANY_FIELDS.to_owned(),
+    let raw: Value = serde_json::from_slice(contents).map_err(|error| {
+        // serde_json refuses to nest past its own recursion limit; that is the
+        // same "too deep" condition the bounds check reports for smaller depths.
+        if error.is_syntax() && error.to_string().starts_with("recursion limit exceeded") {
+            too_deep()
+        } else {
+            INVALID_JSON.to_owned()
+        }
+    })?;
+    check_bounded_structure(&raw).map_err(|violation| match violation {
+        BoundsViolation::TooDeep => too_deep(),
+        BoundsViolation::TooManyItems | BoundsViolation::TooManyFields => TOO_MANY_FIELDS.to_owned(),
     })?;
 
     if let Some(data) = validated_combined(&raw) {
@@ -130,197 +150,8 @@ fn validated_combined(value: &Value) -> Option<Value> {
     }))
 }
 
-fn trimmed_length_between(value: Option<&Value>, minimum: usize, maximum: usize) -> Option<String> {
-    let trimmed = value?.as_str()?.trim();
-    let length = trimmed.encode_utf16().count();
-    (minimum..=maximum).contains(&length).then(|| trimmed.to_owned())
-}
-
-fn nullable_string(object: &Map<String, Value>, field: &str) -> bool {
-    object.get(field).is_none_or(|value| value.is_null() || value.is_string())
-}
-
-/// Validates the external pager export and returns it with the fields the
-/// conversion reads normalized (trimmed identifiers).
-fn validated_imessage(value: &Value) -> Option<Value> {
-    let data = value.as_object()?.get("datos")?.as_object()?;
-    let users = data.get("usuarios")?.as_array()?;
-    let teams = data.get("equipos")?.as_array()?;
-    let memberships = match data.get("teamMemberships") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(value) => value.as_array()?.clone(),
-    };
-    if [users.len(), teams.len(), memberships.len()].iter().any(|length| *length > MAX_DATASET_RECORDS) {
-        return None;
-    }
-
-    let mut normalized_users = Vec::with_capacity(users.len());
-    for user in users {
-        let user = user.as_object()?;
-        let mut normalized = user.clone();
-        for field in ["id", "displayId", "department"] {
-            normalized.insert(field.to_owned(), Value::String(trimmed_length_between(user.get(field), 1, 255)?));
-        }
-        if !user.get("textEnabled")?.is_boolean()
-            || !["firstName", "surName", "userName", "position"].iter().all(|field| nullable_string(user, field))
-        {
-            return None;
-        }
-        normalized_users.push(Value::Object(normalized));
-    }
-
-    let mut normalized_teams = Vec::with_capacity(teams.len());
-    for team in teams {
-        let team = team.as_object()?;
-        let mut normalized = team.clone();
-        for field in ["id", "displayId", "name"] {
-            normalized.insert(field.to_owned(), Value::String(trimmed_length_between(team.get(field), 1, 255)?));
-        }
-        normalized_teams.push(Value::Object(normalized));
-    }
-
-    let mut normalized_memberships = Vec::with_capacity(memberships.len());
-    for membership in &memberships {
-        let membership = membership.as_object()?;
-        normalized_memberships.push(json!({
-            "teamId": trimmed_length_between(membership.get("teamId"), 1, 255)?,
-            "userId": trimmed_length_between(membership.get("userId"), 1, 255)?,
-        }));
-    }
-
-    Some(json!({ "datos": {
-        "usuarios": normalized_users,
-        "equipos": normalized_teams,
-        "teamMemberships": normalized_memberships,
-    }}))
-}
-
-fn sha256_hex(input: &[u8]) -> String {
+pub(crate) fn sha256_hex(input: &[u8]) -> String {
     Sha256::digest(input).iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn display_name(user: &Value) -> String {
-    let parts = ["firstName", "surName"]
-        .iter()
-        .filter_map(|field| user[*field].as_str())
-        .filter(|part| !part.trim().is_empty())
-        .collect::<Vec<_>>();
-    let name = parts.join(" ").trim().to_owned();
-    if !name.is_empty() {
-        return name;
-    }
-    match user["userName"].as_str().map(str::trim) {
-        Some(user_name) if !user_name.is_empty() => user_name.to_owned(),
-        _ => user["displayId"].as_str().unwrap_or_default().to_owned(),
-    }
-}
-
-fn prefer_non_blank(current: Option<&str>, incoming: Option<&str>) -> Option<String> {
-    match (current, incoming) {
-        (Some(current), _) if !current.trim().is_empty() => Some(current.to_owned()),
-        (_, Some(incoming)) if !incoming.trim().is_empty() => Some(incoming.to_owned()),
-        _ => None,
-    }
-}
-
-/// Converts the external pager export into a beepers dataset. Only users with
-/// text enabled become imported beepers; users sharing a device number merge.
-pub fn convert_imessage_export(source: &Value) -> Result<Value, String> {
-    let data = &source["datos"];
-    let all_users = data["usuarios"].as_array().map_or(&[][..], Vec::as_slice);
-    let teams = data["equipos"].as_array().map_or(&[][..], Vec::as_slice);
-    let memberships = data["teamMemberships"].as_array().map_or(&[][..], Vec::as_slice);
-
-    let mut source_ids = HashSet::new();
-    for user in all_users {
-        if !source_ids.insert(user["id"].as_str().unwrap_or_default()) {
-            return Err("El export de buscas contiene IDs de usuario duplicados.".to_owned());
-        }
-    }
-    let team_ids = teams.iter().filter_map(|team| team["id"].as_str()).collect::<HashSet<_>>();
-    let mut seen_memberships = HashSet::new();
-    for membership in memberships {
-        let (team_id, user_id) = (membership["teamId"].as_str().unwrap_or_default(), membership["userId"].as_str().unwrap_or_default());
-        if !source_ids.contains(user_id) {
-            return Err("El export de buscas contiene una membresía de equipo para un usuario desconocido.".to_owned());
-        }
-        if !team_ids.contains(team_id) {
-            return Err("Team memberships must reference existing teams and beepers.".to_owned());
-        }
-        if !seen_memberships.insert((team_id, user_id)) {
-            return Err("Team memberships must be unique.".to_owned());
-        }
-    }
-
-    let mut imported: Vec<Map<String, Value>> = Vec::new();
-    let mut index_by_device: HashMap<String, usize> = HashMap::new();
-    let mut imported_id_by_source: HashMap<&str, String> = HashMap::new();
-    let mut used_ids = HashSet::new();
-
-    for (index, user) in all_users.iter().filter(|user| user["textEnabled"] == Value::Bool(true)).enumerate() {
-        let source_id = user["id"].as_str().unwrap_or_default();
-        let device_number = user["displayId"].as_str().unwrap_or_default().trim().to_owned();
-        if let Some(&existing_index) = index_by_device.get(&device_number.to_lowercase()) {
-            let current = &mut imported[existing_index];
-            let name = prefer_non_blank(current.get("name").and_then(Value::as_str), Some(&display_name(user)));
-            let category = prefer_non_blank(current.get("category").and_then(Value::as_str), user["position"].as_str());
-            current.insert("name".to_owned(), name.map_or(Value::Null, Value::String));
-            match category {
-                Some(category) => current.insert("category".to_owned(), Value::String(category)),
-                None => current.remove("category"),
-            };
-            imported_id_by_source.insert(source_id, current["id"].as_str().unwrap_or_default().to_owned());
-            continue;
-        }
-
-        let fingerprint = sha256_hex(source_id.as_bytes());
-        let id = format!("ibsc_{}", &fingerprint[..8]);
-        if !used_ids.insert(id.clone()) {
-            return Err("El export de buscas contiene IDs que no se pueden importar de forma única.".to_owned());
-        }
-        imported_id_by_source.insert(source_id, id.clone());
-        index_by_device.insert(device_number.to_lowercase(), imported.len());
-        let mut record = Map::new();
-        record.insert("id".to_owned(), Value::String(id));
-        record.insert("deviceNumber".to_owned(), Value::String(device_number));
-        record.insert("department".to_owned(), user["department"].clone());
-        record.insert("name".to_owned(), Value::String(display_name(user)));
-        if let Some(position) = user["position"].as_str().map(str::trim).filter(|position| !position.is_empty()) {
-            record.insert("category".to_owned(), Value::String(position.to_owned()));
-        }
-        record.insert("sourceSheet".to_owned(), Value::String("iMessage".to_owned()));
-        record.insert("sourceRow".to_owned(), Value::from(index + 1));
-        record.insert("sourceFingerprint".to_owned(), Value::String(fingerprint));
-        record.insert("sourceId".to_owned(), Value::String(source_id.to_owned()));
-        imported.push(record);
-    }
-
-    let mut team_memberships = Vec::new();
-    let mut seen_pairs = HashSet::new();
-    for membership in memberships {
-        let user_id = membership["userId"].as_str().unwrap_or_default();
-        let team_id = membership["teamId"].as_str().unwrap_or_default();
-        if let Some(beeper_id) = imported_id_by_source.get(user_id) {
-            if seen_pairs.insert((team_id.to_owned(), beeper_id.clone())) {
-                team_memberships.push(json!({ "teamId": team_id, "beeperId": beeper_id }));
-            }
-        }
-    }
-
-    beepers::validated_dataset(&json!({
-        "version": "1.0.0",
-        "records": [],
-        "importedRecords": imported,
-        "teams": teams.iter().map(|team| json!({
-            "id": team["id"], "name": team["name"], "displayId": team["displayId"],
-        })).collect::<Vec<_>>(),
-        "teamMemberships": team_memberships,
-    }))
-    .map_err(|_| INVALID_STRUCTURE.to_owned())
-}
-
-fn digits(value: &str) -> String {
-    value.chars().filter(char::is_ascii_digit).collect()
 }
 
 fn text_field(value: &Value, field: &str) -> String {
@@ -332,7 +163,7 @@ fn merge_duplicate_phone(existing: &mut Map<String, Value>, phone: &Map<String, 
     let sources = [existing.get("externalNumbers"), phone.get("externalNumbers")];
     for entry in sources.iter().filter_map(|entry| entry.and_then(Value::as_array)).flatten() {
         let number = text_field(entry, "number");
-        let normalized = digits(&number);
+        let normalized = crate::normalized_phone(&number);
         let key = if normalized.is_empty() { number.trim().to_lowercase() } else { normalized };
         let flag = |value: &Value, field: &str| value[field].as_bool().unwrap_or(false);
         match external.iter_mut().find(|(existing_key, _)| *existing_key == key) {
@@ -393,12 +224,12 @@ pub fn deduplicate_phone_methods(dataset: &Value) -> Value {
         let mut deduped: Vec<Value> = Vec::new();
         let mut index_by_key: HashMap<String, usize> = HashMap::new();
         for phone in phones.drain(..) {
-            let number = digits(phone["number"].as_str().unwrap_or_default());
+            let number = crate::normalized_phone(phone["number"].as_str().unwrap_or_default());
             if number.is_empty() {
                 deduped.push(phone);
                 continue;
             }
-            let key = format!("{number}|{}", digits(phone["extension"].as_str().unwrap_or_default()));
+            let key = format!("{number}|{}", crate::normalized_phone(phone["extension"].as_str().unwrap_or_default()));
             match index_by_key.get(&key) {
                 None => {
                     index_by_key.insert(key, deduped.len());
@@ -431,20 +262,32 @@ fn source_name(path: &Path) -> String {
     path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
+/// Reads the file the user picked. Like the Electron flow it follows symlinks
+/// (the user chose this path), but it still requires a regular file within the size limit.
 fn read_source(path: &Path) -> Result<Vec<u8>, String> {
-    read_file_up_to(path, MAX_JSON_FILE_SIZE_BYTES).map_err(|error| match error.kind() {
-        io::ErrorKind::FileTooLarge => TOO_LARGE.to_owned(),
-        _ => SOURCE_ACCESS.to_owned(),
-    })
+    let access = |_: io::Error| SOURCE_ACCESS.to_owned();
+    // Checked before opening so a FIFO or device cannot block the open.
+    if !fs::metadata(path).map_err(access)?.is_file() {
+        return Err(SOURCE_ACCESS.to_owned());
+    }
+    let file = File::open(path).map_err(access)?;
+    if !file.metadata().map_err(access)?.is_file() {
+        return Err(SOURCE_ACCESS.to_owned());
+    }
+    let mut contents = Vec::new();
+    file.take(MAX_JSON_FILE_SIZE_BYTES as u64 + 1).read_to_end(&mut contents).map_err(access)?;
+    if contents.len() > MAX_JSON_FILE_SIZE_BYTES {
+        return Err(too_large());
+    }
+    Ok(contents)
 }
 
+/// A staleness guard that tells one preview from the next. It is not a secret:
+/// the renderer can already call every import command.
 fn new_token() -> String {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
     let sequence = TOKEN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let mut hasher = RandomState::new().build_hasher();
-    hasher.write_u128(nanos);
-    hasher.write_u64(sequence);
-    sha256_hex(format!("{nanos}-{sequence}-{}-{}", std::process::id(), hasher.finish()).as_bytes())[..32].to_owned()
+    sha256_hex(format!("{nanos}-{sequence}-{}", std::process::id()).as_bytes())[..32].to_owned()
 }
 
 fn preview_value(parsed: &ParsedJson, token: &str, file_name: &str, paths: &ManagedPaths) -> Value {
@@ -487,6 +330,16 @@ fn preview_value(parsed: &ParsedJson, token: &str, file_name: &str, paths: &Mana
         JsonKind::Settings => {}
     }
     preview
+}
+
+/// Previews a picked file by extension. Only JSON is importable until the CSV
+/// and spreadsheet flows are ported; any other extension is reported back.
+pub fn preview_selected_file(paths: &ManagedPaths, pending: &PendingJsonImports, source_path: &Path) -> Result<Value, String> {
+    let extension = source_path.extension().map(|extension| extension.to_string_lossy().to_lowercase()).unwrap_or_default();
+    match extension.as_str() {
+        "json" => preview_json_file(paths, pending, source_path),
+        _ => Ok(json!({ "kind": "unsupported-extension", "extension": extension })),
+    }
 }
 
 /// Parses and validates a picked JSON file and holds it until it is confirmed or cancelled.
@@ -563,7 +416,7 @@ pub fn apply_parsed_json(
 
 fn record_import(paths: &ManagedPaths, settings: &Value, audit_log: &Mutex<AuditLog>, records_affected: usize, file_name: &str) -> Result<Value, String> {
     let now = backups::format_rfc3339(SystemTime::now());
-    crate::append_audit_nonblocking(audit_log, paths, settings, "dataset-replace", records_affected, Some(file_name));
+    crate::append_audit_at(audit_log, paths, settings, "dataset-replace", records_affected, Some(file_name), &now);
     let mut updated = settings.clone();
     updated["lastImportedAt"] = Value::String(now);
     contacts_settings::write_settings(&paths.settings_file_path, &updated).map_err(|error| error.to_string())?;
@@ -575,8 +428,9 @@ fn apply_contacts(paths: &ManagedPaths, contacts: &Value, file_name: &str, audit
     let settings = contacts_settings::read_managed_settings(paths).map_err(|error| error.to_string())?;
     backups::create_backup(paths).map_err(|error| error.to_string())?;
     crate::write_configured_contacts(paths, &contacts)?;
-    let settings = record_import(paths, &settings, audit_log, count_of(&contacts, "records"), file_name)?;
-    let result = crate::import_result_value(contacts, &settings)?;
+    let stored = contacts_settings::read_configured_contacts(paths).map_err(|error| error.to_string())?;
+    let settings = record_import(paths, &settings, audit_log, count_of(&stored, "records"), file_name)?;
+    let result = crate::import_result_value(stored, &settings)?;
     Ok(json!({ "kind": "contacts-import", "result": result }))
 }
 
@@ -624,8 +478,9 @@ fn apply_combined(paths: &ManagedPaths, envelope: &Value, file_name: &str, audit
         });
     }
 
-    let settings = record_import(paths, &settings, audit_log, count_of(&contacts, "records"), file_name)?;
-    let mut result = crate::import_result_value(contacts, &settings)?;
+    let stored = contacts_settings::read_configured_contacts(paths).map_err(|error| error.to_string())?;
+    let settings = record_import(paths, &settings, audit_log, count_of(&stored, "records"), file_name)?;
+    let mut result = crate::import_result_value(stored, &settings)?;
     result["beeperRecordCount"] = count_of(&beepers_dataset, "records").into();
     result["importedBeeperRecordCount"] = count_of(&beepers_dataset, "importedRecords").into();
     Ok(json!({ "kind": "combined-import", "result": result }))
@@ -771,9 +626,9 @@ mod tests {
     fn rejects_unknown_malformed_oversized_and_deeply_nested_files() {
         assert_eq!(kind_of(&json!({ "hello": "world" })), Err(INVALID_STRUCTURE.to_owned()));
         assert_eq!(parse_json_import(b"{ nope").unwrap_err(), INVALID_JSON);
-        assert_eq!(parse_json_import(&vec![b' '; MAX_JSON_FILE_SIZE_BYTES + 1]).unwrap_err(), TOO_LARGE);
+        assert_eq!(parse_json_import(&vec![b' '; MAX_JSON_FILE_SIZE_BYTES + 1]).unwrap_err(), too_large());
         let nested = format!("{}1{}", "[".repeat(25), "]".repeat(25));
-        assert_eq!(parse_json_import(nested.as_bytes()).unwrap_err(), TOO_DEEP);
+        assert_eq!(parse_json_import(nested.as_bytes()).unwrap_err(), too_deep());
     }
 
     #[test]
@@ -941,48 +796,6 @@ mod tests {
         assert_eq!(result, json!({ "kind": "beepers-import", "recordCount": 1, "importedRecordCount": 0 }));
         assert_eq!(beepers::read_dataset(&workspace.paths).unwrap()["records"].as_array().unwrap().len(), 1);
         assert_eq!(workspace.backups_with_prefix(BEEPERS_BACKUP_PREFIX), 1);
-    }
-
-    #[test]
-    fn converts_the_imessage_export_into_stable_imported_beepers() {
-        let converted = convert_imessage_export(&validated_imessage(&imessage_export()).unwrap()).unwrap();
-        let again = convert_imessage_export(&validated_imessage(&imessage_export()).unwrap()).unwrap();
-
-        let imported = converted["importedRecords"].as_array().unwrap();
-        assert_eq!(imported.len(), 1);
-        assert_eq!(imported[0]["deviceNumber"], "7001");
-        assert_eq!(imported[0]["department"], "RAYOS");
-        assert_eq!(imported[0]["name"], "Ana Díaz");
-        assert_eq!(imported[0]["category"], "TÉCNICA");
-        assert_eq!(imported[0]["sourceId"], "user-1");
-        assert!(imported[0].get("extra").is_none());
-        assert_eq!(imported[0]["id"], again["importedRecords"][0]["id"]);
-        assert_eq!(converted["teams"], json!([{ "id": "team-1", "displayId": "9001", "name": "Equipo UCI" }]));
-        assert_eq!(converted["teamMemberships"], json!([{ "teamId": "team-1", "beeperId": imported[0]["id"] }]));
-    }
-
-    #[test]
-    fn merges_imessage_users_sharing_a_device_number() {
-        let export = json!({ "datos": { "usuarios": [
-            { "id": "a", "displayId": "7001", "department": "Rayos", "textEnabled": true },
-            { "id": "b", "displayId": " 7001 ", "department": "Rayos", "firstName": "Luis", "position": "Jefe", "textEnabled": true }
-        ], "equipos": [] }});
-
-        let converted = convert_imessage_export(&validated_imessage(&export).unwrap()).unwrap();
-
-        assert_eq!(converted["importedRecords"].as_array().unwrap().len(), 1);
-        assert_eq!(converted["importedRecords"][0]["name"], "7001");
-        assert_eq!(converted["importedRecords"][0]["category"], "JEFE");
-    }
-
-    #[test]
-    fn rejects_imessage_memberships_for_unknown_users_or_teams() {
-        let mut export = imessage_export();
-        export["datos"]["teamMemberships"] = json!([{ "teamId": "team-1", "userId": "ghost" }]);
-        assert!(convert_imessage_export(&validated_imessage(&export).unwrap()).unwrap_err().contains("usuario desconocido"));
-
-        export["datos"]["teamMemberships"] = json!([{ "teamId": "ghost", "userId": "user-1" }]);
-        assert!(convert_imessage_export(&validated_imessage(&export).unwrap()).is_err());
     }
 
     #[test]

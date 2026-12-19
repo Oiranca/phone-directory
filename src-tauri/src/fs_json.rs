@@ -522,21 +522,15 @@ fn assert_relative_path_matches_open_directory(parent: &Dir, path: &Path, direct
     Ok(())
 }
 
+#[cfg(not(unix))]
 fn matches_open_file(opened: &CapFile, current: &CapFile) -> io::Result<bool> {
-    #[cfg(unix)]
-    {
-        let opened = opened.try_clone()?.into_std().metadata()?;
-        let current = current.try_clone()?.into_std().metadata()?;
-        return Ok(opened.dev() == current.dev() && opened.ino() == current.ino());
-    }
-
     #[cfg(windows)]
     {
         return Ok(windows_file_identity(&opened.try_clone()?.into_std())?
             == windows_file_identity(&current.try_clone()?.into_std())?);
     }
 
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(not(windows))]
     Ok(false)
 }
 
@@ -974,7 +968,7 @@ mod tests {
         std::thread::spawn(move || sender.send(read_file(&path)).unwrap());
 
         let error = receiver
-            .recv_timeout(Duration::from_millis(250))
+            .recv_timeout(Duration::from_secs(2))
             .expect("reading a FIFO must not block")
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Unsupported);

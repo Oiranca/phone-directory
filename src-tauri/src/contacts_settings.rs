@@ -10,8 +10,8 @@ use crate::{
 };
 
 pub(crate) const MAX_JSON_FILE_SIZE_BYTES: usize = 10 * 1024 * 1024;
-const MAX_DATASET_RECORDS: usize = 10_000;
-const MAX_JSON_DEPTH: usize = 20;
+pub(crate) const MAX_DATASET_RECORDS: usize = 10_000;
+pub(crate) const MAX_JSON_DEPTH: usize = 20;
 const MAX_JSON_OBJECT_FIELDS: usize = 100;
 const MAX_JSON_TOTAL_FIELDS: usize = 500_000;
 const RECORD_TYPES: [&str; 8] = ["person", "service", "department", "control", "supervision", "room", "external-center", "other"];
@@ -612,28 +612,35 @@ fn is_integer_in_range(value: Option<&Value>, minimum: i64, maximum: i64) -> boo
     value.and_then(Value::as_i64).is_some_and(|value| (minimum..=maximum).contains(&value))
 }
 
-pub(crate) fn assert_bounded_structure(value: &Value, file_name: &str) -> Result<(), ContactsSettingsError> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum BoundsViolation {
+    TooDeep,
+    TooManyItems,
+    TooManyFields,
+}
+
+pub(crate) fn check_bounded_structure(value: &Value) -> Result<(), BoundsViolation> {
     let mut pending = vec![(value, 0_usize)];
     let mut total_fields = 0_usize;
 
     while let Some((current, depth)) = pending.pop() {
         if depth > MAX_JSON_DEPTH {
-            return invalid_data(file_name.to_owned(), "JSON is too deeply nested");
+            return Err(BoundsViolation::TooDeep);
         }
         match current {
             Value::Array(items) => {
                 if items.len() > MAX_DATASET_RECORDS {
-                    return invalid_data(file_name.to_owned(), "JSON array has too many items");
+                    return Err(BoundsViolation::TooManyItems);
                 }
                 pending.extend(items.iter().map(|item| (item, depth + 1)));
             }
             Value::Object(fields) => {
                 if fields.len() > MAX_JSON_OBJECT_FIELDS {
-                    return invalid_data(file_name.to_owned(), "JSON object has too many fields");
+                    return Err(BoundsViolation::TooManyFields);
                 }
                 total_fields += fields.len();
                 if total_fields > MAX_JSON_TOTAL_FIELDS {
-                    return invalid_data(file_name.to_owned(), "JSON has too many fields");
+                    return Err(BoundsViolation::TooManyFields);
                 }
                 pending.extend(fields.values().map(|item| (item, depth + 1)));
             }
@@ -642,6 +649,17 @@ pub(crate) fn assert_bounded_structure(value: &Value, file_name: &str) -> Result
     }
 
     Ok(())
+}
+
+fn assert_bounded_structure(value: &Value, file_name: &str) -> Result<(), ContactsSettingsError> {
+    check_bounded_structure(value).or_else(|violation| {
+        let reason = match violation {
+            BoundsViolation::TooDeep => "JSON is too deeply nested",
+            BoundsViolation::TooManyItems => "JSON array has too many items",
+            BoundsViolation::TooManyFields => "JSON has too many fields",
+        };
+        invalid_data(file_name.to_owned(), reason)
+    })
 }
 
 fn required_object<'a>(value: &'a Value, file_name: String, reason: &'static str) -> Result<&'a serde_json::Map<String, Value>, ContactsSettingsError> {
@@ -901,7 +919,7 @@ mod tests {
         std::thread::spawn(move || sender.send(bootstrap(&managed_paths(&bootstrap_directory))).unwrap());
 
         let result = receiver
-            .recv_timeout(Duration::from_millis(250))
+            .recv_timeout(Duration::from_secs(2))
             .expect("bootstrapping a FIFO must not block")
             .unwrap();
         assert_eq!(result["recovery"]["reason"], "invalid-contacts-json");

@@ -12,6 +12,7 @@ mod audit_log;
 mod backups;
 #[allow(dead_code)]
 mod beepers;
+mod imessage_import;
 mod json_import;
 
 use std::{
@@ -423,7 +424,7 @@ fn normalized_name(value: &str) -> String {
     value.trim().nfkd().filter(|character| !is_combining_mark(*character)).flat_map(char::to_lowercase).filter(|character| character.is_alphanumeric()).collect()
 }
 
-fn normalized_phone(value: &str) -> String {
+pub(crate) fn normalized_phone(value: &str) -> String {
     value.chars().filter(char::is_ascii_digit).collect()
 }
 
@@ -623,17 +624,13 @@ async fn pick_and_import_dataset(
         .dialog()
         .file()
         .set_title("Importar directorio")
-        .add_filter("Archivos importables", &["json", "csv", "ods", "xls", "xlsx"])
+        .add_filter("Archivos importables", &["json"])
         .blocking_pick_file();
     let Some(selected) = selected else {
         return Ok(serde_json::json!({ "kind": "cancelled" }));
     };
     let source_path = selected.into_path().map_err(|_| "No se pudo acceder al archivo seleccionado.".to_owned())?;
-    let extension = source_path.extension().map(|extension| extension.to_string_lossy().to_lowercase()).unwrap_or_default();
-    match extension.as_str() {
-        "json" => json_import::preview_json_file(&current_managed_paths(&app)?, &pending, &source_path),
-        _ => Ok(serde_json::json!({ "kind": "unsupported-extension", "extension": extension })),
-    }
+    json_import::preview_selected_file(&current_managed_paths(&app)?, &pending, &source_path)
 }
 
 #[tauri::command]
@@ -936,9 +933,21 @@ fn append_audit_nonblocking(
     records_affected: usize,
     import_source: Option<&str>,
 ) {
+    append_audit_at(audit_log, paths, settings, action, records_affected, import_source, &backups::format_rfc3339(std::time::SystemTime::now()));
+}
+
+fn append_audit_at(
+    audit_log: &Mutex<audit_log::AuditLog>,
+    paths: &ManagedPaths,
+    settings: &serde_json::Value,
+    action: &str,
+    records_affected: usize,
+    import_source: Option<&str>,
+    timestamp: &str,
+) {
     let Ok(mut audit_log) = audit_log.lock() else { return; };
     let mut entry = serde_json::json!({
-        "timestamp": backups::format_rfc3339(std::time::SystemTime::now()),
+        "timestamp": timestamp,
         "editor": settings["editorName"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or("Editor local"),
         "action": action,
         "recordsAffected": records_affected,
