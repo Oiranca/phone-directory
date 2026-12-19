@@ -17,6 +17,7 @@ mod json_import;
 mod csv_reader;
 mod csv_import;
 mod import_rows;
+mod import_merge;
 
 use std::{
     fs,
