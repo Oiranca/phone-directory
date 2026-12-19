@@ -71,7 +71,8 @@ for — running them would misparse `Horario` values as fake phone numbers and,
 via cross-sheet merge-by-displayName, contaminate the real `Agenda` rows.
 
 This was confirmed against the real source file: parsing "Agenda" alone
-(pre-merge, per source row) yields exactly 670 rows / 23 confidential rows.
+(pre-merge, per source row) yields exactly 670 rows / 23 confidential rows
+(historical count: the app no longer stores a confidential flag).
 
 ## 1. Key Finding About the Source File
 
@@ -125,13 +126,14 @@ Recommended defaults:
 - `department`: leave empty unless clearly derivable
 - `service`: use `displayName` or extracted service context where useful
 
-Special note:
+Special note (historical, old behaviour: the hidden-phone flags were removed and
+are now ignored on import; keep such comments in `phoneXNotes`):
 
-Comments such as `NO DAR A LA CALLE` should map to:
+Comments such as `NO DAR A LA CALLE` used to map to:
 
 - `phoneXNoPatientSharing = true`
 
-Comments such as `DESPACHO MÉDICO` or internal-only operational text should map to:
+Comments such as `DESPACHO MÉDICO` or internal-only operational text used to map to:
 
 - `phoneXConfidential = true` when clearly sensitive
 - otherwise remain in `phoneXNotes`

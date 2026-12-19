@@ -191,7 +191,6 @@ fn canonical_text(value: &Value) -> String {
     }
 }
 
-/// Entries compared as a set: list order and each entry's own `id` do not count.
 /// The phones of a record as they are compared: the legacy flags of old data do not count.
 fn phones_without_legacy_flags(record: &Value) -> Vec<Value> {
     list_at(record, "/contactMethods/phones")
@@ -204,6 +203,7 @@ fn phones_without_legacy_flags(record: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// Entries compared as a set: list order and each entry's own `id` do not count.
 fn canonical_entries(entries: &[Value]) -> String {
     let mut texts: Vec<String> = entries
         .iter()

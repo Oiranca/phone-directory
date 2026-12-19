@@ -1258,6 +1258,12 @@ mod tests {
         let phones = read_contacts(&path).unwrap()["records"][0]["contactMethods"]["phones"].clone();
         assert_eq!(phones.as_array().unwrap().len(), 2);
         assert!(phones[0].get("confidential").is_none());
+        // The store only tolerates the legacy fields: it neither strips nor rewrites them.
+        // Dropping them is the job of the renderer and of imports.
+        assert_eq!(phones[1]["confidential"], true);
+        assert_eq!(phones[1]["externalNumbers"].as_array().unwrap().len(), 2);
+        assert_eq!(phones[1]["externalNumbers"][0]["confidential"], true);
+        assert!(phones[1]["externalNumbers"][1].get("confidential").is_none());
         fs::remove_dir_all(directory).unwrap();
     }
 

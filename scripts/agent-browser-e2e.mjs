@@ -1243,7 +1243,7 @@ try {
     return { card, phone, detail, page: document.body.innerText };
   })()`));
   const occurrences = (text, value) => text.split(value).length - 1;
-  const hiddenPhoneText = /Confidencial|No facilitar|No pacientes|Ver teléfono|Número corto|Corto:/;
+  const hiddenPhoneText = /confidencial|no facilitar|no pacientes|ver teléfono|\bcorto\b/i;
   if (!visibility.card.includes("80099") || !visibility.phone.includes("80099") ||
     hiddenPhoneText.test(visibility.page) ||
     occurrences(visibility.card, "4411") !== 1 || occurrences(visibility.detail, "4411") !== 1) {
