@@ -224,8 +224,11 @@ describe("DirectoryPage", () => {
 
     expect(screen.queryByText("C.L. significa Consultorio Local.")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Buscar")).toHaveClass("h-12");
-    expect(screen.getByLabelText("Centro de salud")).toHaveClass("h-12");
-    expect(await screen.findByLabelText("Centro de salud")).toHaveTextContent("Mogán Playa, C.L.");
+    expect(screen.getByLabelText("Consultorio local")).toHaveClass("h-12");
+    expect(screen.queryByLabelText("Centro de salud")).not.toBeInTheDocument();
+    const clinicFilter = await screen.findByLabelText("Consultorio local");
+    expect(clinicFilter).toHaveTextContent("Todos los consultorios");
+    expect(clinicFilter).toHaveTextContent("Mogán Playa, C.L.");
     expect(await screen.findAllByText("Mogán Playa, C.L. - Administración")).not.toHaveLength(0);
     expect(screen.queryByText("Agaete - Información")).not.toBeInTheDocument();
   });

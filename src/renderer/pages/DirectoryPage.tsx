@@ -138,6 +138,11 @@ const BOUNDED_CONTENT_MAX_HEIGHT = `calc(100vh - var(${APP_HEADER_HEIGHT_CSS_VAR
 // Fuse.js search key — see search.service.ts). These are plain shortcuts
 // that set the SAME `query` state the free-text search input controls; no
 // new filter mechanism is introduced. Order matches the source ODS sheets.
+const CENTER_FILTER_WORDING = {
+  "health-centers": { label: "Centro de salud", allOption: "Todos los centros" },
+  "local-clinics": { label: "Consultorio local", allOption: "Todos los consultorios" }
+} as const;
+
 const BOOK_SHORTCUTS = [
   "Sindicatos",
   "UMI",
@@ -419,7 +424,7 @@ export const DirectoryPage = () => {
           {(centerDestination.id === "health-centers" || centerDestination.id === "local-clinics") && (
               <div className="md:w-72">
                 <label htmlFor="health-center-filter" className="mb-2 block text-sm font-semibold text-slate-700">
-                  Centro de salud
+                  {CENTER_FILTER_WORDING[centerDestination.id].label}
                 </label>
                 <select
                   id="health-center-filter"
@@ -427,7 +432,7 @@ export const DirectoryPage = () => {
                   onChange={(event) => setSelectedHealthCenter(event.target.value)}
                   className="focus-ring h-12 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 text-sm text-slate-700"
                 >
-                  <option value="">Todos los centros</option>
+                  <option value="">{CENTER_FILTER_WORDING[centerDestination.id].allOption}</option>
                   {healthCenterNames.map((name) => <option key={name} value={name}>{name}</option>)}
                 </select>
               </div>
