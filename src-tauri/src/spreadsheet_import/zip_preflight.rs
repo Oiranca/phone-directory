@@ -1,7 +1,7 @@
 //! Validates the ZIP container of an XLSX or ODS file before any parser sees it.
 //!
 //! The container must be one unambiguous archive: it starts at byte 0, ends in
-//! the single end record that closes the file, and names no entry twice. The
+//! the end record that closes the file with nothing hidden after it, and names no entry twice. The
 //! declared sizes are checked against the import limits, then every entry is
 //! inflated once under its declared size. The importer parses the validated
 //! entries, not the original bytes (`rebuild_stored_zip`), so a reader that
@@ -101,9 +101,11 @@ pub fn is_zip(bytes: &[u8]) -> bool {
     bytes.starts_with(&LOCAL_FILE_HEADER.to_le_bytes()) || find_end_of_central_directory(bytes).is_some()
 }
 
-/// Two end records mean two archives could be read from one file.
-fn has_one_end_record(bytes: &[u8]) -> bool {
-    bytes.windows(4).filter(|window| *window == END_OF_CENTRAL_DIRECTORY.to_le_bytes()).count() == 1
+/// A second end record in the closing record's comment is what a reader
+/// scanning backwards from the end would take instead of the real one. The same
+/// bytes inside entry data say nothing: the directory decides where entries are.
+fn comment_hides_end_record(bytes: &[u8], end_offset: usize) -> bool {
+    bytes[end_offset + 4..].windows(4).any(|window| window == END_OF_CENTRAL_DIRECTORY.to_le_bytes())
 }
 
 fn file_name_at(bytes: &[u8], start: usize, end: usize) -> String {
@@ -183,7 +185,7 @@ fn check_local_header(bytes: &[u8], entry: &mut ZipEntry, boundary: i64) -> Resu
 /// Reads the central directory and checks every local header against it.
 fn read_central_directory(bytes: &[u8]) -> Result<Vec<ZipEntry>, String> {
     let invalid_directory = || INVALID_DIRECTORY.to_owned();
-    let end_offset = find_end_of_central_directory(bytes).filter(|_| has_one_end_record(bytes)).ok_or_else(|| INVALID_ZIP.to_owned())?;
+    let end_offset = find_end_of_central_directory(bytes).filter(|offset| !comment_hides_end_record(bytes, *offset)).ok_or_else(|| INVALID_ZIP.to_owned())?;
     let entry_count = match u16_at(bytes, end_offset + 10)? {
         0xffff => return Err(READ_ERROR.to_owned()),
         count => usize::from(count),
@@ -234,6 +236,11 @@ fn read_central_directory(bytes: &[u8]) -> Result<Vec<ZipEntry>, String> {
     let mut names = HashSet::new();
     if !entries.iter().all(|entry| names.insert(entry.file_name.as_str())) {
         return Err(DUPLICATE_ENTRY.to_owned());
+    }
+
+    // `rebuild_stored_zip` writes the lossily decoded name behind a 16-bit length.
+    if entries.iter().any(|entry| entry.file_name.len() > usize::from(u16::MAX)) {
+        return Err(invalid_directory());
     }
 
     let mut by_local_offset: Vec<usize> = (0..entries.len()).collect();
@@ -656,10 +663,44 @@ mod tests {
     #[test]
     fn rejects_a_second_end_record_hidden_in_the_comment() {
         let mut comment = END_OF_CENTRAL_DIRECTORY.to_le_bytes().to_vec();
-        comment.extend([0u8; 18]);
+        // Too short to be a record of its own, so it cannot be mistaken for the closing one.
+        comment.extend([0u8; 6]);
         let archive = with_comment(build_zip(&[sheet(b"<worksheet/>")]), comment.len() as u16, &comment);
 
         assert_eq!(check_zip_structure(&archive), Err(INVALID_ZIP.to_owned()));
+    }
+
+    #[test]
+    fn accepts_stored_content_that_happens_to_hold_the_end_record_signature() {
+        let content = [b"before ".as_slice(), &END_OF_CENTRAL_DIRECTORY.to_le_bytes(), b" after"].concat();
+        let archive = build_zip(&[EntrySpec { deflate: false, ..EntrySpec::deflated("mimetype", &content) }]);
+
+        assert!(check_zip_structure(&archive).is_ok());
+    }
+
+    /// An archive holding one entry whose name is `length` bytes of 0xFF: invalid
+    /// UTF-8, so each byte reads back as a three-byte replacement character.
+    fn archive_with_invalid_name_of(length: usize) -> Vec<u8> {
+        let placeholder: &'static str = Box::leak("a".repeat(length).into_boxed_str());
+        let mut archive = build_zip(&[EntrySpec { deflate: false, ..EntrySpec::deflated(placeholder, b"x") }]);
+        let name = placeholder.as_bytes();
+        let mut start = 0;
+        while let Some(found) = archive[start..].windows(length).position(|window| window == name) {
+            archive[start + found..start + found + length].fill(0xff);
+            start += found + length;
+        }
+        archive
+    }
+
+    #[test]
+    fn accepts_a_name_whose_rebuilt_length_fits_the_header_field() {
+        // 21 845 invalid bytes read as 65 535 bytes of replacement characters.
+        assert!(check_zip_structure(&archive_with_invalid_name_of(21_845)).is_ok());
+    }
+
+    #[test]
+    fn rejects_a_name_whose_rebuilt_length_would_wrap_the_header_field() {
+        assert_eq!(check_zip_structure(&archive_with_invalid_name_of(21_846)), Err(INVALID_DIRECTORY.to_owned()));
     }
 
     #[test]
