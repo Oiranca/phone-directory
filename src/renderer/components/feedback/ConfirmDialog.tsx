@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef } from 'react';
+import { useBackdropClose } from '../../hooks/useBackdropClose';
 
 interface ConfirmDialogProps {
   isOpen: boolean;
@@ -47,6 +48,10 @@ export function ConfirmDialog({
   const busyStatusRef = useRef<HTMLParagraphElement>(null);
   const titleId = useId();
   const messageId = useId();
+  // A busy dialog (cancel disabled) ignores the backdrop, like Escape.
+  const backdropClose = useBackdropClose(() => {
+    if (!cancelDisabled) onCancel();
+  });
 
   // Keeps a reference to the dialog node even after React removes it from the
   // tree (which happens the same render that `isOpen` flips to false), so the
@@ -123,6 +128,7 @@ export function ConfirmDialog({
   return (
     <dialog
       ref={setDialogRef}
+      {...backdropClose}
       onCancel={(event) => {
         event.preventDefault();
         if (!cancelDisabled) onCancel();

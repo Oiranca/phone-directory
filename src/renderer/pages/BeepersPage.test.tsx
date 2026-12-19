@@ -1156,6 +1156,52 @@ describe("BeepersPage", () => {
     expect(screen.queryByLabelText(/Nombre del equipo/i)).not.toBeInTheDocument();
   });
 
+  it("shows a team without linked buscas as just its name and number", async () => {
+    setupWindowApi({
+      listBeeperTeams: vi.fn().mockResolvedValue(mockTeams),
+      listBeeperTeamMemberships: vi.fn().mockResolvedValue([])
+    });
+    renderPage();
+    await screen.findByText("B-001");
+    fireEvent.click(screen.getByRole("button", { name: "Equipos" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("UCI")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Sin buscas asignados.")).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("list", { name: "Buscas de UCI" })).not.toBeInTheDocument();
+  });
+
+  describe("teams dialog backdrop", () => {
+    const openTeamsDialog = async () => {
+      setupWindowApi({ listBeeperTeams: vi.fn().mockResolvedValue(mockTeams) });
+      renderPage();
+      await screen.findByText("B-001");
+      fireEvent.click(screen.getByRole("button", { name: "Equipos" }));
+      const dialog = screen.getByRole("dialog");
+      dialog.getBoundingClientRect = () => ({ left: 100, right: 500, top: 100, bottom: 400, width: 400, height: 300, x: 100, y: 100, toJSON: () => ({}) });
+      return dialog;
+    };
+
+    it("closes when the backdrop is clicked", async () => {
+      const dialog = await openTeamsDialog();
+
+      fireEvent.mouseDown(dialog, { clientX: 10, clientY: 10 });
+      fireEvent.click(dialog, { clientX: 10, clientY: 10 });
+
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("stays open when the dialog content is clicked", async () => {
+      const dialog = await openTeamsDialog();
+
+      const title = within(dialog).getByRole("heading", { name: "Equipos" });
+      fireEvent.mouseDown(title, { clientX: 10, clientY: 10 });
+      fireEvent.click(title, { clientX: 10, clientY: 10 });
+
+      expect(screen.getByRole("dialog")).toBeVisible();
+    });
+  });
+
   it("lists only each team's linked buscas", async () => {
     const otherTeam = { id: "team_quirófano", name: "Quirófano", displayId: "9010" };
     setupWindowApi({

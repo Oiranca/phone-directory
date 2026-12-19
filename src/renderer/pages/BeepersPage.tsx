@@ -8,6 +8,7 @@ import { StatePanel } from "../components/feedback/StatePanel";
 import { StatusBanner } from "../components/feedback/StatusBanner";
 import { useToast } from "../components/feedback/ToastRegion";
 import { SelectField } from "../components/inputs/SelectField";
+import { useBackdropClose } from "../hooks/useBackdropClose";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { toCompactToastMessage } from "../utils/toastMessage";
 
@@ -165,6 +166,7 @@ export const BeepersPage = () => {
   const teamNameRef = useRef<HTMLInputElement>(null);
   const teamDialogRef = useRef<HTMLDialogElement>(null);
   const teamDialogTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const teamDialogBackdropClose = useBackdropClose(() => setIsTeamDialogOpen(false));
   const deferredQuery = useDeferredValue(query);
 
   const reloadTeamMembers = async () => {
@@ -662,6 +664,7 @@ export const BeepersPage = () => {
         <dialog
           ref={teamDialogRef}
           hidden={!isTeamDialogOpen}
+          {...teamDialogBackdropClose}
           aria-labelledby="team-dialog-title"
           onCancel={(event) => {
             event.preventDefault();
@@ -701,7 +704,7 @@ export const BeepersPage = () => {
                     <span className="min-w-0 flex-1 font-semibold [overflow-wrap:anywhere]">{team.name}</span>
                     <span className="min-w-0 [overflow-wrap:anywhere]"><span className="sr-only">Número del equipo: </span>{team.displayId}</span>
                   </div>
-                  {!teamMembershipsError && !isLoadingTeamMemberships && (
+                  {!teamMembershipsError && !isLoadingTeamMemberships && members.length > 0 && (
                     <ul role="list" aria-label={`Buscas de ${team.name}`} className="mt-3 grid gap-2 border-t border-slate-200 pt-3">
                         {members.map((record) => (
                           <li key={record.id} className="flex flex-wrap items-center justify-between gap-2">
@@ -709,7 +712,6 @@ export const BeepersPage = () => {
                             <span className="min-w-0 font-semibold [overflow-wrap:anywhere]">{record.deviceNumber}</span>
                           </li>
                         ))}
-                        {members.length === 0 && <li className="text-slate-600">Sin buscas asignados.</li>}
                     </ul>
                   )}
                 </li>
