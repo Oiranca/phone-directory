@@ -65,6 +65,11 @@ impl CellBudget {
         if self.used > MAX_CELLS as u64 { Err(too_many_cells()) } else { Ok(()) }
     }
 
+    /// Whether `bytes` more of cell text would still fit, without counting them.
+    pub fn check_text_fits(&self, bytes: u64) -> Result<(), String> {
+        if self.used_text_bytes.saturating_add(bytes) > self.max_text_bytes { Err(too_much_text()) } else { Ok(()) }
+    }
+
     /// Counts `bytes` of cell text, once for every cell that will hold them.
     pub fn spend_text(&mut self, bytes: u64) -> Result<(), String> {
         self.used_text_bytes = self.used_text_bytes.saturating_add(bytes);

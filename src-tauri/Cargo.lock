@@ -1501,6 +1501,7 @@ version = "0.6.0"
 dependencies = [
  "calamine",
  "cap-std",
+ "cfb 0.17.0",
  "flate2",
  "libc",
  "quick-xml 0.42.0",

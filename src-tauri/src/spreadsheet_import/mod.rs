@@ -17,6 +17,7 @@ mod row;
 mod service;
 mod text;
 mod workbook;
+mod xls_scan;
 mod zip_preflight;
 
 #[cfg(test)]

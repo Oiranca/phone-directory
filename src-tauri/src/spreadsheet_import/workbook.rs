@@ -13,6 +13,7 @@ use super::{
     grid::{bounding_box, sheet_rows, too_many_cells, Bounds, CellBudget, PositionedCell},
     ods::{read_ods_sheets, short_date},
     text::normalize_ascii,
+    xls_scan::check_xls_text,
     zip_preflight::{check_zip_structure, inflate_entries, is_zip, rebuild_stored_zip, too_many_sheets, READ_ERROR, UNSUPPORTED_FORMAT},
     MAX_CELLS, MAX_SHEETS,
 };
@@ -122,6 +123,9 @@ fn read_xlsx_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRo
 /// XLS loads every sheet on open, which cannot be interrupted; the reader itself
 /// enforces the cell limit, and laying the cells out checks the deadline.
 fn read_xls_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRows>, String> {
+    // calamine copies a shared string into every cell that shows it while
+    // opening, so the text is weighed before it is opened.
+    check_xls_text(bytes, budget)?;
     let mut options = XlsOptions::default();
     options.max_cells = MAX_CELLS;
     let mut workbook = Xls::new_with_options(Cursor::new(bytes), options).map_err(|error| match error {
@@ -199,6 +203,7 @@ mod tests {
     use super::*;
     use crate::spreadsheet_import::deadline::{timed_out, Deadline};
     use crate::spreadsheet_import::grid::too_much_text;
+    use crate::spreadsheet_import::xls_scan::test_support::{xls, XlsSheet};
     use crate::spreadsheet_import::tests::{contact_rows, contact_table, ods, xlsx, xlsx_repeating_shared_string};
 
     fn small_text_budget() -> CellBudget {
@@ -272,6 +277,15 @@ mod tests {
         let workbook = fs::read(path).expect("fixture exists");
 
         assert_eq!(read_xls_sheets(&workbook, &mut CellBudget::default()).map(|_| ()), Err(XLS_STARTS_AFTER_FIRST_COLUMN.to_owned()));
+    }
+
+    #[test]
+    fn an_xls_is_weighed_by_its_references_before_it_is_opened() {
+        // Opened, the cells hold 10 x 100 bytes; weighed by reference, 10 x 100 x 3.
+        let workbook = xls(&["a".repeat(100)], &[XlsSheet { name: "Listado", cells: (0..10).map(|row| (row, 0, 0)).collect() }]);
+
+        assert_eq!(read_xls_sheets(&workbook, &mut CellBudget::with_text_limit(2000)).map(|_| ()), Err(too_much_text()));
+        assert!(read_xls_sheets(&workbook, &mut CellBudget::with_text_limit(3000)).is_ok());
     }
 
     #[test]
