@@ -1,0 +1,755 @@
+//! Row-based contact imports: preview a picked file, hold its parsed rows
+//! behind a token, recount under the chosen conflict policies, and merge the
+//! rows into the stored contacts only on confirmation.
+//!
+//! The file format ends at `ParsedRows`. Everything after it — the pending
+//! slot, conflict detection, policy counts, backup, write and audit entry —
+//! is the same for every format that produces rows.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{Duration, Instant, SystemTime},
+};
+
+use serde_json::{json, Value};
+
+use crate::{
+    audit_log::AuditLog,
+    backups, beepers, contacts_settings, csv_import,
+    data_paths::ManagedPaths,
+    import_merge::{detect_conflicts, merge_imported_records, overwrite_all, parse_policy_selections, resolve_policies, MergeOutcome, PolicySelection},
+    import_rows::ParsedRows,
+    json_import::{self, new_token, read_source_up_to, sha256_hex, source_name, PendingJsonImports},
+};
+
+const PENDING_IMPORT_TTL: Duration = Duration::from_secs(5 * 60);
+const STALE_IMPORT: &str = "La importación CSV ya no es válida. Vuelve a seleccionar el archivo.";
+const SOURCE_CHANGED: &str = "El archivo seleccionado cambió después de la vista previa. Vuelve a seleccionarlo.";
+const NOTHING_TO_IMPORT: &str = "El archivo no contiene filas válidas para importar.";
+const IMPORT_APPLIED_NOT_RECORDED: &str = "La importación se aplicó, pero no se pudo registrar por completo. Recarga los datos para ver el resultado.";
+const STATE_UNAVAILABLE: &str = "pending import state is unavailable";
+
+struct PendingTabularImport {
+    token: String,
+    source_path: PathBuf,
+    file_name: String,
+    fingerprint: String,
+    parsed: ParsedRows,
+    created: Instant,
+}
+
+/// One preview at a time can be pending, as with JSON imports; a new preview
+/// replaces the previous one. A pending JSON preview and a pending tabular
+/// preview do not affect each other.
+#[derive(Default)]
+pub struct PendingTabularImports(Mutex<Option<PendingTabularImport>>);
+
+/// A failed confirmation. `data_changed` is true when the stored contacts were
+/// already replaced, so the caller still counts the edit toward auto backups.
+#[derive(Debug)]
+pub struct ConfirmError {
+    pub message: String,
+    pub data_changed: bool,
+}
+
+impl From<String> for ConfirmError {
+    fn from(message: String) -> Self {
+        Self { message, data_changed: false }
+    }
+}
+
+/// The parsed file measured against the contacts stored right now.
+struct ImportPlan {
+    settings: Value,
+    conflicts: Vec<Value>,
+    merged: MergeOutcome,
+}
+
+fn count_at(value: &Value, field: &str) -> u64 {
+    value[field].as_u64().unwrap_or(0)
+}
+
+/// Merges without writing. `selections` is `None` for the preview, which
+/// assumes "overwrite" for every conflict until the user has chosen.
+fn plan_import(paths: &ManagedPaths, parsed: &ParsedRows, selections: Option<&[PolicySelection]>) -> Result<ImportPlan, String> {
+    let settings = contacts_settings::read_managed_settings(paths).map_err(|error| error.to_string())?;
+    let current = contacts_settings::read_configured_contacts(paths).map_err(|error| error.to_string())?;
+    let stored = current["records"].as_array().map_or(&[][..], Vec::as_slice);
+    let conflicts = detect_conflicts(stored, &parsed.records);
+    let policies = match selections {
+        Some(selections) => resolve_policies(&conflicts, selections)?,
+        None => overwrite_all(&conflicts),
+    };
+    let timestamp = backups::format_rfc3339(SystemTime::now());
+    let merged = merge_imported_records(&current, &parsed.records, crate::editor_name(&settings), &timestamp, &policies)?;
+    Ok(ImportPlan { settings, conflicts, merged })
+}
+
+/// A file with no valid row and no beeper content has nothing to import.
+fn require_importable(parsed: &ParsedRows) -> Result<(), String> {
+    if count_at(&parsed.preview, "validRowCount") == 0 && count_at(&parsed.preview, "parsedBeepersCellCount") == 0 {
+        return Err(NOTHING_TO_IMPORT.to_owned());
+    }
+    Ok(())
+}
+
+fn preview_value(paths: &ManagedPaths, parsed: &ParsedRows, token: &str) -> Result<Value, String> {
+    let plan = plan_import(paths, parsed, None)?;
+    let mut preview = parsed.preview.clone();
+    preview["importToken"] = token.into();
+    preview["mergedRecordCount"] = count_at(&plan.merged.contacts["metadata"], "recordCount").into();
+    preview["createdCount"] = plan.merged.created_count.into();
+    preview["updatedCount"] = plan.merged.updated_count.into();
+    preview["unchangedCount"] = plan.merged.unchanged_count.into();
+    preview["conflictCount"] = plan.conflicts.len().into();
+    preview["conflictedRecords"] = Value::Array(plan.conflicts);
+    preview["policiesResolved"] = false.into();
+    preview["currentBeeperRecordCount"] = json!(beepers::read_dataset(paths).ok().map(|dataset| dataset["importedRecords"].as_array().map_or(0, Vec::len)));
+    Ok(preview)
+}
+
+/// Previews a picked file by extension: CSV here, everything else through the JSON import.
+pub fn preview_selected_file(
+    paths: &ManagedPaths,
+    pending_json: &PendingJsonImports,
+    pending_tabular: &PendingTabularImports,
+    source_path: &Path,
+) -> Result<Value, String> {
+    let is_csv = source_path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("csv"));
+    if is_csv {
+        return Ok(json!({ "kind": "csv-preview", "preview": preview_csv_file(paths, pending_tabular, source_path)? }));
+    }
+    json_import::preview_selected_file(paths, pending_json, source_path)
+}
+
+/// Parses and validates a picked CSV and holds it until it is confirmed or
+/// cancelled. Nothing is written; a file that cannot be read as a whole leaves
+/// any earlier pending preview in place.
+pub fn preview_csv_file(paths: &ManagedPaths, pending: &PendingTabularImports, source_path: &Path) -> Result<Value, String> {
+    let contents = read_source_up_to(source_path, csv_import::MAX_CSV_FILE_SIZE_BYTES, csv_import::too_large)?;
+    let settings = contacts_settings::read_managed_settings(paths).map_err(|error| error.to_string())?;
+    let file_name = source_name(source_path);
+    let parsed = csv_import::parse_csv(&contents, &file_name, crate::editor_name(&settings))?;
+    let token = new_token();
+    let preview = preview_value(paths, &parsed, &token)?;
+    let mut slot = pending.0.lock().map_err(|_| STATE_UNAVAILABLE.to_owned())?;
+    *slot = Some(PendingTabularImport { token, source_path: source_path.to_path_buf(), file_name, fingerprint: sha256_hex(&contents), parsed, created: Instant::now() });
+    Ok(preview)
+}
+
+pub fn cancel_import(pending: &PendingTabularImports, token: &str) {
+    if let Ok(mut slot) = pending.0.lock() {
+        if slot.as_ref().is_some_and(|current| current.token == token) {
+            *slot = None;
+        }
+    }
+}
+
+/// Removes a pending import that outlived its time, then checks the token.
+fn live_import<'a>(slot: &'a mut Option<PendingTabularImport>, token: &str) -> Result<&'a PendingTabularImport, String> {
+    if slot.as_ref().is_some_and(|import| import.created.elapsed() > PENDING_IMPORT_TTL) {
+        *slot = None;
+    }
+    slot.as_ref().filter(|import| import.token == token).ok_or_else(|| STALE_IMPORT.to_owned())
+}
+
+/// The counts a confirmation with these policies would record, without
+/// writing and without consuming the token.
+pub fn resolve_import_counts(paths: &ManagedPaths, pending: &PendingTabularImports, token: &str, policies: &[Value]) -> Result<Value, String> {
+    let mut slot = pending.0.lock().map_err(|_| STATE_UNAVAILABLE.to_owned())?;
+    let import = live_import(&mut slot, token)?;
+    let selections = parse_policy_selections(policies)?;
+    require_importable(&import.parsed)?;
+    let plan = plan_import(paths, &import.parsed, Some(&selections))?;
+    Ok(json!({
+        "createdCount": plan.merged.created_count,
+        "updatedCount": plan.merged.updated_count,
+        "unchangedCount": plan.merged.unchanged_count,
+        "mergedRecordCount": count_at(&plan.merged.contacts["metadata"], "recordCount"),
+    }))
+}
+
+/// Consumes the pending import for `token` and merges it into the stored
+/// contacts. The token is taken before anything can fail past the policy
+/// format check, so a failed confirmation is never replayed.
+pub fn confirm_import(
+    paths: &ManagedPaths,
+    pending: &PendingTabularImports,
+    token: &str,
+    policies: &[Value],
+    audit_log: &Mutex<AuditLog>,
+) -> Result<Value, ConfirmError> {
+    let (import, selections) = {
+        let mut slot = pending.0.lock().map_err(|_| STATE_UNAVAILABLE.to_owned())?;
+        live_import(&mut slot, token)?;
+        let selections = parse_policy_selections(policies)?;
+        (slot.take().ok_or_else(|| STALE_IMPORT.to_owned())?, selections)
+    };
+    let contents = read_source_up_to(&import.source_path, csv_import::MAX_CSV_FILE_SIZE_BYTES, csv_import::too_large)?;
+    if sha256_hex(&contents) != import.fingerprint {
+        return Err(SOURCE_CHANGED.to_owned().into());
+    }
+    apply_import(paths, &import.parsed, &import.file_name, &selections, audit_log)
+}
+
+fn record_import(paths: &ManagedPaths, plan: &ImportPlan, file_name: &str, audit_log: &Mutex<AuditLog>) -> Result<Value, String> {
+    let now = backups::format_rfc3339(SystemTime::now());
+    let merged = &plan.merged;
+    if let Ok(mut audit_log) = audit_log.lock() {
+        let _ = audit_log.append(paths, json!({
+            "timestamp": now,
+            "editor": crate::editor_name(&plan.settings),
+            "action": "bulk-import",
+            "recordsAffected": merged.created_count + merged.updated_count,
+            "importSource": file_name,
+            "changes": {
+                "createdCount": { "new": merged.created_count },
+                "updatedCount": { "new": merged.updated_count },
+                "unchangedCount": { "new": merged.unchanged_count },
+                "conflictCount": { "new": plan.conflicts.len() },
+                "conflictPolicyCounts": { "new": merged.policy_counts },
+                "beeperImportStatus": { "new": "not-applicable" },
+                "beeperParsedCellCount": { "new": 0 },
+            },
+        }));
+    }
+    let mut updated = plan.settings.clone();
+    updated["lastImportedAt"] = Value::String(now);
+    contacts_settings::write_settings(&paths.settings_file_path, &updated).map_err(|error| error.to_string())?;
+    Ok(updated)
+}
+
+/// Plans the merge first, so an import that cannot be planned writes nothing,
+/// then backs up the current contacts before replacing them.
+fn apply_import(paths: &ManagedPaths, parsed: &ParsedRows, file_name: &str, selections: &[PolicySelection], audit_log: &Mutex<AuditLog>) -> Result<Value, ConfirmError> {
+    require_importable(parsed)?;
+    let plan = plan_import(paths, parsed, Some(selections))?;
+    backups::create_backup(paths).map_err(|error| error.to_string())?;
+    crate::write_configured_contacts(paths, &plan.merged.contacts)?;
+    // The contacts are replaced from here on. Like the Electron import, a
+    // failure past this point does not undo them; it tells the user they changed.
+    let applied_but_unrecorded = |_: String| ConfirmError { message: IMPORT_APPLIED_NOT_RECORDED.to_owned(), data_changed: true };
+    let stored = contacts_settings::read_configured_contacts(paths).map_err(|error| error.to_string()).map_err(applied_but_unrecorded)?;
+    // Like the directory update, a failed record is reported on the result so the
+    // renderer reloads the replaced data and warns, instead of failing the import.
+    let (settings, record_failed) = match record_import(paths, &plan, file_name, audit_log) {
+        Ok(settings) => (settings, false),
+        Err(_) => (plan.settings.clone(), true),
+    };
+
+    let mut result = crate::import_result_value(stored, &settings).map_err(applied_but_unrecorded)?;
+    result["warningCount"] = parsed.preview["warningCount"].clone();
+    result["invalidRowCount"] = parsed.preview["invalidRowCount"].clone();
+    result["createdCount"] = plan.merged.created_count.into();
+    result["updatedCount"] = plan.merged.updated_count.into();
+    result["conflictCount"] = plan.conflicts.len().into();
+    result["conflictPolicyCounts"] = Value::Object(plan.merged.policy_counts);
+    result["beeperImportStatus"] = json!({ "status": "not-applicable", "parsedCellCount": 0 });
+    result["rowIssues"] = parsed.preview["rowIssues"].clone();
+    if record_failed {
+        result["recordFailed"] = Value::Bool(true);
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        fs,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    use super::*;
+    use crate::{
+        contacts_settings::{default_contacts, default_settings, read_settings, write_contacts, write_settings},
+        data_paths::managed_paths,
+    };
+
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    const HEADER: &str = "externalId,type,displayName,department,phone1Number,notes";
+
+    struct Workspace {
+        directory: PathBuf,
+        paths: ManagedPaths,
+        pending_json: PendingJsonImports,
+        pending: PendingTabularImports,
+        audit_log: Mutex<AuditLog>,
+    }
+
+    impl Drop for Workspace {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.directory);
+        }
+    }
+
+    /// One stored contact: Ana, UCI, phone 111, external id `uci-1`.
+    fn workspace() -> Workspace {
+        let directory = std::env::temp_dir().join(format!("hospiagenda-tabular-import-{}-{}", std::process::id(), SEQUENCE.fetch_add(1, Ordering::Relaxed)));
+        let paths = managed_paths(&directory.join("app"));
+        fs::create_dir_all(&paths.data_directory).unwrap();
+        fs::create_dir_all(&paths.backup_directory).unwrap();
+        let mut settings = default_settings(&paths);
+        settings["editorName"] = "Marta".into();
+        write_settings(&paths.settings_file_path, &settings).unwrap();
+        let mut contacts = default_contacts();
+        contacts["records"] = json!([{
+            "id": "cnt_a", "externalId": "uci-1", "type": "person", "displayName": "Ana", "person": {}, "organization": { "department": "UCI" },
+            "contactMethods": {
+                "phones": [{ "id": "ph_1", "label": "Número 1", "number": "111", "kind": "other", "isPrimary": false, "confidential": false, "noPatientSharing": false }],
+                "emails": [], "socials": []
+            },
+            "beepers": [], "aliases": [], "tags": [], "status": "active",
+            "audit": { "createdAt": "2026-01-01T00:00:00.000Z", "updatedAt": "2026-01-01T00:00:00.000Z", "createdBy": "Antes", "updatedBy": "Antes" }
+        }]);
+        write_contacts(&paths.contacts_file_path, &contacts).unwrap();
+        Workspace { directory, paths, pending_json: PendingJsonImports::default(), pending: PendingTabularImports::default(), audit_log: Mutex::new(AuditLog::new()) }
+    }
+
+    impl Workspace {
+        fn source(&self, name: &str, rows: &[&str]) -> PathBuf {
+            let path = self.directory.join(name);
+            fs::write(&path, format!("{HEADER}\n{}\n", rows.join("\n"))).unwrap();
+            path
+        }
+
+        fn preview(&self, source: &Path) -> Result<Value, String> {
+            preview_csv_file(&self.paths, &self.pending, source)
+        }
+
+        fn previewed(&self, rows: &[&str]) -> (PathBuf, Value) {
+            let source = self.source("agenda.csv", rows);
+            let preview = self.preview(&source).unwrap();
+            (source, preview)
+        }
+
+        fn counts(&self, token: &str, policies: &Value) -> Result<Value, String> {
+            resolve_import_counts(&self.paths, &self.pending, token, policies.as_array().unwrap())
+        }
+
+        fn confirm_detailed(&self, token: &str, policies: &Value) -> Result<Value, ConfirmError> {
+            confirm_import(&self.paths, &self.pending, token, policies.as_array().unwrap(), &self.audit_log)
+        }
+
+        fn confirm(&self, token: &str, policies: &Value) -> Result<Value, String> {
+            self.confirm_detailed(token, policies).map_err(|error| error.message)
+        }
+
+        fn contacts_bytes(&self) -> Vec<u8> {
+            fs::read(&self.paths.contacts_file_path).unwrap()
+        }
+
+        fn stored_records(&self) -> Vec<Value> {
+            serde_json::from_slice::<Value>(&self.contacts_bytes()).unwrap()["records"].as_array().unwrap().clone()
+        }
+
+        fn backups(&self) -> Vec<Vec<u8>> {
+            let mut files: Vec<PathBuf> = fs::read_dir(&self.paths.backup_directory).unwrap().map(|entry| entry.unwrap().path()).collect();
+            files.sort();
+            files.into_iter().map(|path| fs::read(path).unwrap()).collect()
+        }
+
+        fn audit_entries(&self) -> Vec<Value> {
+            self.audit_log.lock().unwrap().read_entries(&self.paths).unwrap()
+        }
+
+        fn assert_untouched(&self, before: &[u8]) {
+            assert_eq!(self.contacts_bytes(), before);
+            assert!(self.backups().is_empty());
+            assert!(self.audit_entries().is_empty());
+            assert!(read_settings(&self.paths.settings_file_path).unwrap().get("lastImportedAt").is_none());
+        }
+    }
+
+    fn token(preview: &Value) -> String {
+        preview["importToken"].as_str().unwrap().to_owned()
+    }
+
+    const NEW_ROW: &str = "uci-2,person,Luis,UCI,222,";
+    const CONFLICTING_ROW: &str = "uci-1,person,Ana,UCI,111,Turno de noche";
+    const IDENTICAL_ROW: &str = "uci-1,person,Ana,UCI,111,";
+    const INVALID_ROW: &str = "uci-9,person,,UCI,999,";
+
+    fn overwrite(record_index: u64) -> Value {
+        json!([{ "recordIndex": record_index, "policy": "overwrite" }])
+    }
+
+    #[test]
+    fn preview_reports_rows_conflicts_and_counts_and_changes_nothing() {
+        let workspace = workspace();
+        let before = workspace.contacts_bytes();
+
+        let (_, preview) = workspace.previewed(&[NEW_ROW, CONFLICTING_ROW, IDENTICAL_ROW, INVALID_ROW]);
+
+        assert_eq!(preview["fileName"], "agenda.csv");
+        assert_eq!(preview["totalRowCount"], 4);
+        assert_eq!(preview["validRowCount"], 3);
+        assert_eq!(preview["invalidRowCount"], 1);
+        assert_eq!(preview["rowIssues"][0]["rowNumber"], 5);
+        assert_eq!(preview["createdCount"], 1);
+        assert_eq!(preview["updatedCount"], 1);
+        assert_eq!(preview["unchangedCount"], 1);
+        assert_eq!(preview["mergedRecordCount"], 2);
+        assert_eq!(preview["conflictCount"], 1);
+        assert_eq!(preview["conflictedRecords"][0]["recordIndex"], 1);
+        assert_eq!(preview["conflictedRecords"][0]["matchingRecord"]["id"], "cnt_a");
+        assert_eq!(preview["policiesResolved"], false);
+        assert_eq!(preview["currentBeeperRecordCount"], 0);
+        assert_eq!(token(&preview).len(), 32);
+        assert!(preview.get("sourceFilePath").is_none());
+        workspace.assert_untouched(&before);
+    }
+
+    #[test]
+    fn the_picker_routes_csv_files_here_and_other_files_to_the_json_import() {
+        let workspace = workspace();
+        let csv = workspace.source("AGENDA.CSV", &[NEW_ROW]);
+        let json = workspace.directory.join("agenda.json");
+        fs::write(&json, serde_json::to_vec(&default_contacts()).unwrap()).unwrap();
+        let sheet = workspace.directory.join("agenda.ods");
+        fs::write(&sheet, "x").unwrap();
+        let route = |path: &Path| preview_selected_file(&workspace.paths, &workspace.pending_json, &workspace.pending, path).unwrap();
+
+        let csv_answer = route(&csv);
+        assert_eq!(csv_answer["kind"], "csv-preview");
+        assert_eq!(csv_answer["preview"]["createdCount"], 1);
+        assert_eq!(route(&json)["kind"], "json-preview");
+        assert_eq!(route(&sheet), json!({ "kind": "unsupported-extension", "extension": "ods" }));
+        assert!(workspace.confirm(&token(&csv_answer["preview"]), &json!([])).is_ok());
+    }
+
+    #[test]
+    fn confirming_merges_the_rows_after_a_backup_and_records_the_import() {
+        let workspace = workspace();
+        let before = workspace.contacts_bytes();
+        let (_, preview) = workspace.previewed(&[NEW_ROW, CONFLICTING_ROW, IDENTICAL_ROW, INVALID_ROW]);
+
+        let result = workspace.confirm(&token(&preview), &overwrite(1)).unwrap();
+
+        assert_eq!(workspace.backups(), vec![before]);
+        let records = workspace.stored_records();
+        assert_eq!(result["contacts"]["records"], Value::Array(records.clone()));
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["id"], "cnt_a");
+        assert_eq!(records[0]["notes"], "Turno de noche");
+        assert_eq!(records[0]["audit"]["createdBy"], "Antes");
+        assert_eq!(records[0]["audit"]["updatedBy"], "Marta");
+        assert_eq!(records[1]["displayName"], "Luis");
+        assert_eq!(records[1]["audit"]["createdBy"], "Marta");
+        assert_eq!(result["recordCount"], 2);
+        assert_eq!(result["createdCount"], 1);
+        assert_eq!(result["updatedCount"], 1);
+        assert_eq!(result["conflictCount"], 1);
+        assert_eq!(result["conflictPolicyCounts"], json!({ "overwrite": 1 }));
+        assert_eq!(result["invalidRowCount"], 1);
+        assert_eq!(result["warningCount"], 0);
+        assert_eq!(result["rowIssues"], preview["rowIssues"]);
+        assert_eq!(result["beeperImportStatus"], json!({ "status": "not-applicable", "parsedCellCount": 0 }));
+        assert!(result.get("backupPath").is_none());
+        assert!(result.get("importedFilePath").is_none());
+
+        let watermark = read_settings(&workspace.paths.settings_file_path).unwrap()["lastImportedAt"].clone();
+        assert!(watermark.is_string());
+        assert_eq!(result["settings"]["lastImportedAt"], watermark);
+        assert!(result.get("recordFailed").is_none());
+        let entries = workspace.audit_entries();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0], json!({
+            "timestamp": watermark, "editor": "Marta", "action": "bulk-import", "recordsAffected": 2, "importSource": "agenda.csv",
+            "changes": {
+                "createdCount": { "new": 1 }, "updatedCount": { "new": 1 }, "unchangedCount": { "new": 1 }, "conflictCount": { "new": 1 },
+                "conflictPolicyCounts": { "new": { "overwrite": 1 } }, "beeperImportStatus": { "new": "not-applicable" }, "beeperParsedCellCount": { "new": 0 }
+            }
+        }));
+    }
+
+    #[test]
+    fn counts_follow_the_chosen_policy_match_the_confirmation_and_keep_the_token() {
+        let workspace = workspace();
+        let before = workspace.contacts_bytes();
+        let (_, preview) = workspace.previewed(&[NEW_ROW, CONFLICTING_ROW]);
+        let token = token(&preview);
+        let skip = json!([{ "recordIndex": 1, "policy": "skip" }]);
+
+        assert_eq!(workspace.counts(&token, &overwrite(1)).unwrap(), json!({ "createdCount": 1, "updatedCount": 1, "unchangedCount": 0, "mergedRecordCount": 2 }));
+        let skipped = workspace.counts(&token, &skip).unwrap();
+        assert_eq!(skipped, json!({ "createdCount": 1, "updatedCount": 0, "unchangedCount": 0, "mergedRecordCount": 2 }));
+        workspace.assert_untouched(&before);
+
+        let result = workspace.confirm(&token, &skip).unwrap();
+        assert_eq!((&result["createdCount"], &result["updatedCount"], &result["recordCount"]), (&skipped["createdCount"], &skipped["updatedCount"], &skipped["mergedRecordCount"]));
+        assert!(workspace.stored_records()[0].get("notes").is_none());
+    }
+
+    #[test]
+    fn merge_fields_keeps_stored_values_and_adds_the_imported_phone() {
+        let workspace = workspace();
+        let (_, preview) = workspace.previewed(&["uci-1,person,Ana María,UCI,222,Nota nueva"]);
+
+        workspace.confirm(&token(&preview), &json!([{ "recordIndex": 0, "policy": "merge-fields" }])).unwrap();
+
+        let stored = &workspace.stored_records()[0];
+        assert_eq!(stored["displayName"], "Ana");
+        assert_eq!(stored["notes"], "Nota nueva");
+        let numbers: Vec<&str> = stored["contactMethods"]["phones"].as_array().unwrap().iter().map(|phone| phone["number"].as_str().unwrap()).collect();
+        assert_eq!(numbers, vec!["111", "222"]);
+    }
+
+    #[test]
+    fn an_unresolved_or_stale_policy_selection_is_refused_without_writing() {
+        let workspace = workspace();
+        let before = workspace.contacts_bytes();
+        let (_, preview) = workspace.previewed(&[NEW_ROW, CONFLICTING_ROW]);
+        let token = token(&preview);
+
+        assert_eq!(workspace.counts(&token, &json!([])).unwrap_err(), "Resuelve todos los conflictos antes de importar.");
+        assert!(workspace.counts(&token, &json!([{ "recordIndex": 0, "policy": "skip" }, { "recordIndex": 1, "policy": "skip" }])).unwrap_err().contains("ya no tienen conflicto"));
+        assert_eq!(workspace.confirm(&token, &json!([])).unwrap_err(), "Resuelve todos los conflictos antes de importar.");
+
+        workspace.assert_untouched(&before);
+        assert_eq!(workspace.confirm(&token, &overwrite(1)).unwrap_err(), STALE_IMPORT);
+    }
+
+    #[test]
+    fn malformed_policies_are_refused_and_do_not_consume_the_token() {
+        let workspace = workspace();
+        let (_, preview) = workspace.previewed(&[CONFLICTING_ROW]);
+        let token = token(&preview);
+        let malformed = json!([{ "recordIndex": 0, "policy": "replace" }]);
+
+        assert_eq!(workspace.counts(&token, &malformed).unwrap_err(), crate::import_merge::INVALID_POLICIES);
+        assert_eq!(workspace.confirm(&token, &malformed).unwrap_err(), crate::import_merge::INVALID_POLICIES);
+
+        assert!(workspace.confirm(&token, &overwrite(0)).is_ok());
+    }
+
+    #[test]
+    fn a_file_without_valid_rows_previews_but_cannot_be_counted_or_confirmed() {
+        let workspace = workspace();
+        let before = workspace.contacts_bytes();
+        let (_, preview) = workspace.previewed(&[INVALID_ROW]);
+        assert_eq!(preview["validRowCount"], 0);
+        assert_eq!(preview["invalidRowCount"], 1);
+
+        assert_eq!(workspace.counts(&token(&preview), &json!([])).unwrap_err(), NOTHING_TO_IMPORT);
+        assert_eq!(workspace.confirm(&token(&preview), &json!([])).unwrap_err(), NOTHING_TO_IMPORT);
+
+        workspace.assert_untouched(&before);
+    }
+
+    #[test]
+    fn a_rejected_file_changes_nothing_and_keeps_the_earlier_pending_preview() {
+        let workspace = workspace();
+        let before = workspace.contacts_bytes();
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+        let broken = workspace.directory.join("broken.csv");
+        fs::write(&broken, "type,displayName,legacyDesk\nperson,Ana,1\n").unwrap();
+        let oversized = workspace.directory.join("big.csv");
+        fs::write(&oversized, vec![b'a'; 5 * 1024 * 1024 + 1]).unwrap();
+
+        assert!(workspace.preview(&broken).unwrap_err().contains("no pertenecen a la plantilla oficial"));
+        assert_eq!(workspace.preview(&oversized).unwrap_err(), "El CSV supera el tamaño máximo permitido de 5 MB. Divide el archivo antes de importarlo.");
+        assert_eq!(workspace.preview(&workspace.directory.join("missing.csv")).unwrap_err(), "No se pudo acceder al archivo seleccionado.");
+
+        workspace.assert_untouched(&before);
+        assert!(workspace.confirm(&token(&preview), &json!([])).is_ok());
+    }
+
+    #[test]
+    fn a_confirmation_token_works_once() {
+        let workspace = workspace();
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+
+        workspace.confirm(&token(&preview), &json!([])).unwrap();
+
+        assert_eq!(workspace.confirm(&token(&preview), &json!([])).unwrap_err(), STALE_IMPORT);
+        assert_eq!(workspace.stored_records().len(), 2);
+        assert_eq!(workspace.backups().len(), 1);
+    }
+
+    #[test]
+    fn cancelling_leaves_data_unchanged_and_invalidates_the_token() {
+        let workspace = workspace();
+        let before = workspace.contacts_bytes();
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+
+        cancel_import(&workspace.pending, &token(&preview));
+
+        assert_eq!(workspace.confirm(&token(&preview), &json!([])).unwrap_err(), STALE_IMPORT);
+        assert_eq!(workspace.counts(&token(&preview), &json!([])).unwrap_err(), STALE_IMPORT);
+        workspace.assert_untouched(&before);
+    }
+
+    #[test]
+    fn a_wrong_token_neither_imports_nor_discards_the_pending_preview() {
+        let workspace = workspace();
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+
+        assert_eq!(workspace.confirm("not-the-token", &json!([])).unwrap_err(), STALE_IMPORT);
+        assert_eq!(workspace.counts("not-the-token", &json!([])).unwrap_err(), STALE_IMPORT);
+        cancel_import(&workspace.pending, "not-the-token");
+
+        assert!(workspace.confirm(&token(&preview), &json!([])).is_ok());
+    }
+
+    #[test]
+    fn a_new_preview_replaces_the_previous_one() {
+        let workspace = workspace();
+        let (source, first) = workspace.previewed(&[NEW_ROW]);
+        let second = workspace.preview(&source).unwrap();
+
+        assert_ne!(token(&first), token(&second));
+        assert_eq!(workspace.confirm(&token(&first), &json!([])).unwrap_err(), STALE_IMPORT);
+        assert!(workspace.confirm(&token(&second), &json!([])).is_ok());
+    }
+
+    #[test]
+    fn a_source_changed_after_the_preview_is_refused_without_changing_data() {
+        let workspace = workspace();
+        let before = workspace.contacts_bytes();
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+        workspace.source("agenda.csv", &[NEW_ROW, "uci-3,person,Eva,UCI,333,"]);
+
+        assert_eq!(workspace.confirm(&token(&preview), &json!([])).unwrap_err(), SOURCE_CHANGED);
+
+        workspace.assert_untouched(&before);
+    }
+
+    #[test]
+    fn an_expired_preview_is_refused_for_counts_and_confirmation() {
+        let workspace = workspace();
+        let before = workspace.contacts_bytes();
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+        workspace.pending.0.lock().unwrap().as_mut().unwrap().created = Instant::now() - Duration::from_secs(5 * 60 + 1);
+
+        assert_eq!(workspace.counts(&token(&preview), &json!([])).unwrap_err(), STALE_IMPORT);
+        assert_eq!(workspace.confirm(&token(&preview), &json!([])).unwrap_err(), STALE_IMPORT);
+        workspace.assert_untouched(&before);
+    }
+
+    #[test]
+    fn a_preview_stays_valid_until_five_minutes_have_passed() {
+        let workspace = workspace();
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+        workspace.pending.0.lock().unwrap().as_mut().unwrap().created = Instant::now() - Duration::from_secs(5 * 60 - 30);
+
+        assert!(workspace.confirm(&token(&preview), &json!([])).is_ok());
+    }
+
+    #[test]
+    fn a_file_of_exactly_five_megabytes_is_previewed() {
+        let workspace = workspace();
+        let mut contents = format!("{HEADER}\n{NEW_ROW}\n").into_bytes();
+        contents.resize(5 * 1024 * 1024, b'\n');
+        let source = workspace.directory.join("exact.csv");
+        fs::write(&source, contents).unwrap();
+
+        assert_eq!(workspace.preview(&source).unwrap()["totalRowCount"], 1);
+    }
+
+    #[test]
+    fn the_confirmation_uses_the_contacts_stored_at_that_moment() {
+        let workspace = workspace();
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+        assert_eq!(preview["conflictCount"], 0);
+        let mut contacts: Value = serde_json::from_slice(&workspace.contacts_bytes()).unwrap();
+        contacts["records"][0]["externalId"] = "uci-2".into();
+        write_contacts(&workspace.paths.contacts_file_path, &contacts).unwrap();
+        let before = workspace.contacts_bytes();
+
+        assert_eq!(workspace.confirm(&token(&preview), &json!([])).unwrap_err(), "Resuelve todos los conflictos antes de importar.");
+
+        workspace.assert_untouched(&before);
+    }
+
+    #[test]
+    fn a_failed_backup_stops_the_import_before_the_contacts_are_replaced() {
+        let workspace = workspace();
+        let before = workspace.contacts_bytes();
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+        fs::remove_dir_all(&workspace.paths.backup_directory).unwrap();
+        fs::write(&workspace.paths.backup_directory, "not a directory").unwrap();
+
+        assert!(workspace.confirm(&token(&preview), &json!([])).is_err());
+
+        assert_eq!(workspace.contacts_bytes(), before);
+        assert!(workspace.audit_entries().is_empty());
+    }
+
+    /// Moves the contacts file out of the data directory, so the data directory
+    /// (which holds the settings file) can be made read-only on its own.
+    #[cfg(unix)]
+    fn with_external_contacts(workspace: &Workspace) -> PathBuf {
+        let external = workspace.directory.join("external");
+        fs::create_dir_all(&external).unwrap();
+        let contacts_path = external.join("contacts.json");
+        fs::copy(&workspace.paths.contacts_file_path, &contacts_path).unwrap();
+        let mut settings = read_settings(&workspace.paths.settings_file_path).unwrap();
+        settings["dataFilePath"] = contacts_path.to_string_lossy().as_ref().into();
+        settings["managedPaths"]["dataFilePath"] = false.into();
+        write_settings(&workspace.paths.settings_file_path, &settings).unwrap();
+        contacts_path
+    }
+
+    /// A process running as root ignores the mode bits, so there is nothing to observe.
+    #[cfg(unix)]
+    fn mode_bits_enforced(directory: &Path) -> bool {
+        fs::File::create(directory.join(".probe")).is_err()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_write_leaves_the_stored_contacts_as_they_were() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let workspace = workspace();
+        let contacts_path = with_external_contacts(&workspace);
+        let external = contacts_path.parent().unwrap().to_owned();
+        let before = fs::read(&contacts_path).unwrap();
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+        fs::set_permissions(&external, fs::Permissions::from_mode(0o500)).unwrap();
+        let enforced = mode_bits_enforced(&external);
+
+        let result = workspace.confirm_detailed(&token(&preview), &json!([]));
+
+        fs::set_permissions(&external, fs::Permissions::from_mode(0o700)).unwrap();
+        if !enforced {
+            eprintln!("SKIPPED a_failed_write_leaves_the_stored_contacts_as_they_were: directory mode bits are not enforced for this user");
+            return;
+        }
+        let error = result.unwrap_err();
+        assert!(!error.data_changed);
+        assert!(!error.message.is_empty() && error.message != IMPORT_APPLIED_NOT_RECORDED);
+        assert_eq!(fs::read(&contacts_path).unwrap(), before);
+        assert!(workspace.audit_entries().is_empty());
+        assert!(read_settings(&workspace.paths.settings_file_path).unwrap().get("lastImportedAt").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_settings_write_after_the_contacts_are_stored_still_returns_the_new_data() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let workspace = workspace();
+        let contacts_path = with_external_contacts(&workspace);
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+        let data_directory = workspace.paths.data_directory.clone();
+        fs::set_permissions(&data_directory, fs::Permissions::from_mode(0o500)).unwrap();
+        let enforced = mode_bits_enforced(&data_directory);
+
+        let result = workspace.confirm_detailed(&token(&preview), &json!([]));
+
+        fs::set_permissions(&data_directory, fs::Permissions::from_mode(0o700)).unwrap();
+        if !enforced {
+            eprintln!("SKIPPED a_failed_settings_write_after_the_contacts_are_stored_still_returns_the_new_data: directory mode bits are not enforced for this user");
+            return;
+        }
+        let result = result.unwrap();
+        assert_eq!(result["recordFailed"], true);
+        assert_eq!(result["createdCount"], 1);
+        assert_eq!(result["contacts"]["records"].as_array().unwrap().len(), 2);
+        let stored: Value = serde_json::from_slice(&fs::read(&contacts_path).unwrap()).unwrap();
+        assert_eq!(stored["records"].as_array().unwrap().len(), 2);
+        assert!(read_settings(&workspace.paths.settings_file_path).unwrap().get("lastImportedAt").is_none());
+    }
+}

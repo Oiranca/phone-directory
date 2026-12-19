@@ -520,6 +520,11 @@ export interface CsvImportResultInternal extends ImportContactsResultInternal {
    * which rows were skipped and why.
    */
   rowIssues: CsvImportIssue[];
+  /**
+   * The contacts were replaced but the import could not be recorded
+   * (audit/settings write). Set by the Tauri backend only.
+   */
+  recordFailed?: true;
 }
 
 /**
