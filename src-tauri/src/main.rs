@@ -693,9 +693,11 @@ fn import_csv_dataset(
 ) -> Result<serde_json::Value, String> {
     let _guard = write_lock.0.lock().map_err(|_| "contact write lock failed".to_owned())?;
     let paths = current_managed_paths(&app)?;
-    let result = tabular_import::confirm_import(&paths, &pending, &import_token, &policies, &audit_log)?;
-    note_auto_backup_edit(&app, &paths, &edit_count);
-    Ok(result)
+    let outcome = tabular_import::confirm_import(&paths, &pending, &import_token, &policies, &audit_log);
+    if outcome.as_ref().map_or_else(|error| error.data_changed, |_| true) {
+        note_auto_backup_edit(&app, &paths, &edit_count);
+    }
+    outcome.map_err(|error| error.message)
 }
 
 #[tauri::command]

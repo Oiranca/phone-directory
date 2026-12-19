@@ -27,6 +27,7 @@ const PENDING_IMPORT_TTL: Duration = Duration::from_secs(5 * 60);
 const STALE_IMPORT: &str = "La importación CSV ya no es válida. Vuelve a seleccionar el archivo.";
 const SOURCE_CHANGED: &str = "El archivo seleccionado cambió después de la vista previa. Vuelve a seleccionarlo.";
 const NOTHING_TO_IMPORT: &str = "El archivo no contiene filas válidas para importar.";
+const IMPORT_APPLIED_NOT_RECORDED: &str = "La importación se aplicó, pero no se pudo registrar por completo. Recarga los datos para ver el resultado.";
 const STATE_UNAVAILABLE: &str = "pending import state is unavailable";
 
 struct PendingTabularImport {
@@ -43,6 +44,20 @@ struct PendingTabularImport {
 /// preview do not affect each other.
 #[derive(Default)]
 pub struct PendingTabularImports(Mutex<Option<PendingTabularImport>>);
+
+/// A failed confirmation. `data_changed` is true when the stored contacts were
+/// already replaced, so the caller still counts the edit toward auto backups.
+#[derive(Debug)]
+pub struct ConfirmError {
+    pub message: String,
+    pub data_changed: bool,
+}
+
+impl From<String> for ConfirmError {
+    fn from(message: String) -> Self {
+        Self { message, data_changed: false }
+    }
+}
 
 /// The parsed file measured against the contacts stored right now.
 struct ImportPlan {
@@ -164,7 +179,7 @@ pub fn confirm_import(
     token: &str,
     policies: &[Value],
     audit_log: &Mutex<AuditLog>,
-) -> Result<Value, String> {
+) -> Result<Value, ConfirmError> {
     let (import, selections) = {
         let mut slot = pending.0.lock().map_err(|_| STATE_UNAVAILABLE.to_owned())?;
         live_import(&mut slot, token)?;
@@ -173,7 +188,7 @@ pub fn confirm_import(
     };
     let contents = read_source_up_to(&import.source_path, csv_import::MAX_CSV_FILE_SIZE_BYTES, csv_import::too_large)?;
     if sha256_hex(&contents) != import.fingerprint {
-        return Err(SOURCE_CHANGED.to_owned());
+        return Err(SOURCE_CHANGED.to_owned().into());
     }
     apply_import(paths, &import.parsed, &import.file_name, &selections, audit_log)
 }
@@ -207,15 +222,18 @@ fn record_import(paths: &ManagedPaths, plan: &ImportPlan, file_name: &str, audit
 
 /// Plans the merge first, so an import that cannot be planned writes nothing,
 /// then backs up the current contacts before replacing them.
-fn apply_import(paths: &ManagedPaths, parsed: &ParsedRows, file_name: &str, selections: &[PolicySelection], audit_log: &Mutex<AuditLog>) -> Result<Value, String> {
+fn apply_import(paths: &ManagedPaths, parsed: &ParsedRows, file_name: &str, selections: &[PolicySelection], audit_log: &Mutex<AuditLog>) -> Result<Value, ConfirmError> {
     require_importable(parsed)?;
     let plan = plan_import(paths, parsed, Some(selections))?;
     backups::create_backup(paths).map_err(|error| error.to_string())?;
     crate::write_configured_contacts(paths, &plan.merged.contacts)?;
-    let stored = contacts_settings::read_configured_contacts(paths).map_err(|error| error.to_string())?;
-    let settings = record_import(paths, &plan, file_name, audit_log)?;
+    // The contacts are replaced from here on. Like the Electron import, a
+    // failure past this point does not undo them; it tells the user they changed.
+    let applied_but_unrecorded = |_: String| ConfirmError { message: IMPORT_APPLIED_NOT_RECORDED.to_owned(), data_changed: true };
+    let stored = contacts_settings::read_configured_contacts(paths).map_err(|error| error.to_string()).map_err(applied_but_unrecorded)?;
+    let settings = record_import(paths, &plan, file_name, audit_log).map_err(applied_but_unrecorded)?;
 
-    let mut result = crate::import_result_value(stored, &settings)?;
+    let mut result = crate::import_result_value(stored, &settings).map_err(applied_but_unrecorded)?;
     result["warningCount"] = parsed.preview["warningCount"].clone();
     result["invalidRowCount"] = parsed.preview["invalidRowCount"].clone();
     result["createdCount"] = plan.merged.created_count.into();
@@ -301,8 +319,12 @@ mod tests {
             resolve_import_counts(&self.paths, &self.pending, token, policies.as_array().unwrap())
         }
 
-        fn confirm(&self, token: &str, policies: &Value) -> Result<Value, String> {
+        fn confirm_detailed(&self, token: &str, policies: &Value) -> Result<Value, ConfirmError> {
             confirm_import(&self.paths, &self.pending, token, policies.as_array().unwrap(), &self.audit_log)
+        }
+
+        fn confirm(&self, token: &str, policies: &Value) -> Result<Value, String> {
+            self.confirm_detailed(token, policies).map_err(|error| error.message)
         }
 
         fn contacts_bytes(&self) -> Vec<u8> {
@@ -625,12 +647,10 @@ mod tests {
         assert!(workspace.audit_entries().is_empty());
     }
 
+    /// Moves the contacts file out of the data directory, so the data directory
+    /// (which holds the settings file) can be made read-only on its own.
     #[cfg(unix)]
-    #[test]
-    fn a_failed_write_leaves_the_stored_contacts_as_they_were() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let workspace = workspace();
+    fn with_external_contacts(workspace: &Workspace) -> PathBuf {
         let external = workspace.directory.join("external");
         fs::create_dir_all(&external).unwrap();
         let contacts_path = external.join("contacts.json");
@@ -639,20 +659,67 @@ mod tests {
         settings["dataFilePath"] = contacts_path.to_string_lossy().as_ref().into();
         settings["managedPaths"]["dataFilePath"] = false.into();
         write_settings(&workspace.paths.settings_file_path, &settings).unwrap();
+        contacts_path
+    }
+
+    /// A process running as root ignores the mode bits, so there is nothing to observe.
+    #[cfg(unix)]
+    fn mode_bits_enforced(directory: &Path) -> bool {
+        fs::File::create(directory.join(".probe")).is_err()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_write_leaves_the_stored_contacts_as_they_were() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let workspace = workspace();
+        let contacts_path = with_external_contacts(&workspace);
+        let external = contacts_path.parent().unwrap().to_owned();
         let before = fs::read(&contacts_path).unwrap();
         let (_, preview) = workspace.previewed(&[NEW_ROW]);
         fs::set_permissions(&external, fs::Permissions::from_mode(0o500)).unwrap();
-        // A process running as root ignores the mode, so there is nothing to observe.
-        let enforced = fs::File::create(external.join(".probe")).is_err();
+        let enforced = mode_bits_enforced(&external);
 
-        let result = workspace.confirm(&token(&preview), &json!([]));
+        let result = workspace.confirm_detailed(&token(&preview), &json!([]));
 
         fs::set_permissions(&external, fs::Permissions::from_mode(0o700)).unwrap();
-        if enforced {
-            assert!(result.is_err());
-            assert_eq!(fs::read(&contacts_path).unwrap(), before);
-            assert!(workspace.audit_entries().is_empty());
-            assert!(read_settings(&workspace.paths.settings_file_path).unwrap().get("lastImportedAt").is_none());
+        if !enforced {
+            eprintln!("SKIPPED a_failed_write_leaves_the_stored_contacts_as_they_were: directory mode bits are not enforced for this user");
+            return;
         }
+        let error = result.unwrap_err();
+        assert!(!error.data_changed);
+        assert!(!error.message.is_empty() && error.message != IMPORT_APPLIED_NOT_RECORDED);
+        assert_eq!(fs::read(&contacts_path).unwrap(), before);
+        assert!(workspace.audit_entries().is_empty());
+        assert!(read_settings(&workspace.paths.settings_file_path).unwrap().get("lastImportedAt").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_settings_write_after_the_contacts_are_stored_reports_an_applied_import() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let workspace = workspace();
+        let contacts_path = with_external_contacts(&workspace);
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+        let data_directory = workspace.paths.data_directory.clone();
+        fs::set_permissions(&data_directory, fs::Permissions::from_mode(0o500)).unwrap();
+        let enforced = mode_bits_enforced(&data_directory);
+
+        let result = workspace.confirm_detailed(&token(&preview), &json!([]));
+
+        fs::set_permissions(&data_directory, fs::Permissions::from_mode(0o700)).unwrap();
+        if !enforced {
+            eprintln!("SKIPPED a_failed_settings_write_after_the_contacts_are_stored_reports_an_applied_import: directory mode bits are not enforced for this user");
+            return;
+        }
+        let error = result.unwrap_err();
+        assert_eq!(error.message, "La importación se aplicó, pero no se pudo registrar por completo. Recarga los datos para ver el resultado.");
+        assert!(error.data_changed);
+        let stored: Value = serde_json::from_slice(&fs::read(&contacts_path).unwrap()).unwrap();
+        assert_eq!(stored["records"].as_array().unwrap().len(), 2);
+        assert!(read_settings(&workspace.paths.settings_file_path).unwrap().get("lastImportedAt").is_none());
     }
 }
