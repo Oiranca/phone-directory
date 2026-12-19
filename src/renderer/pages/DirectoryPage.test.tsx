@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DirectoryPage } from "./DirectoryPage";
@@ -111,6 +111,18 @@ describe("DirectoryPage", () => {
       renderPage();
 
       await waitFor(() => expect(screen.getByLabelText("Buscar")).toHaveFocus());
+    });
+
+    it("does not pull focus back to the search when the data refreshes in the background", async () => {
+      window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue(bootstrapData());
+      renderPage();
+      await waitFor(() => expect(screen.getByLabelText("Buscar")).toHaveFocus());
+      const resultButton = within(screen.getByRole("list", { name: "Resultados de la agenda" })).getAllByRole("button")[0]!;
+      resultButton.focus();
+
+      act(() => useAppStore.getState().setContacts({ ...defaultContacts }));
+
+      expect(resultButton).toHaveFocus();
     });
 
     it("names the search field after the view it searches", async () => {
