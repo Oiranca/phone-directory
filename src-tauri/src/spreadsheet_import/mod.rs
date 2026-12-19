@@ -75,6 +75,11 @@ impl SpreadsheetNormalization {
     }
 }
 
+/// A sheet that is imported must not have shifted columns; one that is ignored may.
+fn refuse_shifted_start(sheet: &SheetData) -> Result<(), String> {
+    if sheet.shifted_start { Err(workbook::XLS_STARTS_AFTER_FIRST_COLUMN.to_owned()) } else { Ok(()) }
+}
+
 /// Normalizes every supported sheet, with no cap on the rows.
 fn normalize_sheets(sheets: &[SheetData], deadline: Deadline) -> Result<SpreadsheetNormalization, String> {
     let mut records = Vec::new();
@@ -84,11 +89,13 @@ fn normalize_sheets(sheets: &[SheetData], deadline: Deadline) -> Result<Spreadsh
     for sheet in sheets.iter().filter(|sheet| !sheet.rows.is_empty()) {
         deadline.check()?;
         if is_beepers_sheet(&sheet.slug) {
+            refuse_shifted_start(sheet)?;
             beeper_sheets.push(BeeperSheet { name: &sheet.name, rows: &sheet.rows });
             continue;
         }
 
         let Some(profile) = detect_sheet_profile(sheet) else { continue };
+        refuse_shifted_start(sheet)?;
 
         records.extend(match profile.parser {
             SheetParser::Centers => centers::normalize_centers_sheet(sheet, &profile),
@@ -175,7 +182,7 @@ pub(crate) fn parse_sheet_csv(rows: Vec<Vec<String>>, file_name: &str, editor: &
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     let deadline = Deadline::for_import();
     CellBudget::with_deadline(deadline).spend((rows.len() as u64).saturating_mul(width as u64))?;
-    let sheet = SheetData { name: CSV_SHEET_NAME.to_owned(), slug: workbook::sheet_slug(CSV_SHEET_NAME, file_name), rows: grid::text_rows(rows) };
+    let sheet = SheetData { name: CSV_SHEET_NAME.to_owned(), slug: workbook::sheet_slug(CSV_SHEET_NAME, file_name), rows: grid::text_rows(rows), shifted_start: false };
 
     Ok(rows_preview(&check_row_count(normalize_sheets(&[sheet], deadline)?)?, file_name, editor))
 }
@@ -216,6 +223,7 @@ mod tests {
     use std::time::Duration;
 
     use super::{
+        xls_scan::test_support::{xls, XlsSheet},
         zip_preflight::test_support::{build_zip, unicode_path_extra, EntrySpec},
         *,
     };
@@ -386,7 +394,7 @@ mod tests {
 
     #[test]
     fn stops_a_normalization_that_has_run_past_its_deadline() {
-        let sheet = SheetData { name: "Listado".to_owned(), slug: "listado".to_owned(), rows: vec![vec!["Servicio".to_owned(), "71000".to_owned()]] };
+        let sheet = SheetData { name: "Listado".to_owned(), slug: "listado".to_owned(), rows: vec![vec!["Servicio".to_owned(), "71000".to_owned()]], shifted_start: false };
 
         assert_eq!(normalize_sheets(&[sheet], Deadline::after(Duration::ZERO)).map(|_| ()), Err(deadline::timed_out()));
     }
@@ -470,6 +478,42 @@ mod tests {
 
         assert_eq!(imported.rows.len(), 3);
         assert_eq!(normalize_workbook("listado.xlsx", &renamed), Ok(imported));
+    }
+
+    /// An XLS whose `Listado` sheet holds three contacts from `first_column`, beside
+    /// a `Notas` sheet holding one note at C3.
+    fn xls_with_notes(first_column: u16) -> Vec<u8> {
+        let strings: Vec<String> = (0..3).flat_map(|row| [format!("Servicio de prueba {row}"), format!("7{row:04}")]).chain(["nota".to_owned()]).collect();
+        let contacts = XlsSheet { name: "Listado", cells: (0..3u16).flat_map(|row| [(row, first_column, usize::from(row) * 2), (row, first_column + 1, usize::from(row) * 2 + 1)]).collect() };
+        let notes = XlsSheet { name: "Notas", cells: vec![(2, 2, 6)] };
+        xls(&strings, &[contacts, notes])
+    }
+
+    #[test]
+    fn imports_an_xls_whose_ignored_sheet_does_not_start_in_column_a() {
+        let normalized = normalize_workbook("listado.xls", &xls_with_notes(0)).expect("the contacts import");
+
+        assert_eq!(normalized.rows.len(), 3);
+    }
+
+    #[test]
+    fn refuses_the_xls_fixture_whose_data_starts_after_column_a() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/spreadsheet-parity/cells/offset-range.xls");
+
+        assert_eq!(error_of(normalize_workbook("offset-range.xls", &std::fs::read(path).expect("fixture exists"))), workbook::XLS_STARTS_AFTER_FIRST_COLUMN);
+    }
+
+    #[test]
+    fn refuses_an_xls_whose_pager_sheet_does_not_start_in_column_a() {
+        let strings = ["Servicio".to_owned(), "7101".to_owned()];
+        let pagers = XlsSheet { name: "Buscas", cells: vec![(0, 1, 0), (0, 2, 1)] };
+
+        assert_eq!(error_of(normalize_workbook("buscas.xls", &xls(&strings, &[pagers]))), workbook::XLS_STARTS_AFTER_FIRST_COLUMN);
+    }
+
+    #[test]
+    fn refuses_an_xls_whose_imported_sheet_does_not_start_in_column_a() {
+        assert_eq!(error_of(normalize_workbook("listado.xls", &xls_with_notes(1))), workbook::XLS_STARTS_AFTER_FIRST_COLUMN);
     }
 
     #[test]

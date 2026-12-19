@@ -22,7 +22,7 @@ const CFB_SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 const XLSX_WORKBOOK_ENTRY: &str = "xl/workbook.xml";
 const ODS_CONTENT_ENTRY: &str = "content.xml";
 const ODS_STYLES_ENTRY: &str = "styles.xml";
-const XLS_STARTS_AFTER_FIRST_COLUMN: &str =
+pub const XLS_STARTS_AFTER_FIRST_COLUMN: &str =
     "No se pudo leer la hoja de cálculo seleccionada. Una hoja XLS empieza en una columna distinta de la A y no se puede importar con seguridad. Guarda el archivo como XLSX u ODS.";
 
 /// Name and rows of one sheet, before it is given a slug.
@@ -33,6 +33,10 @@ pub struct SheetData {
     pub name: String,
     pub slug: String,
     pub rows: Vec<Vec<String>>,
+    /// An XLS sheet whose first used column is not A. calamine hides the range
+    /// the sheet declares, and Electron kept the blank columns inside it, so its
+    /// cells may have shifted left. Only a sheet that is imported is refused for it.
+    pub shifted_start: bool,
 }
 
 fn read_error<E>(_: E) -> String {
@@ -122,7 +126,7 @@ fn read_xlsx_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRo
 
 /// XLS loads every sheet on open, which cannot be interrupted; the reader itself
 /// enforces the cell limit, and laying the cells out checks the deadline.
-fn read_xls_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRows>, String> {
+fn read_xls_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<(NamedRows, bool)>, String> {
     // calamine copies a shared string into every cell that shows it while
     // opening, so the text is weighed before it is opened.
     check_xls_text(bytes, budget)?;
@@ -140,13 +144,6 @@ fn read_xls_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRow
         let range = workbook.worksheet_range(&name).map_err(read_error)?;
         let (top, left) = range.start().unwrap_or_default();
 
-        // calamine does not expose the range a sheet declares. A sheet whose
-        // first columns are blank may declare them (Electron kept them), so a
-        // sheet that starts after column A cannot be told from a shifted one.
-        if left > 0 {
-            return Err(XLS_STARTS_AFTER_FIRST_COLUMN.to_owned());
-        }
-
         let mut cells = Vec::new();
 
         for (row, column, value) in range.used_cells() {
@@ -156,7 +153,7 @@ fn read_xls_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRow
         }
 
         let bounds = bounding_box(&cells);
-        sheets.push((name, sheet_rows(cells, bounds, budget)?));
+        sheets.push(((name, sheet_rows(cells, bounds, budget)?), left > 0));
     }
 
     Ok(sheets)
@@ -181,8 +178,8 @@ fn read_zip_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRow
 /// Reads every sheet of the workbook in `bytes`. `file_name` only names sheets
 /// left with a default tab name.
 pub fn read_workbook_sheets(file_name: &str, bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<SheetData>, String> {
-    let sheets = if is_zip(bytes) {
-        read_zip_sheets(bytes, budget)?
+    let sheets: Vec<(NamedRows, bool)> = if is_zip(bytes) {
+        read_zip_sheets(bytes, budget)?.into_iter().map(|sheet| (sheet, false)).collect()
     } else if bytes.starts_with(&CFB_SIGNATURE) {
         read_xls_sheets(bytes, budget)?
     } else {
@@ -192,7 +189,7 @@ pub fn read_workbook_sheets(file_name: &str, bytes: &[u8], budget: &mut CellBudg
 
     Ok(sheets
         .into_iter()
-        .map(|(name, rows)| SheetData { slug: sheet_slug(&name, file_name), name, rows })
+        .map(|((name, rows), shifted_start)| SheetData { slug: sheet_slug(&name, file_name), name, rows, shifted_start })
         .collect())
 }
 
@@ -270,13 +267,13 @@ mod tests {
     }
 
     #[test]
-    fn an_xls_sheet_whose_first_used_column_is_not_the_first_is_refused() {
-        // The sheet declares a range this reader cannot see: Electron kept the
-        // blank columns inside it, so the cells here may have shifted left.
+    fn an_xls_sheet_whose_first_used_column_is_not_the_first_is_marked_as_shifted() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/spreadsheet-parity/cells/offset-range.xls");
         let workbook = fs::read(path).expect("fixture exists");
 
-        assert_eq!(read_xls_sheets(&workbook, &mut CellBudget::default()).map(|_| ()), Err(XLS_STARTS_AFTER_FIRST_COLUMN.to_owned()));
+        let sheets = read_workbook_sheets("offset-range.xls", &workbook, &mut CellBudget::default()).expect("the workbook is read");
+
+        assert!(sheets.iter().all(|sheet| sheet.shifted_start));
     }
 
     #[test]
