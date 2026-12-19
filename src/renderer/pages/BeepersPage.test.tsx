@@ -378,8 +378,6 @@ describe("BeepersPage", () => {
     fireEvent.change(screen.getByLabelText(/asignado a/i), { target: { value: "Marta Ruiz" } });
     // Use the form-department input directly to avoid table column header ambiguity
     fireEvent.change(form.querySelector("#form-department")!, { target: { value: "Planta 2" } });
-    // "Rol" uniquely matches the label (table header is "Rol" too — use id)
-    fireEvent.change(form.querySelector("#form-role")!, { target: { value: "Auxiliar" } });
     const optionalDetails = screen.getByText("Turno (opcional)").closest("details") as HTMLDetailsElement;
     expect(optionalDetails.open).toBe(false);
     fireEvent.click(screen.getByText("Turno (opcional)"));
@@ -398,6 +396,38 @@ describe("BeepersPage", () => {
     await waitFor(() => expectPathname("/beeper"));
   });
 
+  it("creates a new beeper with the BUSCA role and no role field", async () => {
+    setupWindowApi({ addBeeper: vi.fn().mockResolvedValue({ ...mockRecords[0], id: "bsc_003", deviceNumber: "B-003" }) });
+    renderPage("/beeper/new");
+    await openBuscaForm();
+
+    const form = screen.getByRole("form", { name: /Nuevo busca/i });
+    expect(within(form).queryByLabelText(/^Rol/i)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/número de busca/i), { target: { value: "B-003" } });
+    fireEvent.change(screen.getByLabelText(/asignado a/i), { target: { value: "Marta Ruiz" } });
+    fireEvent.change(form.querySelector("#form-department")!, { target: { value: "Planta 2" } });
+    fireEvent.submit(form);
+
+    await waitFor(() => expect(window.hospitalDirectory.addBeeper).toHaveBeenCalledWith(
+      expect.objectContaining({ role: "BUSCA" })
+    ));
+  });
+
+  it("keeps the stored role when editing a beeper", async () => {
+    setupWindowApi({ updateBeeper: vi.fn().mockResolvedValue(mockRecords[0]) });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /editar busca B-001/i }));
+
+    const form = await screen.findByRole("form", { name: /Editar busca/i });
+    expect(within(form).queryByLabelText(/^Rol/i)).not.toBeInTheDocument();
+    fireEvent.submit(form);
+
+    await waitFor(() => expect(window.hospitalDirectory.updateBeeper).toHaveBeenCalledWith(
+      mockRecords[0].id,
+      expect.objectContaining({ role: "Enfermera" })
+    ));
+  });
+
   it("keeps the default shift when creating from the main fields", async () => {
     setupWindowApi({ addBeeper: vi.fn().mockResolvedValue({ ...mockRecords[0], deviceNumber: "B-003" }) });
     renderPage("/beeper/new");
@@ -408,7 +438,6 @@ describe("BeepersPage", () => {
     fireEvent.change(screen.getByLabelText(/número de busca/i), { target: { value: "B-003" } });
     fireEvent.change(screen.getByLabelText(/asignado a/i), { target: { value: "Marta Ruiz" } });
     fireEvent.change(form.querySelector("#form-department")!, { target: { value: "Planta 2" } });
-    fireEvent.change(form.querySelector("#form-role")!, { target: { value: "Auxiliar" } });
     fireEvent.submit(form);
 
     await waitFor(() => expect(window.hospitalDirectory.addBeeper).toHaveBeenCalledWith(
@@ -433,7 +462,6 @@ describe("BeepersPage", () => {
     fireEvent.change(screen.getByLabelText(/número de busca/i), { target: { value: "B-003" } });
     fireEvent.change(screen.getByLabelText(/asignado a/i), { target: { value: "Marta Ruiz" } });
     fireEvent.change(form.querySelector("#form-department")!, { target: { value: "Planta 2" } });
-    fireEvent.change(form.querySelector("#form-role")!, { target: { value: "Auxiliar" } });
     fireEvent.change(screen.getByLabelText(/turno/i), { target: { value: "noche" } });
 
     fireEvent.submit(form);
@@ -716,7 +744,6 @@ describe("BeepersPage", () => {
     fireEvent.change(screen.getByLabelText(/número de busca/i), { target: { value: "B-004" } });
     fireEvent.change(screen.getByLabelText(/asignado a/i), { target: { value: "Carlos Díaz" } });
     fireEvent.change(form.querySelector("#form-department")!, { target: { value: "Radiología" } });
-    fireEvent.change(form.querySelector("#form-role")!, { target: { value: "Técnico" } });
 
     // Fire two submit events in rapid succession
     fireEvent.submit(form);
@@ -1288,7 +1315,6 @@ describe("BeepersPage", () => {
     fireEvent.change(screen.getByLabelText(/número de busca/i), { target: { value: "B-003" } });
     fireEvent.change(screen.getByLabelText(/asignado a/i), { target: { value: "Marta Ruiz" } });
     fireEvent.change(form.querySelector("#form-department")!, { target: { value: "Planta 2" } });
-    fireEvent.change(form.querySelector("#form-role")!, { target: { value: "Auxiliar" } });
     fireEvent.submit(form);
 
     await waitFor(() => expectPathname("/beeper"));
@@ -1302,7 +1328,6 @@ describe("BeepersPage", () => {
     fireEvent.change(screen.getByLabelText(/número de busca/i), { target: { value: "B-003" } });
     fireEvent.change(screen.getByLabelText(/asignado a/i), { target: { value: "Marta Ruiz" } });
     fireEvent.change(form.querySelector("#form-department")!, { target: { value: "Planta 2" } });
-    fireEvent.change(form.querySelector("#form-role")!, { target: { value: "Auxiliar" } });
     fireEvent.submit(form);
 
     expect(await screen.findByText("Busca guardado.")).toBeInTheDocument();

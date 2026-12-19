@@ -35,11 +35,13 @@ const DeleteIcon = () => (
   </svg>
 );
 
+const NEW_BEEPER_ROLE = "BUSCA";
+
 const emptyForm = (): EditableBeeperRecord => ({
   deviceNumber: "",
   assignedTo: "",
   department: "",
-  role: "",
+  role: NEW_BEEPER_ROLE,
   shift: "mañana",
   group: ""
 });
@@ -769,19 +771,6 @@ export const BeepersPage = () => {
                 value={formData.department}
                 onChange={(e) => setField("department", e.target.value)}
                 className="uppercase w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-hidden ring-scs-blue transition focus-visible:border-scs-blue focus-visible:bg-white focus-visible:ring-2"
-              />
-            </div>
-            <div>
-              <label htmlFor="form-role" className="mb-2 block text-sm font-medium text-slate-700">
-                Rol {!editingImportedId && <span aria-hidden="true" className="text-red-600">*</span>}
-              </label>
-              <input
-                id="form-role"
-                type="text"
-                required={!editingImportedId}
-                value={formData.role}
-                onChange={(e) => setField("role", e.target.value)}
-                className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-hidden ring-scs-blue transition focus-visible:border-scs-blue focus-visible:bg-white focus-visible:ring-2"
               />
             </div>
           </div>
