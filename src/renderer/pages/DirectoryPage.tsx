@@ -399,9 +399,6 @@ export const DirectoryPage = () => {
       >
         <div className="flex flex-col gap-4">
           <h2 id="directory-page-title" className="font-semibold text-scs-blueDark">{directoryTitle}</h2>
-          {centerDestination.id === "local-clinics" && (
-            <p className="text-base text-slate-500">C.L. significa Consultorio Local.</p>
-          )}
           {/* Free-text search plus a center selector on the aggregated health-center route. */}
           <div className="flex flex-col gap-3 md:flex-row md:items-end">
             <div className="flex-1">
@@ -416,7 +413,7 @@ export const DirectoryPage = () => {
                 placeholder="Buscar contacto o servicio"
                 type="search"
                 title={`Buscar en ${directoryTitle} — pulsa / para enfocar`}
-                className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-hidden ring-scs-blue transition focus-visible:border-scs-blue focus-visible:bg-white focus-visible:ring-2"
+                className="h-12 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 text-sm outline-hidden ring-scs-blue transition focus-visible:border-scs-blue focus-visible:bg-white focus-visible:ring-2"
               />
             </div>
           {(centerDestination.id === "health-centers" || centerDestination.id === "local-clinics") && (
@@ -428,7 +425,7 @@ export const DirectoryPage = () => {
                   id="health-center-filter"
                   value={selectedHealthCenter}
                   onChange={(event) => setSelectedHealthCenter(event.target.value)}
-                  className="focus-ring w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700"
+                  className="focus-ring h-12 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 text-sm text-slate-700"
                 >
                   <option value="">Todos los centros</option>
                   {healthCenterNames.map((name) => <option key={name} value={name}>{name}</option>)}

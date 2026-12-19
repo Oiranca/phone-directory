@@ -187,7 +187,6 @@ describe("DirectoryPage", () => {
 
     renderPageAt("/centers/health-centers");
 
-    expect(screen.queryByText("C.L. significa Consultorio Local.")).not.toBeInTheDocument();
     const centerFilter = await screen.findByLabelText("Centro de salud");
     expect(Array.from((centerFilter as HTMLSelectElement).options).map((option) => option.textContent)).toEqual([
       "Todos los centros",
@@ -205,7 +204,7 @@ describe("DirectoryPage", () => {
     expect(screen.getAllByText("Gáldar - Información").length).toBeGreaterThan(0);
   });
 
-  it("shows Consultorios Locales separately with the C.L. explanation", async () => {
+  it("shows Consultorios Locales separately with equal-height search and center controls", async () => {
     const contacts = structuredClone(defaultContacts);
     contacts.records = [
       { ...structuredClone(defaultContacts.records[1]!), id: "local-clinic", externalId: "local-clinic", displayName: "Mogán Playa, C.L. - Administración", location: { center: "Mogán Playa, C.L." }, source: { externalId: "local-clinic", sheetSlug: "centros-de-salud-mogan-playa", sheetRow: "1" } },
@@ -223,7 +222,9 @@ describe("DirectoryPage", () => {
 
     renderPageAt("/centers/local-clinics");
 
-    expect(screen.getByText("C.L. significa Consultorio Local.")).toHaveClass("text-base");
+    expect(screen.queryByText("C.L. significa Consultorio Local.")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Buscar")).toHaveClass("h-12");
+    expect(screen.getByLabelText("Centro de salud")).toHaveClass("h-12");
     expect(await screen.findByLabelText("Centro de salud")).toHaveTextContent("Mogán Playa, C.L.");
     expect(await screen.findAllByText("Mogán Playa, C.L. - Administración")).not.toHaveLength(0);
     expect(screen.queryByText("Agaete - Información")).not.toBeInTheDocument();
