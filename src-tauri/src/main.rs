@@ -999,6 +999,29 @@ fn check_directory_update(app: tauri::AppHandle) -> Result<serde_json::Value, St
 }
 
 #[tauri::command]
+fn preview_directory_update(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    directory_update::preview_release(&current_managed_paths(&app)?, &directory_update::JsonImportUnavailable)
+}
+
+#[tauri::command]
+fn confirm_directory_update(
+    app: tauri::AppHandle,
+    release: String,
+    import_token: String,
+    write_lock: State<'_, ContactWriteLock>,
+) -> Result<serde_json::Value, String> {
+    let paths = current_managed_paths(&app)?;
+    directory_update::apply_release(
+        &paths,
+        &write_lock.0,
+        &directory_update::JsonImportUnavailable,
+        || backups::create_backup(&paths).map(|_| ()).map_err(|error| error.to_string()),
+        &release,
+        &import_token,
+    )
+}
+
+#[tauri::command]
 fn start_auto_backup(app: tauri::AppHandle, started: State<'_, Mutex<bool>>) -> Result<(), String> {
     start_auto_backup_once(&started, || run_auto_backup(app))?;
     Ok(())
@@ -1069,6 +1092,8 @@ fn main() {
             recover_audit_log,
             start_auto_backup,
             check_directory_update,
+            preview_directory_update,
+            confirm_directory_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HospiAgenda")

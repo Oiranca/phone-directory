@@ -5,6 +5,7 @@ import {
   RESUME_GAP_MS,
   TICK_MS,
   dueCheckReason,
+  nextPromptState,
   useDirectoryUpdateCheck
 } from "./useDirectoryUpdateCheck";
 
@@ -39,7 +40,7 @@ describe("useDirectoryUpdateCheck", () => {
     const { result } = renderHook(() => useDirectoryUpdateCheck(true, check));
     await act(async () => {});
     expect(check).toHaveBeenCalledTimes(1);
-    expect(result.current).toBe("abc");
+    expect(result.current.release).toBe("abc");
   });
 
   it("does not check when disabled", async () => {
@@ -74,9 +75,9 @@ describe("useDirectoryUpdateCheck", () => {
       .mockResolvedValueOnce({ status: "up-to-date", release: "abc" });
     const { result } = renderHook(() => useDirectoryUpdateCheck(true, check));
     await act(async () => {});
-    expect(result.current).toBe("abc");
+    expect(result.current.release).toBe("abc");
     await act(async () => { vi.advanceTimersByTime(CHECK_INTERVAL_MS); });
-    expect(result.current).toBeNull();
+    expect(result.current.release).toBeNull();
   });
 
   it("survives a failed check and retries at the next scheduled one", async () => {
@@ -85,8 +86,66 @@ describe("useDirectoryUpdateCheck", () => {
       .mockResolvedValueOnce({ status: "available", release: "abc" });
     const { result } = renderHook(() => useDirectoryUpdateCheck(true, check));
     await act(async () => {});
-    expect(result.current).toBeNull();
+    expect(result.current.release).toBeNull();
     await act(async () => { vi.advanceTimersByTime(CHECK_INTERVAL_MS); });
-    expect(result.current).toBe("abc");
+    expect(result.current.release).toBe("abc");
+  });
+});
+
+describe("nextPromptState", () => {
+  const available = { status: "available", release: "r1" } as const;
+  const idle = { prompted: null, deferred: null };
+
+  it("prompts for a new release", () => {
+    expect(nextPromptState(idle, available, "startup")).toEqual({ prompted: "r1", deferred: null });
+  });
+
+  it("does not prompt twice for the release already being shown", () => {
+    const shown = { prompted: "r1", deferred: null };
+    expect(nextPromptState(shown, available, "interval")).toBe(shown);
+  });
+
+  it("keeps a deferred release quiet on resume and startup-free rechecks", () => {
+    const deferred = { prompted: null, deferred: "r1" };
+    expect(nextPromptState(deferred, available, "resume")).toBe(deferred);
+  });
+
+  it("prompts again for a deferred release at the next twelve-hour check", () => {
+    expect(nextPromptState({ prompted: null, deferred: "r1" }, available, "interval"))
+      .toEqual({ prompted: "r1", deferred: null });
+  });
+
+  it("prompts for a different release even while one is deferred", () => {
+    expect(nextPromptState({ prompted: null, deferred: "r0" }, available, "resume"))
+      .toEqual({ prompted: "r1", deferred: null });
+  });
+
+  it("forgets the deferral once the source is settled but not when it is unreachable", () => {
+    const deferred = { prompted: null, deferred: "r1" };
+    expect(nextPromptState(deferred, { status: "up-to-date", release: "r1" }, "interval").deferred).toBeNull();
+    expect(nextPromptState(deferred, { status: "unavailable", message: "x" }, "interval").deferred).toBe("r1");
+  });
+});
+
+describe("useDirectoryUpdateCheck deferral", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("hides a deferred release until the next twelve-hour check", async () => {
+    const check = vi.fn().mockResolvedValue({ status: "available", release: "abc" });
+    const { result } = renderHook(() => useDirectoryUpdateCheck(true, check));
+    await act(async () => {});
+    expect(result.current.release).toBe("abc");
+
+    act(() => result.current.defer());
+    expect(result.current.release).toBeNull();
+
+    vi.setSystemTime(Date.now() + RESUME_GAP_MS + TICK_MS);
+    await act(async () => { vi.advanceTimersByTime(TICK_MS); });
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(result.current.release).toBeNull();
+
+    await act(async () => { vi.advanceTimersByTime(CHECK_INTERVAL_MS); });
+    expect(result.current.release).toBe("abc");
   });
 });

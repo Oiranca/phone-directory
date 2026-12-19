@@ -4,6 +4,7 @@ import { Outlet } from "react-router";
 import { isRecoveryBootstrap } from "../../shared/types/contact";
 import type { ImportContactsResult, JsonImportPreview, ResetContactsResult } from "../../shared/types/contact";
 import { ConfirmDialog } from "../components/feedback/ConfirmDialog";
+import { DirectoryUpdatePrompt } from "../components/feedback/DirectoryUpdatePrompt";
 import { ErrorBoundary } from "../components/feedback/ErrorBoundary";
 import { LoadingStatus } from "../components/feedback/LoadingStatus";
 import { PathDisplay } from "../components/feedback/PathDisplay";
@@ -220,8 +221,7 @@ export const App = () => {
   const { pushToast } = useToast();
   const bootstrapErrorTitleRef = useRef<HTMLHeadingElement>(null);
   const isDataBridgeUnavailable = typeof window.hospitalDirectory?.getBootstrapData !== "function";
-  // The prompt that consumes this arrives with applying updates.
-  useDirectoryUpdateCheck(isTauri() && !isDataBridgeUnavailable);
+  const directoryUpdate = useDirectoryUpdateCheck(isTauri() && !isDataBridgeUnavailable);
 
   useEffect(() => {
     void ensureBootstrapLoaded();
@@ -299,6 +299,11 @@ export const App = () => {
       <ErrorBoundary>
         <Outlet />
       </ErrorBoundary>
+      <DirectoryUpdatePrompt
+        release={directoryUpdate.release}
+        onDefer={directoryUpdate.defer}
+        onApplied={directoryUpdate.markApplied}
+      />
     </AppShell>
   );
 };
