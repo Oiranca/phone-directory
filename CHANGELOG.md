@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.8.2] - 2026-12-19
+
+### Changed
+
+- Remove the Busca role input; new Buscas are saved with the `BUSCA` role and edits keep the stored role.
+- Show the department input in uppercase while typing.
+
+### Fixed
+
+- Widen the desktop navigation rail so the Consultorios Locales label no longer wraps.
+
 ## [0.8.1] - 2026-12-13
 
 ### Fixed

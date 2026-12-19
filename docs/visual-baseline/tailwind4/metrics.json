@@ -51,7 +51,7 @@
     },
     "navigation": {
       "position": "sticky",
-      "width": 192
+      "width": 208
     },
     "route": "directory",
     "viewport": {
@@ -81,7 +81,7 @@
     },
     "navigation": {
       "position": "sticky",
-      "width": 192
+      "width": 208
     },
     "route": "directory",
     "viewport": {
@@ -111,7 +111,7 @@
     },
     "navigation": {
       "position": "sticky",
-      "width": 192
+      "width": 208
     },
     "route": "directory",
     "viewport": {
@@ -171,7 +171,7 @@
     },
     "navigation": {
       "position": "sticky",
-      "width": 192
+      "width": 208
     },
     "route": "new-record",
     "viewport": {
@@ -201,7 +201,7 @@
     },
     "navigation": {
       "position": "sticky",
-      "width": 192
+      "width": 208
     },
     "route": "new-record",
     "viewport": {
@@ -231,7 +231,7 @@
     },
     "navigation": {
       "position": "sticky",
-      "width": 192
+      "width": 208
     },
     "route": "new-record",
     "viewport": {
@@ -291,7 +291,7 @@
     },
     "navigation": {
       "position": "sticky",
-      "width": 192
+      "width": 208
     },
     "route": "beepers",
     "viewport": {
@@ -321,7 +321,7 @@
     },
     "navigation": {
       "position": "sticky",
-      "width": 192
+      "width": 208
     },
     "route": "beepers",
     "viewport": {
@@ -351,7 +351,7 @@
     },
     "navigation": {
       "position": "sticky",
-      "width": 192
+      "width": 208
     },
     "route": "beepers",
     "viewport": {
@@ -411,7 +411,7 @@
     },
     "navigation": {
       "position": "sticky",
-      "width": 192
+      "width": 208
     },
     "route": "settings",
     "viewport": {
@@ -441,7 +441,7 @@
     },
     "navigation": {
       "position": "sticky",
-      "width": 192
+      "width": 208
     },
     "route": "settings",
     "viewport": {
@@ -471,7 +471,7 @@
     },
     "navigation": {
       "position": "sticky",
-      "width": 192
+      "width": 208
     },
     "route": "settings",
     "viewport": {
