@@ -60,7 +60,8 @@ case "\${1:-}" in
   tauri)
     printf '%s\n' "\$*" > '$sandbox/tauri-build.argv'
     printf 'TAURI_CONFIG=%s\n' "\${TAURI_CONFIG-unset}" > '$sandbox/tauri-env.marker'
-    [[ "\$*" == "tauri build --no-bundle --target $TARGET" ]] || exit 90
+    printf 'CARGO_TARGET_DIR=%s\n' "\${CARGO_TARGET_DIR-unset}" >> '$sandbox/tauri-env.marker'
+    [[ "\$*" == "tauri build --no-bundle --target $TARGET -- --locked" ]] || exit 90
     mkdir -p '$sandbox/dist' '$sandbox/src-tauri/target/$TARGET/release'
     printf '<script src="/assets/index-AbC123.js"></script>\n' > '$sandbox/dist/index.html'
     if [[ -n "\${STUB_NO_EMBED:-}" ]]; then
@@ -81,6 +82,11 @@ STUB
   # `audit --version` -> ok unless STUB_NO_CARGO_AUDIT; anything else -> ok.
   cat > "$bin/cargo" <<STUB
 #!/usr/bin/env bash
+if [[ "\${1:-}" == test ]]; then
+  printf '%s\n' "\$*" > '$sandbox/cargo-test.argv'
+  [[ "\$*" == "test --locked "* ]] || exit 95
+  exit 0
+fi
 if [[ "\${1:-}" == audit ]]; then
   [[ "\${2:-}" == --version ]] && { [[ -z "\${STUB_NO_CARGO_AUDIT:-}" ]]; exit; }
   if [[ -n "\${STUB_CARGO_VULN:-}" ]]; then printf '%s' '$CARGO_VULN_JSON'; else printf '%s' '$CARGO_CLEAN_JSON'; fi
@@ -91,7 +97,15 @@ STUB
   for tool in x86_64-w64-mingw32-gcc x86_64-w64-mingw32-windres; do
     printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$tool"
   done
-  printf '#!/usr/bin/env bash\n[[ "${1:-}" == rev-parse ]] && printf "deadbee\\n"\nexit 0\n' > "$bin/git"
+  cat > "$bin/git" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  "rev-parse --short HEAD") printf 'deadbee\n' ;;
+  "rev-parse --abbrev-ref HEAD") printf 'kx/test-branch\n' ;;
+  "status --porcelain") [[ -z "${STUB_DIRTY:-}" ]] || printf ' M scripts/x\n' ;;
+esac
+exit 0
+STUB
   chmod +x "$bin"/*
   printf '%s' "$sandbox"
 }
@@ -103,7 +117,8 @@ run_release() {
   while [[ "$1" != "--" ]]; do envs+=("$1"); shift; done
   shift
   RC=0
-  OUT="$(env "${envs[@]}" PATH="$sandbox/.bin:$PATH" bash "$sandbox/scripts/release-usb-tauri.sh" "$@" 2>&1)" || RC=$?
+  # ${envs[@]+...}: an empty array is an unbound variable under bash 3.2 + set -u.
+  OUT="$(env ${envs[@]+"${envs[@]}"} PATH="${RUN_PATH:-$sandbox/.bin:$PATH}" bash "$sandbox/scripts/release-usb-tauri.sh" "$@" 2>&1)" || RC=$?
 }
 
 PKG() { printf '%s/dist-portable/usb-package' "$1"; }
@@ -127,14 +142,14 @@ manifest_has "$S" "embedded version differs" && pass "manifest notes a version m
 
 # every file except the manifest and its checksum file is in the checksum list
 listed="$(awk '{print $2}' "$(PKG "$S")/RELEASE_MANIFEST.txt.sha256" | sort)"
-expected="$(cd "$(PKG "$S")" && find . -type f ! -name RELEASE_MANIFEST.txt ! -name RELEASE_MANIFEST.txt.sha256 | sort)"
-[[ -n "$listed" && "$listed" == "$expected" ]] && pass "checksum list covers every file but the manifest and its checksum file" || fail "checksum list coverage: listed=[$listed] expected=[$expected]"
+expected="$(cd "$(PKG "$S")" && find . -type f ! -name RELEASE_MANIFEST.txt ! -name RELEASE_MANIFEST.txt.sha256 ! -path './portable-data/*' | sort)"
+[[ -n "$listed" && "$listed" == "$expected" ]] && pass "checksum list covers every file but the manifest, its checksum file and portable-data" || fail "checksum list coverage: listed=[$listed] expected=[$expected]"
 (cd "$(PKG "$S")" && shasum -a 256 -c RELEASE_MANIFEST.txt.sha256 >/dev/null 2>&1) && pass "checksums verify" || fail "checksums verify"
 
 S="$(new_sandbox)"
 run_release "$S" AUDIT_GATE_TEST_MODE=1 AUDIT_ALLOWLIST=/tmp/evil.json TAURI_CONFIG='{"build":{}}' -- win
 [[ "$(cat "$S/audit-env.marker")" == "TEST_MODE=unset ALLOWLIST=unset" ]] && pass "inherited AUDIT_GATE_TEST_MODE and AUDIT_ALLOWLIST are neutralised" || fail "inherited audit sentinels reach the gate: $(cat "$S/audit-env.marker")"
-[[ "$(cat "$S/tauri-env.marker")" == "TAURI_CONFIG=unset" ]] && pass "inherited TAURI_CONFIG is neutralised" || fail "inherited TAURI_CONFIG reaches the build"
+grep -qx "TAURI_CONFIG=unset" "$S/tauri-env.marker" && pass "inherited TAURI_CONFIG is neutralised" || fail "inherited TAURI_CONFIG reaches the build"
 
 S="$(new_sandbox)"
 run_release "$S" SKIP_AUDIT=1 SKIP_AUDIT_REASON="offline lab build" -- win
@@ -199,6 +214,61 @@ else
   fail "--data-dir seeds portable-data (rc=$RC)"
 fi
 
+S="$(new_sandbox)"; D="$S/data2"; mkdir -p "$D"
+printf '{"records":[]}' > "$D/contacts.json"; printf '{"records":[]}' > "$D/beepers.json"
+run_release "$S" -- win --data-dir "$D"
+if [[ $RC -eq 0 ]] && ! grep -q "portable-data" "$(PKG "$S")/RELEASE_MANIFEST.txt.sha256" && [[ -f "$(PKG "$S")/portable-data/data/contacts.json" ]] \
+  && manifest_has "$S" "never overwrite portable-data"; then
+  pass "seeded portable-data is excluded from the checksums and the manifest says to never overwrite it"
+else
+  fail "portable-data excluded from checksums (rc=$RC)"
+fi
+(cd "$(PKG "$S")" && printf '{"records":[1]}' > portable-data/data/contacts.json && shasum -a 256 -c RELEASE_MANIFEST.txt.sha256 >/dev/null 2>&1) && pass "checksums still verify after the user data changed" || fail "checksums fail after the user data changed"
+
+S="$(new_sandbox)"
+run_release "$S" -- win
+[[ "$(cat "$S/cargo-test.argv")" == "test --locked --manifest-path $S/src-tauri/Cargo.toml" ]] && pass "cargo test runs with --locked" || fail "cargo test argv: $(cat "$S/cargo-test.argv" 2>&1)"
+[[ "$(cat "$S/tauri-build.argv")" == "tauri build --no-bundle --target $TARGET -- --locked" ]] && pass "the Tauri build runs with --locked" || fail "tauri build argv"
+manifest_has "$S" "Source commit: deadbee" && ! manifest_has "$S" "uncommitted changes" && manifest_has "$S" "Source branch: kx/test-branch" && pass "a clean tree records commit and branch" || fail "clean provenance"
+
+S="$(new_sandbox)"
+run_release "$S" STUB_DIRTY=1 -- win
+manifest_has "$S" "Source commit: deadbee (uncommitted changes)" && pass "a dirty tree is marked in the manifest" || fail "dirty provenance (rc=$RC)"
+
+S="$(new_sandbox)"
+run_release "$S" CARGO_TARGET_DIR=/tmp/elsewhere -- win
+grep -qx "CARGO_TARGET_DIR=unset" "$S/tauri-env.marker" && pass "inherited CARGO_TARGET_DIR is neutralised" || fail "inherited CARGO_TARGET_DIR reaches the build"
+
+S="$(new_sandbox)"; mkdir -p "$(PKG "$S")"; printf 'last good\n' > "$(PKG "$S")/HospiAgenda.exe"
+run_release "$S" STUB_AUDIT_FAIL=1 -- win
+[[ $RC -ne 0 && "$(cat "$(PKG "$S")/HospiAgenda.exe" 2>/dev/null)" == "last good" ]] && pass "a failed gate keeps the previous package" || fail "a failed gate keeps the previous package (rc=$RC)"
+
+S="$(new_sandbox)"
+TOOLS="$ROOT/tools-$$"; mkdir -p "$TOOLS"
+for t in bash env node git grep sed awk sort xargs find tr head tail cat cp mkdir rm chmod date uname mktemp dirname cut wc; do
+  p="$(command -v "$t")" && ln -sf "$p" "$TOOLS/$t"
+done
+RUN_PATH="$S/.bin:$TOOLS" run_release "$S" -- win
+[[ $RC -eq 1 ]] && grep -q "shasum or sha256sum" <<<"$OUT" && pass "a missing checksum tool is a hard error" || fail "missing checksum tool (rc=$RC) $OUT"
+unset RUN_PATH
+
+S="$(new_sandbox)"
+run_release "$S" STUB_NO_CARGO_AUDIT=1 SKIP_CARGO_AUDIT=1 SKIP_CARGO_AUDIT_REASON="audit tool not installed on this machine" -- win
+[[ $RC -eq 0 ]] && manifest_has "$S" "BYPASSED — reason: audit tool not installed" && pass "SKIP_CARGO_AUDIT works without cargo-audit installed" || fail "skip without cargo-audit (rc=$RC) $OUT"
+
+S="$(new_sandbox)"; mkdir -p "$S/dist-portable/seed"; printf '{"records":[]}' > "$S/dist-portable/seed/contacts.json"; printf '{"records":[]}' > "$S/dist-portable/seed/beepers.json"
+run_release "$S" -- win --data-dir "$S/dist-portable/seed"
+[[ $RC -eq 2 ]] && grep -q "cannot be inside dist-portable" <<<"$OUT" && pass "--data-dir inside dist-portable is refused" || fail "--data-dir inside dist-portable (rc=$RC) $OUT"
+
+S="$(new_sandbox)"
+run_release "$S" -- win --bogus
+[[ $RC -eq 2 ]] && grep -q "Unknown release argument: --bogus" <<<"$OUT" && pass "an unknown argument is refused" || fail "unknown argument (rc=$RC)"
+
+S="$(new_sandbox)"; D="$S/data3"; mkdir -p "$D"
+printf '{"records":[]}' > "$D/contacts.json"; printf '{"records":[]}' > "$D/beepers.json"
+run_release "$S" STUB_AUDIT_FAIL=1 -- win --data-dir "$D"
+[[ $RC -ne 0 && ! -f "$S/tauri-build.argv" ]] && pass "--data-dir with a failing gate aborts before the build" || fail "--data-dir with a failing gate (rc=$RC)"
+
 # --- validate-initial-data.mjs ---------------------------------------------------
 
 printf '\nvalidate-initial-data.mjs\n'
@@ -257,6 +327,8 @@ core '[{"id":"RUSTSEC-0000-0002","package":"other","reason":"x","expires":"2999-
 [[ $RC -eq 2 ]] && pass "an allowlist entry for another package does not accept it" || fail "allowlist package match (rc=$RC)"
 core '[{"id":"RUSTSEC-0000-0002","package":"stubvuln","reason":"x"}]' "$CARGO_VULN_JSON"
 [[ $RC -eq 3 ]] && pass "an allowlist entry without expiry is rejected" || fail "allowlist entry without expiry (rc=$RC)"
+core '[]' '{"vulnerabilities":{"list":[]},"warnings":{"yanked":[{"advisory":null,"package":{"name":"yankedcrate","version":"1.2.3"}}]}}'
+[[ $RC -eq 0 && "$OUT" == *"yanked: no advisory id yankedcrate 1.2.3"* ]] && pass "a yanked warning without an advisory is listed" || fail "yanked without advisory (rc=$RC) $OUT"
 core '[]' "$CARGO_CLEAN_JSON"
 [[ $RC -eq 0 && "$OUT" == *"unmaintained: RUSTSEC-0000-0001"* ]] && pass "warnings are listed and do not fail" || fail "warnings (rc=$RC) $OUT"
 
