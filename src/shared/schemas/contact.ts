@@ -266,8 +266,7 @@ export const editableAppSettingsSchema = appSettingsSchema.pick({
   dataFilePath: true,
   backupDirectoryPath: true,
   ui: true,
-  lastImportedAt: true,
-  updateSourcePath: true
+  lastImportedAt: true
 }).extend({
   // "" is how a save clears the source; the backend never stores it.
   updateSourcePath: z.string().trim().optional()

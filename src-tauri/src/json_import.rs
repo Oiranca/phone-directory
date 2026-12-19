@@ -38,6 +38,7 @@ const SOURCE_ACCESS: &str = "No se pudo acceder al archivo seleccionado.";
 const STALE_IMPORT: &str = "La importación JSON ya no es válida. Vuelve a seleccionar el archivo.";
 const SOURCE_CHANGED: &str = "El archivo seleccionado cambió después de la vista previa. Vuelve a seleccionarlo.";
 const INVALID_JSON: &str = "El archivo no es un JSON válido.";
+const ROLLBACK_FAILED: &str = "No se pudo importar el archivo combinado ni restaurar los buscas anteriores. Revisa los buscas y restaura la última copia de seguridad.";
 const TOO_MANY_FIELDS: &str = "El archivo JSON contiene demasiados campos para procesarlo de forma segura.";
 
 fn too_large() -> String {
@@ -492,9 +493,8 @@ where
     if let Err(import_error) = crate::write_configured_contacts(paths, &contacts) {
         return Err(match write_beepers(&current_beepers) {
             Ok(()) => import_error,
-            Err(rollback_error) => format!(
-                "No se pudo importar el archivo combinado ni restaurar los buscas anteriores. Importación: {import_error}. Restauración: {rollback_error}."
-            ),
+            // The raw causes stay out of the message: it reaches the user.
+            Err(_) => ROLLBACK_FAILED.to_owned(),
         });
     }
 
@@ -1084,7 +1084,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_combined_import_reports_both_failures_when_the_rollback_also_fails() {
+    fn a_combined_import_reports_a_user_facing_message_when_the_rollback_also_fails() {
         let fixture = ReadOnlyContacts::new();
         if !fixture.is_enforced() {
             return;
@@ -1098,8 +1098,18 @@ mod tests {
         })
         .unwrap_err();
 
-        assert!(error.contains("ni restaurar los buscas anteriores"), "{error}");
-        assert!(error.contains("Restauración: disk unavailable"), "{error}");
+        assert_eq!(error, ROLLBACK_FAILED);
+        assert!(!error.contains("disk unavailable"), "raw causes must not reach the user: {error}");
         assert_eq!(fs::read(fixture.contacts_directory.join("contacts.json")).unwrap(), fixture.contacts_before);
+    }
+
+    #[test]
+    fn user_facing_messages_are_capitalised_sentences() {
+        for message in [
+            SOURCE_ACCESS, STALE_IMPORT, SOURCE_CHANGED, INVALID_JSON, TOO_MANY_FIELDS,
+            INVALID_STRUCTURE, ROLLBACK_FAILED, &too_large(), &too_deep(),
+        ] {
+            assert!(message.chars().next().is_some_and(char::is_uppercase), "{message}");
+        }
     }
 }

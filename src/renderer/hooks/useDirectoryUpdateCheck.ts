@@ -42,7 +42,8 @@ export interface DirectoryUpdateCheckState {
   release: string | null;
   defer: () => void;
   skip: () => void;
-  markApplied: () => void;
+  /** `recorded` is false when the import succeeded but the backend could not record the release. */
+  markApplied: (recorded?: boolean) => void;
 }
 
 /**
@@ -86,10 +87,11 @@ export const useDirectoryUpdateCheck = (
     });
   }, [show]);
 
-  const markApplied = useCallback(() => {
+  const markApplied = useCallback((recorded = true) => {
     const current = prompted.current;
     show(null);
-    if (current !== null) record({ status: "up-to-date", release: current });
+    // An unrecorded release is offered again by the next check, so do not say it is up to date.
+    if (current !== null) record({ status: recorded ? "up-to-date" : "available", release: current });
   }, [show]);
 
   useEffect(() => {
@@ -97,6 +99,7 @@ export const useDirectoryUpdateCheck = (
 
     let cancelled = false;
     let inFlight = false;
+    let rerunQueued = false;
     let lastTick = Date.now();
 
     const run = () => {
@@ -116,6 +119,10 @@ export const useDirectoryUpdateCheck = (
         })
         .finally(() => {
           inFlight = false;
+          if (rerunQueued && !cancelled) {
+            rerunQueued = false;
+            run();
+          }
         });
     };
 
@@ -128,7 +135,7 @@ export const useDirectoryUpdateCheck = (
       if (due) run();
     };
 
-    useDirectoryUpdateStatus.setState({ checkNow: () => { if (!inFlight) run(); } });
+    useDirectoryUpdateStatus.setState({ checkNow: () => { if (inFlight) rerunQueued = true; else run(); } });
     tick();
     const timer = setInterval(tick, TICK_MS);
     return () => {

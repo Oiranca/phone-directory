@@ -234,4 +234,25 @@ describe("useDirectoryUpdateCheck", () => {
     act(() => result.current.markApplied());
     expect(useDirectoryUpdateStatus.getState().lastCheck?.result).toEqual({ status: "up-to-date", release: "abc" });
   });
+
+  it("does not say up to date when the release was imported but could not be recorded", async () => {
+    const check = vi.fn().mockResolvedValue(available);
+    const { result } = renderHook(() => useDirectoryUpdateCheck(true, check));
+    await act(async () => {});
+    act(() => result.current.markApplied(false));
+    expect(useDirectoryUpdateStatus.getState().lastCheck?.result).toEqual({ status: "available", release: "abc" });
+  });
+
+  it("queues one more check when asked while a check is running", async () => {
+    let finish: (value: api.DirectoryUpdateCheck) => void = () => {};
+    const check = vi.fn()
+      .mockReturnValueOnce(new Promise<api.DirectoryUpdateCheck>((resolve) => { finish = resolve; }))
+      .mockResolvedValue({ status: "not-configured" });
+    renderHook(() => useDirectoryUpdateCheck(true, check));
+    act(() => { useDirectoryUpdateStatus.getState().checkNow(); useDirectoryUpdateStatus.getState().checkNow(); });
+    expect(check).toHaveBeenCalledTimes(1);
+
+    await act(async () => { finish({ status: "not-configured" }); });
+    expect(check).toHaveBeenCalledTimes(2);
+  });
 });

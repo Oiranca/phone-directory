@@ -243,7 +243,10 @@ pub fn apply_release(
     }
     let _guard = write_lock.lock().map_err(|_| "contact write lock failed".to_owned())?;
     match read_source(paths, now_ms())? {
-        Source::Unavailable => return Err(UNREADABLE.to_owned()),
+        Source::Unavailable => {
+            flow.cancel(import_token);
+            return Err(UNREADABLE.to_owned());
+        }
         Source::Found { release: current, state, .. } if current == release && state != ReleaseState::Applied => {}
         _ => {
             flow.cancel(import_token);
@@ -505,19 +508,42 @@ mod tests {
 
     // Deferral and skipping
 
-    #[test]
-    fn a_deferral_longer_than_one_interval_is_clamped_when_stored_and_ignored_when_read() {
+    fn deferred_until(until: u64) -> (Fixture, String) {
         let fixture = fixture(json!({}));
         let source = fixture.publish("{\"a\":1}");
         fixture.point_at(&source);
         let release = release_of("{\"a\":1}");
-        defer_release(&fixture.paths, &fixture.lock, &release, u64::MAX).unwrap();
+        let mut settings = read_settings(&fixture.paths.settings_file_path).unwrap();
+        settings["deferredRelease"] = json!({ "release": release, "until": until });
+        write_settings(&fixture.paths.settings_file_path, &settings).unwrap();
+        (fixture, release)
+    }
+
+    #[test]
+    fn a_deferral_is_clamped_to_one_interval_when_stored() {
+        let fixture = fixture(json!({}));
+        let source = fixture.publish("{\"a\":1}");
+        fixture.point_at(&source);
+        defer_release(&fixture.paths, &fixture.lock, &release_of("{\"a\":1}"), u64::MAX).unwrap();
         let stored = read_settings(&fixture.paths.settings_file_path).unwrap()["deferredRelease"]["until"].as_u64().unwrap();
         assert!(stored <= now_ms() + MAX_DEFERRAL_MS);
+    }
 
-        let mut settings = read_settings(&fixture.paths.settings_file_path).unwrap();
-        settings["deferredRelease"] = json!({ "release": release, "until": NOW + MAX_DEFERRAL_MS + 1 });
-        write_settings(&fixture.paths.settings_file_path, &settings).unwrap();
+    #[test]
+    fn a_stored_deferral_longer_than_one_interval_is_ignored() {
+        let (fixture, _) = deferred_until(NOW + MAX_DEFERRAL_MS + 1);
+        assert_eq!(check_release_at(&fixture.paths, NOW).unwrap()["status"], "available");
+    }
+
+    #[test]
+    fn a_deferral_of_exactly_one_interval_still_hides_the_release() {
+        let (fixture, _) = deferred_until(NOW + MAX_DEFERRAL_MS);
+        assert_eq!(check_release_at(&fixture.paths, NOW).unwrap()["status"], "deferred");
+    }
+
+    #[test]
+    fn a_deferral_ends_at_its_deadline() {
+        let (fixture, _) = deferred_until(NOW);
         assert_eq!(check_release_at(&fixture.paths, NOW).unwrap()["status"], "available");
     }
 
@@ -721,6 +747,7 @@ mod tests {
         let calls = RefCell::new(Vec::new());
         assert_eq!(preview_release(&fixture.paths, &fake(&calls)).unwrap_err(), UNREADABLE);
         assert_eq!(apply_release(&fixture.paths, &fixture.lock, &fake(&calls), &release_of("x"), "token").unwrap_err(), UNREADABLE);
+        assert_eq!(*calls.borrow(), vec!["cancel:token"], "the staged import is discarded");
     }
 
     #[test]
@@ -855,6 +882,13 @@ mod tests {
     impl Fixture {
         fn pending_token(&self) -> Option<String> {
             json_import::pending_token(&self.pending)
+        }
+    }
+
+    #[test]
+    fn user_facing_messages_are_capitalised_sentences() {
+        for message in [NOT_A_DIRECTORY, CHANGED_WHILE_PREVIEWING, NO_RELEASE, UNREADABLE] {
+            assert!(message.chars().next().is_some_and(char::is_uppercase), "{message}");
         }
     }
 }

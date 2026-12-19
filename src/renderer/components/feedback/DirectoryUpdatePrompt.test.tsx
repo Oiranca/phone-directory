@@ -100,7 +100,7 @@ describe("DirectoryUpdatePrompt", () => {
     const { onApplied } = renderPrompt();
     await openReview();
     fireEvent.click(screen.getByRole("button", { name: "Aplicar actualización" }));
-    await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onApplied).toHaveBeenCalledWith(true));
     expect(api.confirmDirectoryUpdate).toHaveBeenCalledWith("r1", "token-1");
     expect(initialize).toHaveBeenCalledWith(importResult);
   });
@@ -163,7 +163,7 @@ describe("DirectoryUpdatePrompt", () => {
     await openReview();
     fireEvent.click(screen.getByRole("button", { name: "Aplicar actualización" }));
 
-    await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onApplied).toHaveBeenCalledWith(false));
     expect(initialize).toHaveBeenCalledWith(importResult);
     expect(await screen.findByText(/no se pudo registrar la versión/)).toBeInTheDocument();
   });

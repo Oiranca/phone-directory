@@ -14,7 +14,7 @@ interface DirectoryUpdatePromptProps {
   release: string | null;
   onDefer: () => void;
   onSkip: () => void;
-  onApplied: () => void;
+  onApplied: (recorded: boolean) => void;
 }
 
 const PREVIEW_FAILED = "No se pudo preparar la actualización del directorio.";
@@ -100,7 +100,7 @@ export const DirectoryUpdatePrompt = ({ release, onDefer, onSkip, onApplied }: D
       const result = await confirmDirectoryUpdate(staged.release, staged.preview.importToken);
       initialize(result.result);
       setStaged(null);
-      onApplied();
+      onApplied(!result.recordFailed);
       pushToast(result.recordFailed
         ? { type: "error", message: "Directorio actualizado, pero no se pudo registrar la versión. Puede volver a ofrecerse." }
         : { type: "success", message: "Directorio actualizado." });
@@ -133,6 +133,7 @@ export const DirectoryUpdatePrompt = ({ release, onDefer, onSkip, onApplied }: D
         confirmDisabled={isBusy}
         cancelDisabled={isBusy}
         busyMessage={isBusy ? "Preparando la actualización…" : undefined}
+        focusOnRecover="confirm"
         onConfirm={() => { void handleReview(); }}
         onCancel={handleLater}
       >
