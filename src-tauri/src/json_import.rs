@@ -992,12 +992,12 @@ mod tests {
     #[test]
     fn only_json_files_are_previewed_and_other_extensions_are_reported() {
         let workspace = workspace();
-        let csv = workspace.directory.join("agenda.CSV");
-        fs::write(&csv, "a,b").unwrap();
+        let unsupported = workspace.directory.join("agenda.ODS");
+        fs::write(&unsupported, "a,b").unwrap();
 
-        let answer = preview_selected_file(&workspace.paths, &workspace.pending, &csv).unwrap();
+        let answer = preview_selected_file(&workspace.paths, &workspace.pending, &unsupported).unwrap();
 
-        assert_eq!(answer, json!({ "kind": "unsupported-extension", "extension": "csv" }));
+        assert_eq!(answer, json!({ "kind": "unsupported-extension", "extension": "ods" }));
         assert_eq!(workspace.confirm("anything").unwrap_err(), STALE_IMPORT);
     }
 
