@@ -264,7 +264,7 @@ fn source_name(path: &Path) -> String {
 
 /// Reads the file the user picked. Like the Electron flow it follows symlinks
 /// (the user chose this path), but it still requires a regular file within the size limit.
-fn read_source(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_source(path: &Path) -> Result<Vec<u8>, String> {
     let access = |_: io::Error| SOURCE_ACCESS.to_owned();
     // Checked before opening so a FIFO or device cannot block the open.
     if !fs::metadata(path).map_err(access)?.is_file() {

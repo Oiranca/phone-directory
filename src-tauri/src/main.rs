@@ -1087,6 +1087,11 @@ fn defer_directory_update(app: tauri::AppHandle, release: String, until_ms: u64,
 }
 
 #[tauri::command(async)]
+fn clear_skipped_directory_update(app: tauri::AppHandle, write_lock: State<'_, ContactWriteLock>) -> Result<(), String> {
+    directory_update::clear_skipped(&current_managed_paths(&app)?, &write_lock.0)
+}
+
+#[tauri::command(async)]
 fn skip_directory_update(app: tauri::AppHandle, release: String, write_lock: State<'_, ContactWriteLock>) -> Result<(), String> {
     directory_update::skip_release(&current_managed_paths(&app)?, &write_lock.0, &release)
 }
@@ -1168,6 +1173,7 @@ fn main() {
             cancel_directory_update,
             defer_directory_update,
             skip_directory_update,
+            clear_skipped_directory_update,
             pick_and_import_dataset,
             confirm_json_import,
             cancel_json_import,
