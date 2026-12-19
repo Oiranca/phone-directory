@@ -45,9 +45,22 @@ The bundle is `src-tauri/target/release/bundle/macos/HospiAgenda.app`. Copy the
 `.app` to the USB root, then double-click `HospiAgenda.app` in Finder. This is
 an unsigned local test bundle, not a distributable release. `portable-data/`
 sits beside the app. The command above generated this bundle on macOS, but it
-does not verify launch from physical USB or create a Windows package. Tauri
-bundling remains disabled in the default config, and `pnpm run release:usb`
-still builds Electron.
+does not verify launch from physical USB. Tauri bundling remains disabled in
+the default config, and `pnpm run release:usb` still builds Electron.
+
+Build the Tauri Windows USB package from macOS or Linux (needs
+`brew install mingw-w64` and `rustup target add x86_64-pc-windows-gnu`):
+
+```bash
+pnpm run release:usb:tauri -- win [--data-dir <managed-data-directory>]
+```
+
+It writes `dist-portable/usb-package/` with `HospiAgenda.exe`,
+`WebView2Loader.dll`, a Spanish `README.txt`, the manifest with SHA-256
+checksums, and `portable-data/` (empty, or seeded from `--data-dir`). It runs
+the same dependency audit gate as the Electron release. It has been built but
+not launched on Windows; the verification checklist is in
+[USB_RELEASE_HANDOFF_CHECKLIST.md](./docs/USB_RELEASE_HANDOFF_CHECKLIST.md#not-verified-no-windows-machine-at-build-time).
 
 The `pnpm tauri:build:raw` executable stores default managed data in
 `portable-data/` beside that executable:

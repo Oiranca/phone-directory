@@ -1,7 +1,70 @@
 # USB Release Handoff Checklist
 
-This checklist currently covers the Electron USB package. `pnpm run release:usb`
-uses `electron-builder`; it does not build a Tauri package.
+This checklist covers two USB packages: the Tauri Windows package
+(`pnpm run release:usb:tauri`, below) and the Electron package
+(`pnpm run release:usb`, which uses `electron-builder`).
+
+## Tauri Windows USB package
+
+One command on macOS (or Linux) produces a folder to copy to a USB stick and
+run on Windows by double-clicking `HospiAgenda.exe`:
+
+```bash
+pnpm run release:usb:tauri -- win [--data-dir <managed-data-directory>]
+```
+
+Build requirements (GNU route; no Microsoft SDK or licence involved):
+
+```bash
+brew install mingw-w64
+rustup target add x86_64-pc-windows-gnu
+```
+
+The script checks them first and prints what is missing. It then runs the same
+steps as the Electron release: typecheck, the dependency audit gate
+(`scripts/lib/audit-gate.sh`, including the documented `SKIP_AUDIT` bypass),
+`pnpm test` and `cargo test`, then `pnpm tauri build --no-bundle --target
+x86_64-pc-windows-gnu`. It does not run the agent-browser E2E, which drives
+Electron. The build must go through the Tauri CLI: a plain `cargo build
+--release` omits the `custom-protocol` feature and the executable would load
+the dev server URL instead of its embedded frontend.
+
+`--data-dir` takes the same app-managed directory and has the same validation
+as the Electron script (`contacts.json` and `beepers.json` required,
+`settings.json` only with both `managedPaths` flags true).
+
+Output in `dist-portable/usb-package/`:
+
+```txt
+HospiAgenda.exe              Tauri executable, frontend embedded
+WebView2Loader.dll           required beside the exe (loaded at startup)
+README.txt                   Spanish operator instructions
+RELEASE_MANIFEST.txt         version, commit, audit status, signing status
+RELEASE_MANIFEST.txt.sha256  SHA-256 of every other file
+portable-data/               empty, or data/{contacts,beepers,settings}.json
+```
+
+A release executable resolves its data to `portable-data/` beside the exe (a
+release build counts as packaged; debug builds use the OS app-data location).
+
+### Not verified (no Windows machine at build time)
+
+Run this on a Windows 10/11 machine before handing the USB over, and report
+the result in #553/#554:
+
+- [ ] `HospiAgenda.exe` launches by double-click from the USB (not only from
+      the local disk), with `WebView2Loader.dll` beside it.
+- [ ] Launch on a machine without Edge WebView2 Runtime: note what the user
+      sees. The runtime ships with Windows 11 and updated Windows 10.
+- [ ] Windows SmartScreen / Defender behavior for the unsigned exe from a USB.
+- [ ] Data is written to `portable-data\data\` on the USB (create a contact,
+      close, reopen, confirm the file changed on the stick).
+- [ ] The initial data from `--data-dir` shows up on first launch.
+- [ ] `shasum -a 256 -c RELEASE_MANIFEST.txt.sha256` equivalent: compare
+      `Get-FileHash` of the exe with the manifest.
+- [ ] Windows 7/8 are not supported (the build imports `api-ms-win-crt-*`).
+- [ ] The embedded product version is `0.6.0` (`src-tauri/Cargo.toml` and
+      `tauri.conf.json`), not the package version in the manifest.
 
 ## Tauri package status
 
@@ -48,6 +111,7 @@ remain pending in #553/#554.
 ## Electron USB package
 
 Use the remaining checklist for every operator-facing Electron USB release.
+The Tauri package has its own section above.
 
 ## 1. Pre-release checks
 
