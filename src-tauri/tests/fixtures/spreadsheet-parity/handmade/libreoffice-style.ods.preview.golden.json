@@ -23,18 +23,14 @@
       "label": "Número 1",
       "number": "1000",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": true,
-      "noPatientSharing": true
+      "isPrimary": false
      },
      {
       "id": "ph_2_2",
       "label": "Número 2",
       "number": "101",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": true,
-      "noPatientSharing": true
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -68,36 +64,28 @@
       "label": "Número 1",
       "number": "2000",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      },
      {
       "id": "ph_3_3",
       "label": "Número 2",
       "number": "600000002",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      },
      {
       "id": "ph_3_4",
       "label": "Número 3",
       "number": "34611",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      },
      {
       "id": "ph_3_5",
       "label": "Número 4",
       "number": "100125",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -134,9 +122,7 @@
       "number": "3000",
       "externalNumbers": [],
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -169,9 +155,7 @@
       "label": "Número 1",
       "number": "1002",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -204,9 +188,7 @@
       "label": "Número 1",
       "number": "1003",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],

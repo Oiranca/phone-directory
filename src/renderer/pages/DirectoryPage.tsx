@@ -9,6 +9,7 @@ import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { useRovingTabIndex } from "../hooks/useRovingTabIndex";
 import { DirectoryHighlightCard } from "../components/directory/DirectoryHighlightCard";
 import { GENERIC_CCEE_APPOINTMENTS } from "../../shared/constants/directoryHighlights";
+import { getPhoneExtensionsToShow } from "../utils/phone-display";
 import { getVisiblePhoneLabel } from "../utils/phoneLabel";
 import { getDirectoryCenterDestination, getHealthCenterNames, matchesDirectoryCenter, matchesHealthCenterName } from "../services/directory-centers";
 import { DirectoryServiceModal } from "../components/directory/DirectoryServiceModal";
@@ -294,6 +295,7 @@ export const DirectoryPage = () => {
 
   const selectedRecord =
     currentPageRecords.find((record) => record.id === selectedRecordId) ?? currentPageRecords[0] ?? null;
+  const phoneExtensions = getPhoneExtensionsToShow(selectedRecord?.contactMethods.phones ?? []);
   const selectedRecordLocation = selectedRecord ? buildLocationTitleFallback(selectedRecord.location) : "";
   if (!centerDestination) {
     return <NotFoundPage />;
@@ -546,7 +548,7 @@ export const DirectoryPage = () => {
                             <div className="min-w-0">
                             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">{getVisiblePhoneLabel(phone.label) ?? "Teléfono"}</p>
                             <p className="mt-2 text-3xl font-semibold leading-none text-scs-blueDark">{phone.number}</p>
-                            {phone.extension && <p className="mt-1 text-sm font-medium text-slate-600">Número corto: {phone.extension}</p>}
+                            {phoneExtensions.has(phone.id) && <p className="mt-1 text-sm font-medium text-slate-600">{phoneExtensions.get(phone.id)}</p>}
                             {phone.notes && <p className="mt-1 break-words text-sm text-slate-500 [overflow-wrap:anywhere]">{phone.notes}</p>}
                           </div>
                             <div className="flex flex-wrap gap-2 shrink-0">
@@ -556,18 +558,6 @@ export const DirectoryPage = () => {
                                 </span>
                               )}
                             </div>
-                          </div>
-                          <div className="mt-4 flex flex-wrap gap-2">
-                            {phone.confidential && (
-                              <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700 border border-red-200">
-                                Confidencial
-                              </span>
-                            )}
-                            {phone.noPatientSharing && (
-                              <span className="rounded-full border border-amber-200 bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">
-                                No facilitar a pacientes
-                              </span>
-                            )}
                           </div>
                         </div>
                       ))}

@@ -19,9 +19,7 @@
       "label": "Número 1",
       "number": "72001",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -59,9 +57,7 @@
       "label": "Número 1",
       "number": "72003",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],
@@ -97,9 +93,7 @@
       "label": "Número 1",
       "number": "72004",
       "kind": "internal",
-      "isPrimary": false,
-      "confidential": false,
-      "noPatientSharing": false
+      "isPrimary": false
      }
     ],
     "emails": [],

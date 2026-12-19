@@ -531,8 +531,10 @@ mod tests {
         let phones_of = |name: &str| records.iter().find(|record| record["displayName"] == name).unwrap()["contactMethods"]["phones"].as_array().unwrap().clone();
         // Five phone columns, two of them holding the same number.
         assert_eq!(phones_of("Almac&én <central>").len(), 4);
-        assert!(phones_of("Ana Prueba García").iter().all(|phone| phone["confidential"] == true && phone["noPatientSharing"] == true));
-        assert!(phones_of("Archivo").iter().all(|phone| phone["confidential"] == false));
+        // The Confidencial column and the privacy markers of a note are no longer stored.
+        for name in ["Ana Prueba García", "Archivo"] {
+            assert!(phones_of(name).iter().all(|phone| phone.get("confidential").is_none() && phone.get("noPatientSharing").is_none()));
+        }
     }
 
     #[test]

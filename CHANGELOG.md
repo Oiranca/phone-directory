@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.15.0] - 2026-12-19
+
+### Changed
+
+- Show each phone number and extension once per card and panel, without the "Corto:" or "Número corto:" labels; extensions that are not numbers are still shown.
+- Remove the hidden-phone behaviour everywhere: no "Ver teléfono en detalle", no "Confidencial" or "No facilitar a pacientes" badges or form controls, and imports no longer set those flags. Existing stored data that still carries them keeps loading and is never written back.
+- Keep the Tauri app version (Cargo.toml, tauri.conf.json) equal to the package version.
+
 ## [0.14.0] - 2026-12-19
 
 ### Added

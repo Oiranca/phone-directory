@@ -1306,9 +1306,7 @@ describe("DeduplicatePage", () => {
             label: "Principal",
             number: "70005",
             kind: "internal",
-            isPrimary: true,
-            confidential: false,
-            noPatientSharing: false
+            isPrimary: true
           }
         ],
         emails: [],
@@ -1328,9 +1326,7 @@ describe("DeduplicatePage", () => {
             label: "Secundario",
             number: "70006",
             kind: "internal",
-            isPrimary: true,
-            confidential: false,
-            noPatientSharing: false
+            isPrimary: true
           }
         ],
         emails: [],

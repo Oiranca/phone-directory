@@ -1,5 +1,4 @@
-import type { ContactRecord, PhoneContact } from "../../shared/types/contact";
-import type { PrivacyFlag } from "../services/search.service";
+import type { ContactRecord } from "../../shared/types/contact";
 import { normalizeDisplayName } from "../../shared/utils/matching";
 import { formatLocationFloor, formatLocationRoom } from "../../shared/utils/contacts";
 import { getHealthCenterName, matchesDirectoryCenter } from "../services/directory-centers";
@@ -87,19 +86,3 @@ export const buildDisplayTitle = (record: ContactRecord): string => {
 
   return serviceContainsDisplayName(service, displayName) ? service : `${service} - ${displayName}`;
 };
-
-// Card and detail flags describe every phone, including non-preferred ones.
-export const getPhoneInlinePrivacyFlags = (phones: PhoneContact[]): PrivacyFlag[] => {
-  const flags: PrivacyFlag[] = [];
-
-  if (phones.some((phone) => phone.confidential)) {
-    flags.push("Confidencial");
-  }
-
-  if (phones.some((phone) => phone.noPatientSharing)) {
-    flags.push("No facilitar a pacientes");
-  }
-
-  return flags;
-};
-
