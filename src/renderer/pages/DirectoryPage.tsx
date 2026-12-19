@@ -133,16 +133,17 @@ const FILTER_BAR_STICKY_TOP = `var(${APP_HEADER_HEIGHT_CSS_VAR}, 0px)`;
 const STICKY_CONTENT_TOP = `calc(var(${APP_HEADER_HEIGHT_CSS_VAR}, 0px) + var(${FILTER_BAR_HEIGHT_CSS_VAR}, 0px) + 1.5rem)`;
 const BOUNDED_CONTENT_MAX_HEIGHT = `calc(100vh - var(${APP_HEADER_HEIGHT_CSS_VAR}, 0px) - var(${FILTER_BAR_HEIGHT_CSS_VAR}, 0px) - var(${PAGE_CHROME_CSS_VAR}, 3.75rem))`;
 
-// Quick-search shortcuts for the 8 known ODS "book" sheets that are
-// already tagged via `organization.department` (an indexed, weight-5
-// Fuse.js search key — see search.service.ts). These are plain shortcuts
-// that set the SAME `query` state the free-text search input controls; no
-// new filter mechanism is introduced. Order matches the source ODS sheets.
+// Wording of the center select, per aggregated-center route.
 const CENTER_FILTER_WORDING = {
   "health-centers": { label: "Centro de salud", allOption: "Todos los centros" },
   "local-clinics": { label: "Consultorio local", allOption: "Todos los consultorios" }
 } as const;
 
+// Quick-search shortcuts for the 8 known ODS "book" sheets that are
+// already tagged via `organization.department` (an indexed, weight-5
+// Fuse.js search key — see search.service.ts). These are plain shortcuts
+// that set the SAME `query` state the free-text search input controls; no
+// new filter mechanism is introduced. Order matches the source ODS sheets.
 const BOOK_SHORTCUTS = [
   "Sindicatos",
   "UMI",
