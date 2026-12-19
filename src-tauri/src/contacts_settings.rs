@@ -160,7 +160,8 @@ fn is_recoverable_contacts_error(error: &ContactsSettingsError) -> bool {
         ContactsSettingsError::InvalidJson { .. } | ContactsSettingsError::InvalidData { .. } => true,
         ContactsSettingsError::File(file_error) => matches!(
             file_error.kind(),
-            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory | io::ErrorKind::FileTooLarge
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory | io::ErrorKind::Unsupported
+                | io::ErrorKind::FileTooLarge
         ),
     }
 }
@@ -169,7 +170,7 @@ fn recovery_message(error: &ContactsSettingsError) -> &'static str {
     match error {
         ContactsSettingsError::File(file_error) if file_error.kind() == io::ErrorKind::NotFound =>
             "El archivo de datos configurado no existe o ya no está disponible.",
-        ContactsSettingsError::File(file_error) if matches!(file_error.kind(), io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory) =>
+        ContactsSettingsError::File(file_error) if matches!(file_error.kind(), io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory | io::ErrorKind::Unsupported) =>
             "La ruta de datos configurada no apunta a un archivo utilizable.",
         _ => "El archivo local contacts.json está dañado o tiene un formato no válido.",
     }
@@ -183,7 +184,7 @@ fn recovery_details(error: &ContactsSettingsError) -> &'static str {
             "El archivo tiene una estructura inválida. Utiliza la plantilla oficial para importar contactos.",
         ContactsSettingsError::File(file_error) if file_error.kind() == io::ErrorKind::NotFound =>
             "El archivo configurado no existe. Importa una copia JSON válida o restablece un directorio vacío para volver a trabajar.",
-        ContactsSettingsError::File(file_error) if matches!(file_error.kind(), io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory) =>
+        ContactsSettingsError::File(file_error) if matches!(file_error.kind(), io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory | io::ErrorKind::Unsupported) =>
             "La ruta configurada no apunta a un archivo JSON válido. Corrige la ruta o restablece un directorio vacío para volver a trabajar.",
         _ => "El archivo no es un JSON válido. Verifica que el archivo no esté corrupto.",
     }
@@ -865,6 +866,40 @@ mod tests {
         assert_eq!(result["recovery"]["reason"], "invalid-contacts-json");
         assert_eq!(result["recovery"]["contactsFilePath"], custom_contacts.to_string_lossy().as_ref());
         assert!(result.get("contacts").is_none());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bootstrap_returns_recovery_for_a_fifo_configured_contacts_file_without_overwrite() {
+        use std::{ffi::CString, os::unix::{ffi::OsStrExt, fs::FileTypeExt}, sync::mpsc, time::Duration};
+
+        let directory = temporary_directory();
+        let paths = managed_paths(&directory);
+        let custom_contacts = directory.join("custom").join("contacts.json");
+        fs::create_dir_all(&paths.data_directory).unwrap();
+        fs::create_dir_all(&paths.backup_directory).unwrap();
+        fs::create_dir_all(custom_contacts.parent().unwrap()).unwrap();
+        let path_bytes = CString::new(custom_contacts.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(path_bytes.as_ptr(), 0o600) }, 0);
+        let mut settings = default_settings(&paths);
+        settings["dataFilePath"] = Value::String(custom_contacts.to_string_lossy().into_owned());
+        settings["managedPaths"]["dataFilePath"] = Value::Bool(false);
+        write_settings(&paths.settings_file_path, &settings).unwrap();
+        write_contacts(&paths.contacts_file_path, &contacts()).unwrap();
+        let (sender, receiver) = mpsc::channel();
+        let bootstrap_directory = directory.clone();
+
+        std::thread::spawn(move || sender.send(bootstrap(&managed_paths(&bootstrap_directory))).unwrap());
+
+        let result = receiver
+            .recv_timeout(Duration::from_millis(250))
+            .expect("bootstrapping a FIFO must not block")
+            .unwrap();
+        assert_eq!(result["recovery"]["reason"], "invalid-contacts-json");
+        assert_eq!(result["recovery"]["contactsFilePath"], custom_contacts.to_string_lossy().as_ref());
+        assert!(fs::symlink_metadata(&custom_contacts).unwrap().file_type().is_fifo());
+        assert_eq!(read_contacts(&paths.contacts_file_path).unwrap(), contacts());
         fs::remove_dir_all(directory).unwrap();
     }
 

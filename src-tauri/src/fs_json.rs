@@ -157,8 +157,18 @@ pub fn read_file(path: &Path) -> FileAccessResult<Vec<u8>> {
 
 pub fn read_file_up_to(path: &Path, maximum_bytes: usize) -> FileAccessResult<Vec<u8>> {
     let (parent, name) = open_verified_parent(path, false)?;
+    let metadata = parent
+        .symlink_metadata(&name)
+        .map_err(|error| filesystem_error("read file", path, error))?;
+    if !metadata.file_type().is_file() {
+        return Err(filesystem_error("read file", path, non_regular_file_error(&metadata)));
+    }
+    let mut options = CapOpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NONBLOCK);
     let file = parent
-        .open(&name)
+        .open_with(&name, &options)
         .map_err(|error| filesystem_error("read file", path, error))?;
     assert_relative_path_matches_open_file(&parent, &name, &file)
         .map_err(|error| filesystem_error("read file", path, error))?;
@@ -460,15 +470,45 @@ fn open_verified_parent(path: &Path, allow_missing_leaf: bool) -> FileAccessResu
     Ok((parent, name))
 }
 
+#[cfg(unix)]
 fn assert_relative_path_matches_open_file(parent: &Dir, path: &Path, file: &CapFile) -> io::Result<()> {
     let metadata = parent.symlink_metadata(path)?;
-    let current = parent.open(path)?;
 
-    if metadata.file_type().is_symlink() || !matches_open_file(file, &current)? {
-        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    if !metadata.file_type().is_file() {
+        return Err(non_regular_file_error(&metadata));
     }
 
-    Ok(())
+    matches_open_file_metadata(file, &metadata).and_then(|matches| {
+        matches.then_some(()).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
+    })
+}
+
+#[cfg(not(unix))]
+fn assert_relative_path_matches_open_file(parent: &Dir, path: &Path, file: &CapFile) -> io::Result<()> {
+    let metadata = parent.symlink_metadata(path)?;
+
+    if !metadata.file_type().is_file() {
+        return Err(non_regular_file_error(&metadata));
+    }
+
+    let current = parent.open(path)?;
+
+    matches_open_file(file, &current)?.then_some(()).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
+}
+
+fn non_regular_file_error(metadata: &cap_std::fs::Metadata) -> io::Error {
+    let kind = if metadata.file_type().is_dir() {
+        io::ErrorKind::IsADirectory
+    } else {
+        io::ErrorKind::Unsupported
+    };
+    io::Error::from(kind)
+}
+
+#[cfg(unix)]
+fn matches_open_file_metadata(file: &CapFile, metadata: &cap_std::fs::Metadata) -> io::Result<bool> {
+    let opened = file.try_clone()?.into_std().metadata()?;
+    Ok(opened.file_type().is_file() && opened.dev() == metadata.dev() && opened.ino() == metadata.ino())
 }
 
 fn assert_relative_path_matches_open_directory(parent: &Dir, path: &Path, directory: &Dir) -> io::Result<()> {
@@ -903,6 +943,41 @@ mod tests {
         fs::write(&path, b"private").unwrap();
 
         assert_eq!(read_file(&path).unwrap(), b"private");
+        remove_test_directory(&directory);
+    }
+
+    #[test]
+    fn rejects_a_directory_for_reads() {
+        let directory = test_directory();
+        let path = directory.join("contacts.json");
+        fs::create_dir(&directory).unwrap();
+        fs::create_dir(&path).unwrap();
+
+        let error = read_file(&path).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::IsADirectory);
+        remove_test_directory(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_fifo_without_a_writer() {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt, sync::mpsc};
+
+        let directory = test_directory();
+        let path = directory.join("contacts.json");
+        fs::create_dir(&directory).unwrap();
+        let path_bytes = CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(path_bytes.as_ptr(), 0o600) }, 0);
+        let (sender, receiver) = mpsc::channel();
+
+        std::thread::spawn(move || sender.send(read_file(&path)).unwrap());
+
+        let error = receiver
+            .recv_timeout(Duration::from_millis(250))
+            .expect("reading a FIFO must not block")
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
         remove_test_directory(&directory);
     }
 
