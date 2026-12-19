@@ -5,6 +5,11 @@ import { defaultContacts } from "../../shared/fixtures/defaultContacts";
 import { ToastProvider } from "../components/feedback/ToastRegion";
 import { SettingsPage } from "./SettingsPage";
 import { useAppStore, resetBootstrapInFlight } from "../store/useAppStore";
+import { useDirectoryUpdateStatus } from "../store/useDirectoryUpdateStatus";
+import { editableAppSettingsSchema } from "../../shared/schemas/contact";
+import * as updateApi from "../services/directory-update-api";
+
+vi.mock("../services/directory-update-api", () => ({ clearSkippedDirectoryUpdate: vi.fn().mockResolvedValue(undefined) }));
 
 const resetStore = () => {
   resetBootstrapInFlight();
@@ -53,6 +58,7 @@ const renderPage = () =>
 describe("SettingsPage", () => {
   beforeEach(() => {
     resetStore();
+    useDirectoryUpdateStatus.setState({ lastCheck: null, checkNow: () => {} });
     Object.defineProperty(window, "hospitalDirectory", {
       configurable: true,
       value: {
@@ -135,6 +141,197 @@ describe("SettingsPage", () => {
 
     expect(await screen.findByText(/Configuración guardada/)).toBeInTheDocument();
     expect(screen.getByLabelText("Nombre del editor")).toHaveValue("Guardia tarde");
+  });
+
+  it("saves a newly entered update source", async () => {
+    renderPage();
+
+    expect(await screen.findByText("Configuración básica")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Archivo de actualizaciones del directorio"), {
+      target: { value: "  /srv/published/directory.json " }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar configuración" }));
+
+    await waitFor(() => {
+      expect(window.hospitalDirectory.saveSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ updateSourcePath: "/srv/published/directory.json" })
+      );
+    });
+  });
+
+  it("sends an explicit empty update source when the field is cleared", async () => {
+    vi.mocked(window.hospitalDirectory.getBootstrapData).mockResolvedValue({
+      contacts: defaultContacts,
+      settings: { ...editableSettings, updateSourcePath: "/srv/published/directory.json" }
+    });
+    renderPage();
+
+    expect(await screen.findByLabelText("Archivo de actualizaciones del directorio"))
+      .toHaveValue("/srv/published/directory.json");
+    fireEvent.change(screen.getByLabelText("Archivo de actualizaciones del directorio"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar configuración" }));
+
+    await waitFor(() => {
+      expect(window.hospitalDirectory.saveSettings).toHaveBeenCalled();
+    });
+    const saved = vi.mocked(window.hospitalDirectory.saveSettings).mock.calls[0][0];
+    expect(saved.updateSourcePath).toBe("");
+  });
+
+  it("omits the update source from the payload when it did not change, and the payload still parses", async () => {
+    renderPage();
+    fireEvent.change(await screen.findByLabelText("Nombre del editor"), { target: { value: "Otro" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar configuración" }));
+    await waitFor(() => expect(window.hospitalDirectory.saveSettings).toHaveBeenCalledTimes(1));
+
+    const payload = vi.mocked(window.hospitalDirectory.saveSettings).mock.calls[0][0];
+    expect("updateSourcePath" in payload).toBe(false);
+    expect(editableAppSettingsSchema.safeParse(payload).success).toBe(true);
+  });
+
+  it("clearing a saved update source sends an empty string that the editable schema accepts", async () => {
+    vi.mocked(window.hospitalDirectory.getBootstrapData).mockResolvedValue({
+      contacts: defaultContacts,
+      settings: { ...editableSettings, updateSourcePath: "/srv/published/directory.json" }
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText("Archivo de actualizaciones del directorio"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar configuración" }));
+    await waitFor(() => expect(window.hospitalDirectory.saveSettings).toHaveBeenCalledTimes(1));
+
+    const payload = vi.mocked(window.hospitalDirectory.saveSettings).mock.calls[0][0];
+    expect(payload.updateSourcePath).toBe("");
+    expect(editableAppSettingsSchema.safeParse(payload).success).toBe(true);
+  });
+
+  it("opens the collapsed Avanzado section and focuses the field when the source is invalid", async () => {
+    renderPage();
+    const input = await screen.findByLabelText("Archivo de actualizaciones del directorio");
+    const details = input.closest("details") as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+
+    fireEvent.change(input, { target: { value: "directory.json" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar configuración" }));
+
+    await waitFor(() => expect(details.open).toBe(true));
+    expect(input).toHaveFocus();
+  });
+
+  it("keeps a backend rejection when the field is blurred and clears it when the user edits", async () => {
+    vi.mocked(window.hospitalDirectory.saveSettings).mockRejectedValue(
+      "update source path cannot be inside the backup directory"
+    );
+    renderPage();
+    const input = await screen.findByLabelText("Archivo de actualizaciones del directorio");
+    fireEvent.change(input, { target: { value: "/tmp/backups/directory.json" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar configuración" }));
+    await screen.findByText("El archivo no puede estar dentro de la carpeta de copias de seguridad.");
+
+    fireEvent.blur(input);
+    expect(screen.getByText("El archivo no puede estar dentro de la carpeta de copias de seguridad.")).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "/srv/directory.json" } });
+    expect(screen.queryByText("El archivo no puede estar dentro de la carpeta de copias de seguridad.")).not.toBeInTheDocument();
+  });
+
+  it("offers to review a skipped version again, which clears the skip and checks now", async () => {
+    const checkNow = vi.fn();
+    useDirectoryUpdateStatus.setState({
+      checkNow,
+      lastCheck: { at: Date.now(), result: { status: "skipped", release: "r1" } }
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Revisar ahora" }));
+    await waitFor(() => expect(checkNow).toHaveBeenCalledTimes(1));
+    expect(updateApi.clearSkippedDirectoryUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a relative update source inline and does not save", async () => {
+    renderPage();
+    const input = await screen.findByLabelText("Archivo de actualizaciones del directorio");
+    fireEvent.change(input, { target: { value: "directory.json" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar configuración" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Indica una ruta absoluta.");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input.getAttribute("aria-describedby")).toBe("settings-update-source-path-hint settings-update-source-path-error");
+    expect(window.hospitalDirectory.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("validates the update source when the field loses focus and accepts an uppercase extension", async () => {
+    renderPage();
+    const input = await screen.findByLabelText("Archivo de actualizaciones del directorio");
+    fireEvent.change(input, { target: { value: "/srv/published/directory.txt" } });
+    fireEvent.blur(input);
+    expect(await screen.findByText("El archivo debe terminar en .json.")).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "/srv/published/DIRECTORY.JSON" } });
+    fireEvent.blur(input);
+    expect(screen.queryByText("El archivo debe terminar en .json.")).not.toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-invalid", "false");
+  });
+
+  it("shows the backend rejection of an update source inside the backup folder as Spanish inline text", async () => {
+    vi.mocked(window.hospitalDirectory.saveSettings).mockRejectedValue(
+      "update source path cannot be inside the backup directory"
+    );
+    renderPage();
+    const input = await screen.findByLabelText("Archivo de actualizaciones del directorio");
+    fireEvent.change(input, { target: { value: "/tmp/backups/directory.json" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar configuración" }));
+
+    expect(await screen.findByText("El archivo no puede estar dentro de la carpeta de copias de seguridad."))
+      .toHaveAttribute("id", "settings-update-source-path-error");
+    expect(screen.queryByText("No se pudo guardar la configuración")).not.toBeInTheDocument();
+  });
+
+  it("runs an update check after saving a changed update source but not after other changes", async () => {
+    const checkNow = vi.fn();
+    useDirectoryUpdateStatus.setState({ checkNow });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText("Nombre del editor"), { target: { value: "Otro" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar configuración" }));
+    await waitFor(() => expect(window.hospitalDirectory.saveSettings).toHaveBeenCalledTimes(1));
+    expect(checkNow).not.toHaveBeenCalled();
+
+    fireEvent.change(await screen.findByLabelText("Archivo de actualizaciones del directorio"), {
+      target: { value: "/srv/published/directory.json" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar configuración" }));
+    await waitFor(() => expect(checkNow).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows the last update check as a status line", async () => {
+    useDirectoryUpdateStatus.setState({
+      lastCheck: { at: new Date(2026, 0, 5, 9, 7).getTime(), result: { status: "up-to-date", release: "r1" } }
+    });
+    renderPage();
+    const line = await screen.findByText(/Última comprobación/);
+    expect(line).toHaveTextContent("Última comprobación 09:07: el directorio está al día.");
+    expect(line).toHaveAttribute("role", "status");
+  });
+
+  it("names the update source browse button with its visible text and locks every picker while one is open", async () => {
+    let pick: (value: string | null) => void = () => {};
+    vi.mocked(window.hospitalDirectory.browseForPath).mockReturnValue(new Promise((resolve) => { pick = resolve; }));
+    renderPage();
+    const browse = await screen.findByRole("button", { name: "Examinar archivo de actualizaciones" });
+    expect(browse).toHaveAccessibleName("Examinar archivo de actualizaciones");
+
+    fireEvent.click(browse);
+    expect(await screen.findByRole("button", { name: "Examinando…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Seleccionar archivo de datos" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Seleccionar carpeta de copias de seguridad" })).toBeDisabled();
+
+    pick("/srv/published/directory.json");
+    await waitFor(() => expect(screen.getByLabelText("Archivo de actualizaciones del directorio")).toHaveValue("/srv/published/directory.json"));
+    expect(screen.getByRole("button", { name: "Seleccionar archivo de datos" })).toBeEnabled();
+  });
+
+  it("does not put literal backticks in the update source hint", async () => {
+    renderPage();
+    await screen.findByLabelText("Archivo de actualizaciones del directorio");
+    expect(document.getElementById("settings-update-source-path-hint")?.textContent).not.toContain("`");
   });
 
   it("restores the last persisted values when discarding changes", async () => {

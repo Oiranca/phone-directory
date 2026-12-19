@@ -127,7 +127,7 @@ pub fn default_settings(paths: &ManagedPaths) -> AppSettings {
 
 pub fn editable_settings(settings: &AppSettings) -> AppSettings {
     let mut editable = serde_json::Map::new();
-    for field in ["editorName", "dataFilePath", "backupDirectoryPath", "ui", "lastImportedAt"] {
+    for field in ["editorName", "dataFilePath", "backupDirectoryPath", "ui", "lastImportedAt", "updateSourcePath"] {
         if let Some(value) = settings.get(field) {
             editable.insert(field.to_owned(), value.clone());
         }
@@ -376,7 +376,7 @@ fn normalize_settings(value: &mut Value, file_name: String) -> Result<(), Contac
         file_name: file_name.clone(),
         reason: "settings must be an object",
     })?;
-    for field in ["dataFilePath", "backupDirectoryPath"] {
+    for field in ["dataFilePath", "backupDirectoryPath", "updateSourcePath"] {
         if let Some(value) = object.get(field).and_then(Value::as_str) {
             object.insert(field.to_owned(), Value::String(value.trim_matches(is_ecmascript_whitespace).to_owned()));
         }
@@ -463,6 +463,23 @@ fn validate_settings(value: &Value, file_name: String) -> Result<(), ContactsSet
     }
     if object.get("lastImportedAt").is_some() {
         required_iso_datetime(object, "lastImportedAt", &file_name)?;
+    }
+    if object.get("updateSourcePath").is_some() {
+        required_nonempty_string(object, "updateSourcePath", &file_name)?;
+    }
+    for field in ["appliedRelease", "skippedRelease"] {
+        if object.get(field).is_some_and(|value| !value.as_str().is_some_and(is_sha256_hex)) {
+            return invalid_data(file_name, "release id must be a SHA-256 hex digest");
+        }
+    }
+    if let Some(deferred) = object.get("deferredRelease") {
+        let valid = deferred.as_object().is_some_and(|deferred| {
+            deferred.get("release").and_then(Value::as_str).is_some_and(is_sha256_hex)
+                && deferred.get("until").is_some_and(Value::is_u64)
+        });
+        if !valid {
+            return invalid_data(file_name, "deferredRelease is invalid");
+        }
     }
     Ok(())
 }
@@ -615,6 +632,10 @@ fn validate_optional_strings(object: &serde_json::Map<String, Value>, fields: &[
 
 fn required_number(object: &serde_json::Map<String, Value>, field: &str, file_name: &str) -> Result<(), ContactsSettingsError> {
     if object.get(field).is_some_and(Value::is_number) { Ok(()) } else { invalid_data(file_name.to_owned(), "required number field is missing or invalid") }
+}
+
+pub(crate) fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn is_integer_in_range(value: Option<&Value>, minimum: i64, maximum: i64) -> bool {
