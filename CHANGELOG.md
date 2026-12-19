@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.11.0] - 2026-12-19
+
+### Added
+
+- Import CSV contacts in the Tauri app using the HospiAgenda template: delimiter and quoting detection, row validation, conflict detection with overwrite, skip and merge policies, preview, confirmation, cancel, backup before write and an audit entry.
+
+### Changed
+
+- Show a clear message for spreadsheet-style CSV files, which are not supported until spreadsheet imports are ported.
+
 ## [0.10.0] - 2026-12-19
 
 ### Added
