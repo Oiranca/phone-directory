@@ -215,7 +215,7 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        zip_preflight::test_support::{build_zip, EntrySpec},
+        zip_preflight::test_support::{build_zip, unicode_path_extra, EntrySpec},
         *,
     };
 
@@ -451,6 +451,24 @@ mod tests {
         let polyglot = [first, second].concat();
 
         assert_eq!(error_of(normalize_workbook("listado.xlsx", &polyglot)), zip_preflight::INVALID_ZIP);
+    }
+
+    #[test]
+    fn opens_an_xlsx_by_the_names_it_was_validated_under_not_a_unicode_path_override() {
+        let rows: String = (1..=3).map(|row| format!("<row r=\"{row}\">{}{}</row>", inline_cell(&format!("A{row}"), &format!("Servicio de prueba {row}")), inline_cell(&format!("B{row}"), &format!("7{row:04}")))).collect();
+        let sheet = format!("<sheetData>{rows}</sheetData>");
+        let plain = xlsx(&sheet);
+        // The central directory renames the sheet for a reader that honours the
+        // Unicode Path field; the name validated here is the raw one.
+        let mut entries = xlsx_entries(&sheet);
+        let sheet_entry = entries.last_mut().expect("the sheet is the last entry");
+        sheet_entry.central_extra = unicode_path_extra(sheet_entry.name, "xl/worksheets/elsewhere.xml");
+        let renamed = build_zip(&entries);
+
+        let imported = normalize_workbook("listado.xlsx", &plain).expect("the plain workbook imports");
+
+        assert_eq!(imported.rows.len(), 3);
+        assert_eq!(normalize_workbook("listado.xlsx", &renamed), Ok(imported));
     }
 
     #[test]

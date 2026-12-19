@@ -391,6 +391,8 @@ pub mod test_support {
         pub declared_uncompressed_size: Option<u32>,
         pub local_name: Option<&'static str>,
         pub descriptor_uncompressed_size: Option<u32>,
+        /// Extra field written after the name in the central directory only.
+        pub central_extra: Vec<u8>,
     }
 
     impl EntrySpec {
@@ -403,6 +405,7 @@ pub mod test_support {
                 declared_uncompressed_size: None,
                 local_name: None,
                 descriptor_uncompressed_size: None,
+                central_extra: Vec::new(),
             }
         }
     }
@@ -411,6 +414,19 @@ pub mod test_support {
         let mut encoder = DeflateEncoder::new(Vec::new(), Compression::best());
         encoder.write_all(content).expect("deflate writes to memory");
         encoder.finish().expect("deflate finishes in memory")
+    }
+
+    /// The Info-ZIP Unicode Path extra field, which a reader may use in place of
+    /// the entry's raw name.
+    pub fn unicode_path_extra(raw_name: &str, unicode_name: &str) -> Vec<u8> {
+        let mut checksum = Crc::new();
+        checksum.update(raw_name.as_bytes());
+        let mut extra = 0x7075u16.to_le_bytes().to_vec();
+        extra.extend(((5 + unicode_name.len()) as u16).to_le_bytes());
+        extra.push(1);
+        extra.extend(checksum.sum().to_le_bytes());
+        extra.extend(unicode_name.as_bytes());
+        extra
     }
 
     pub fn build_zip(specs: &[EntrySpec]) -> Vec<u8> {
@@ -460,9 +476,11 @@ pub mod test_support {
             directory.extend((data.len() as u32).to_le_bytes());
             directory.extend(uncompressed_size.to_le_bytes());
             directory.extend((spec.name.len() as u16).to_le_bytes());
-            directory.extend([0u8; 12]);
+            directory.extend((spec.central_extra.len() as u16).to_le_bytes());
+            directory.extend([0u8; 10]);
             directory.extend(local_offset.to_le_bytes());
             directory.extend(spec.name.as_bytes());
+            directory.extend(&spec.central_extra);
         }
 
         let directory_offset = archive.len() as u32;
