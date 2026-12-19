@@ -115,7 +115,7 @@ describe("ToastRegion", () => {
   it("keeps toasts with different titles visible", () => {
     render(
       <ToastProvider>
-        <ToastTrigger message="Configuración guardada." type="success" title="Directorio" />
+        <ToastTrigger message="Configuración guardada." type="success" title="Agenda" />
         <ToastTrigger message="Configuración guardada." type="success" title="Preferencias" />
       </ToastProvider>
     );
@@ -124,7 +124,7 @@ describe("ToastRegion", () => {
     fireEvent.click(triggers[0]);
     fireEvent.click(triggers[1]);
 
-    expect(screen.getByText("Directorio")).toBeInTheDocument();
+    expect(screen.getByText("Agenda")).toBeInTheDocument();
     expect(screen.getByText("Preferencias")).toBeInTheDocument();
     expect(screen.getAllByRole("status")).toHaveLength(2);
   });
@@ -446,5 +446,18 @@ describe("ToastRegion", () => {
 
     act(() => { vi.advanceTimersByTime(3000); });
     expect(screen.queryByText("Toast B")).not.toBeInTheDocument();
+  });
+
+  it("sits below the header and under an open header menu from sm up, but above the page everywhere", () => {
+    render(
+      <ToastProvider>
+        <ToastTrigger message="Error persistente" type="error" />
+      </ToastProvider>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Push toast" }));
+
+    const region = screen.getByLabelText("Notificaciones");
+    expect(region).toHaveClass("z-50", "sm:z-[35]", "sm:top-[calc(var(--app-header-height,0px)+1rem)]");
   });
 });

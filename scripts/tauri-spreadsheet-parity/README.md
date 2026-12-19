@@ -1,41 +1,42 @@
 # Spreadsheet import parity fixtures
 
-Golden files that hold the Tauri spreadsheet importer
-(`src-tauri/src/spreadsheet_import`) to the output of the Electron one
-(`src/main/services/spreadsheet-*.ts`).
+Frozen reference outputs that hold the Tauri spreadsheet importer
+(`src-tauri/src/spreadsheet_import`) to the behaviour of the Electron importer
+it replaced.
 
-Fixtures live in `src-tauri/tests/fixtures/spreadsheet-parity`:
+The Electron app (`src/main/services/spreadsheet-*.ts`) has been removed. The
+goldens were captured from its parsers and are not regenerated: the last commit
+that still contained them is `b841c34` (the tip of `main` before the removal;
+`git show b841c34:src/main/services/spreadsheet-import.service.ts`).
+
+Fixtures live in `src-tauri/tests/fixtures/spreadsheet-parity`. Do not rename
+the directories: `parity_tests.rs` asserts their names and counts. Edit a
+golden only deliberately and record it here.
 
 | Directory | Content |
 |---|---|
-| `electron/` | Every workbook the Electron spreadsheet test suites build, byte for byte |
+| `electron/` | Every workbook the Electron spreadsheet test suites built, byte for byte (103 files) |
 | `variants/` | The same workbooks re-saved as ODS and XLS |
-| `cells/` | Workbooks with typed cells (numbers, booleans, offsets), from `authored-cases.ts` |
+| `cells/` | Workbooks with typed cells (numbers, booleans, offsets) |
 | `handmade/` | Raw-XML workbooks with LibreOffice and Excel constructs SheetJS never writes |
 | `helpers.golden.json` | Input/output tables of the pure text helpers and the General number format |
 
 Each workbook has a `<file>.golden.json` with the Electron parser's result or
-error. Both sides check the same goldens:
+error. The Rust tests replay every workbook through the Tauri parser and compare
+it with its golden:
 
 ```bash
-pnpm exec vitest run scripts/tauri-spreadsheet-parity   # Electron parser
-cd src-tauri && cargo test spreadsheet_import          # Tauri parser
+cargo test --manifest-path src-tauri/Cargo.toml spreadsheet_import
 ```
 
-## Refreshing
+The preview goldens under `cells/` and `handmade/` were later edited by hand to
+drop the legacy phone flags (#577), so they no longer match the Electron parser
+byte for byte there.
 
-Run both commands; the first captures the workbooks the Electron suites build,
-the second rewrites every fixture and golden from the Electron parser.
+A deliberate difference from the Electron output is listed by file name in
+`parity_tests.rs`; any other mismatch fails the test.
 
-```bash
-export SPREADSHEET_PARITY_CAPTURE_DIR="$(mktemp -d)"
-pnpm exec vitest run -c scripts/tauri-spreadsheet-parity/vitest.capture.config.ts
-UPDATE_SPREADSHEET_PARITY=1 pnpm exec vitest run scripts/tauri-spreadsheet-parity
-```
-
-Then update the fixture counts asserted in `src-tauri/src/spreadsheet_import/parity_tests.rs`.
-
-Hand-built ZIP archives that the Electron suites only ever pass to a mocked
+Hand-built ZIP archives that the Electron suites only ever passed to a mocked
 SheetJS are left out: the real SheetJS does not return on them. Their cases are
 covered by the unit tests in `zip_preflight.rs`.
 

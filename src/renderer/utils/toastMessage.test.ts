@@ -11,14 +11,6 @@ describe("toCompactToastMessage", () => {
     );
   });
 
-  it("strips the Electron IPC-invocation prefix boilerplate", () => {
-    const error = new Error(
-      "Error invoking remote method 'contacts:import': Error: No se pudo leer el archivo"
-    );
-
-    expect(toCompactToastMessage(error, "fallback")).toBe("No se pudo leer el archivo");
-  });
-
   it("strips a 'Ruta afectada:' diagnostic suffix", () => {
     const error = new Error("No se pudo escribir el archivo Ruta afectada: /Users/foo/data/contacts.json");
 
@@ -43,9 +35,9 @@ describe("toCompactToastMessage", () => {
     expect(toCompactToastMessage(error, "fallback")).toBe("No se pudo procesar el archivo");
   });
 
-  it("strips the IPC prefix and every diagnostic suffix combined in one message", () => {
+  it("strips every diagnostic suffix combined in one message", () => {
     const error = new Error(
-      "Error invoking remote method 'backup:create': Error: No se pudo crear la copia de seguridad" +
+      "No se pudo crear la copia de seguridad" +
         " Ruta afectada: /Users/foo/data" +
         " Ruta de origen: /Users/foo/source" +
         " Ruta de destino: /Users/foo/dest" +
@@ -57,12 +49,6 @@ describe("toCompactToastMessage", () => {
 
   it("falls back when stripping the diagnostic suffix leaves an empty string", () => {
     const error = new Error(" Ruta afectada: /Users/foo/data/contacts.json");
-
-    expect(toCompactToastMessage(error, "fallback message")).toBe("fallback message");
-  });
-
-  it("falls back when stripping the IPC prefix alone leaves an empty string", () => {
-    const error = new Error("Error invoking remote method 'contacts:import': Error: ");
 
     expect(toCompactToastMessage(error, "fallback message")).toBe("fallback message");
   });

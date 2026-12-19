@@ -12,14 +12,8 @@
  *      spreadsheet-normalize. Both callers now use the single canonical NFKD
  *      form exported from this module.
  *
- * This file must never import from `src/main/**` — shared code is a
- * dependency of main, never the other way around. It previously imported
- * `normalizeDisplayNameForMerge` / `normalizeNumberForDedup` from
- * `main/services/spreadsheet-normalize.ts` solely to assert they equal the
- * exact function they are re-exported from there — a tautology (TypeScript's
- * `export { x as y }` already guarantees identity; no runtime test adds
- * coverage). Those two assertions were removed rather than "fixed" in place,
- * since the only correct fix for a shared→main import is to not have one.
+ * This file must never import from `src/renderer/**` — shared code is a
+ * dependency of the renderer, never the other way around.
  */
 
 import { describe, expect, it } from "vitest";

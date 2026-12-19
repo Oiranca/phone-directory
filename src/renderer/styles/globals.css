@@ -146,3 +146,10 @@
 #root {
   min-height: 100vh;
 }
+
+/* A focused control must not end up under the sticky header (it is sticky from sm up). */
+@media (min-width: 640px) {
+  html {
+    scroll-padding-top: calc(var(--app-header-height, 0px) + 8px);
+  }
+}

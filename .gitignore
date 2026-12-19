@@ -4,7 +4,6 @@ node_modules/
 .yarn/
 
 dist/
-dist-electron/
 dist-portable/
 src-tauri/target/
 src-tauri/windows-check/target/
@@ -20,7 +19,6 @@ test-results/
 
 .env
 .env.*
-!.env.example
 !.env.sample
 
 *.log

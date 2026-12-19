@@ -96,8 +96,8 @@ export const reconcilePrimaryEntries = <T extends { isPrimary: boolean }>(entrie
 
 /**
  * Collapse duplicate phone methods by normalized number and extension.
- * Distinct extensions remain distinct methods; duplicate privacy flags and
- * primary markers are combined so normalization cannot weaken restrictions.
+ * Distinct extensions remain distinct methods; duplicate primary markers are
+ * combined.
  */
 export const dedupePhoneMethods = (phones: PhoneContact[]): PhoneContact[] => {
   const deduped: PhoneContact[] = [];
@@ -124,11 +124,7 @@ export const dedupePhoneMethods = (phones: PhoneContact[]): PhoneContact[] => {
       const normalizedExternal = normalizePhoneForDedup(externalNumber.number);
       const key = normalizedExternal || externalNumber.number.trim().toLocaleLowerCase("es");
       const prior = externalNumbers.get(key);
-      externalNumbers.set(key, prior ? {
-        ...prior,
-        confidential: prior.confidential || externalNumber.confidential,
-        noPatientSharing: prior.noPatientSharing || externalNumber.noPatientSharing
-      } : externalNumber);
+      externalNumbers.set(key, prior ?? externalNumber);
     }
     const notes = [...new Map(
       [existing.notes, phone.notes].filter((note): note is string => Boolean(note?.trim()))
@@ -139,8 +135,6 @@ export const dedupePhoneMethods = (phones: PhoneContact[]): PhoneContact[] => {
       label: existing.label || phone.label,
       extension: existing.extension || phone.extension,
       isPrimary: existing.isPrimary || phone.isPrimary,
-      confidential: existing.confidential || phone.confidential,
-      noPatientSharing: existing.noPatientSharing || phone.noPatientSharing,
       notes: notes.join(" | ") || undefined,
       externalNumbers: externalNumbers.size ? [...externalNumbers.values()] : undefined
     };

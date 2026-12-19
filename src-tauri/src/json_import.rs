@@ -159,6 +159,25 @@ fn text_field(value: &Value, field: &str) -> String {
     value[field].as_str().unwrap_or_default().to_owned()
 }
 
+/// Fields of the removed hidden-phone behaviour. Old data may still carry them;
+/// they are read and ignored, and no import writes them.
+const LEGACY_PHONE_FLAGS: [&str; 2] = ["confidential", "noPatientSharing"];
+
+/// Drops the legacy flags from a phone and from its external numbers.
+pub(crate) fn strip_legacy_phone_flags(phone: &mut Value) {
+    fn strip(entry: &mut Value) {
+        if let Some(fields) = entry.as_object_mut() {
+            for flag in LEGACY_PHONE_FLAGS {
+                fields.remove(flag);
+            }
+        }
+    }
+    strip(phone);
+    if let Some(external_numbers) = phone.get_mut("externalNumbers").and_then(Value::as_array_mut) {
+        external_numbers.iter_mut().for_each(strip);
+    }
+}
+
 fn merge_duplicate_phone(existing: &mut Map<String, Value>, phone: &Map<String, Value>) {
     let mut external: Vec<(String, Value)> = Vec::new();
     let sources = [existing.get("externalNumbers"), phone.get("externalNumbers")];
@@ -166,15 +185,8 @@ fn merge_duplicate_phone(existing: &mut Map<String, Value>, phone: &Map<String, 
         let number = text_field(entry, "number");
         let normalized = crate::normalized_phone(&number);
         let key = if normalized.is_empty() { number.trim().to_lowercase() } else { normalized };
-        let flag = |value: &Value, field: &str| value[field].as_bool().unwrap_or(false);
-        match external.iter_mut().find(|(existing_key, _)| *existing_key == key) {
-            Some((_, prior)) => {
-                let confidential = flag(prior, "confidential") || flag(entry, "confidential");
-                let no_patient_sharing = flag(prior, "noPatientSharing") || flag(entry, "noPatientSharing");
-                prior["confidential"] = Value::Bool(confidential);
-                prior["noPatientSharing"] = Value::Bool(no_patient_sharing);
-            }
-            None => external.push((key, entry.clone())),
+        if !external.iter().any(|(existing_key, _)| *existing_key == key) {
+            external.push((key, entry.clone()));
         }
     }
 
@@ -199,10 +211,8 @@ fn merge_duplicate_phone(existing: &mut Map<String, Value>, phone: &Map<String, 
             None => existing.remove(field),
         };
     }
-    for field in ["isPrimary", "confidential", "noPatientSharing"] {
-        let merged = existing.get(field).and_then(Value::as_bool).unwrap_or(false) || phone.get(field).and_then(Value::as_bool).unwrap_or(false);
-        existing.insert(field.to_owned(), Value::Bool(merged));
-    }
+    let primary = existing.get("isPrimary").and_then(Value::as_bool).unwrap_or(false) || phone.get("isPrimary").and_then(Value::as_bool).unwrap_or(false);
+    existing.insert("isPrimary".to_owned(), Value::Bool(primary));
     let joined = notes.into_iter().map(|(_, note)| note).collect::<Vec<_>>().join(" | ");
     if joined.is_empty() {
         existing.remove("notes");
@@ -233,7 +243,8 @@ pub fn deduplicate_phone_methods(dataset: &Value) -> Value {
 pub(crate) fn dedupe_phones(phones: Vec<Value>) -> Vec<Value> {
     let mut deduped: Vec<Value> = Vec::new();
     let mut index_by_key: HashMap<String, usize> = HashMap::new();
-    for phone in phones {
+    for mut phone in phones {
+        strip_legacy_phone_flags(&mut phone);
         let number = crate::normalized_phone(phone["number"].as_str().unwrap_or_default());
         if number.is_empty() {
             deduped.push(phone);
@@ -838,7 +849,7 @@ mod tests {
         let phones = workspace.stored_contacts()["records"][0]["contactMethods"]["phones"].clone();
         assert_eq!(phones.as_array().unwrap().len(), 2);
         assert_eq!(phones[0]["label"], "Número 1");
-        assert_eq!(phones[0]["confidential"], true);
+        assert!(phones[0].get("confidential").is_none() && phones[0].get("noPatientSharing").is_none());
         assert_eq!(phones[0]["isPrimary"], true);
         assert_eq!(phones[0]["notes"], "mañana");
         assert_eq!(phones[1]["label"], "Número 2");

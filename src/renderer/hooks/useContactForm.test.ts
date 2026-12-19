@@ -190,8 +190,6 @@ describe("useContactForm", () => {
                 extension: "",
                 kind: "external" as const,
                 isPrimary: false,
-                confidential: false,
-                noPatientSharing: false,
                 notes: ""
               }
             ]
@@ -267,8 +265,6 @@ describe("useContactForm", () => {
                 extension: "",
                 kind: "internal" as const,
                 isPrimary: false,
-                confidential: false,
-                noPatientSharing: false,
                 notes: ""
               }
             ]
@@ -307,8 +303,6 @@ describe("useContactForm", () => {
                 extension: "",
                 kind: "internal" as const,
                 isPrimary: false,
-                confidential: false,
-                noPatientSharing: false,
                 notes: ""
               }
             ]
@@ -675,7 +669,7 @@ describe("useContactForm", () => {
           createRecord: vi
             .fn()
             .mockRejectedValue(
-              new Error("Error invoking remote method 'contacts:create': Error: El registro ya existe.")
+              new Error("El registro ya existe.")
             ),
           updateRecord: vi.fn(),
           saveSettings: vi.fn(),
@@ -707,8 +701,6 @@ describe("useContactForm", () => {
       await waitFor(() => {
         expect(screen.getByText("El registro ya existe.")).toBeInTheDocument();
       });
-      // The raw Electron IPC boilerplate must never reach the user
-      expect(screen.queryByText(/Error invoking remote method/)).not.toBeInTheDocument();
     });
   });
 

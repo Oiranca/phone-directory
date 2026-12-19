@@ -5,9 +5,7 @@ const validPhone = {
   id: "ph_1",
   number: "70001",
   kind: "internal",
-  isPrimary: true,
-  confidential: false,
-  noPatientSharing: false
+  isPrimary: true
 };
 
 describe("mergeContactsSchema — overrides", () => {
@@ -80,7 +78,7 @@ describe("mergeContactsSchema — overrides", () => {
       discardId: "cnt_b",
       overrides: {
         contactMethods: {
-          phones: [{ id: "ph_1", kind: "internal", isPrimary: true, confidential: false, noPatientSharing: false }]
+          phones: [{ id: "ph_1", kind: "internal", isPrimary: true }]
         }
       }
     });

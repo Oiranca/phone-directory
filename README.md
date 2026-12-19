@@ -16,10 +16,10 @@ The repository currently includes:
 
 - project planning and current scope documents
 - migration tooling from `.ods` to normalized CSV and `contacts.json`
-- React renderer with Electron and Tauri desktop shells during migration
+- React renderer inside a Tauri desktop shell (Electron was removed)
+- Rust backend for storage, imports, backups and duplicate detection
 - shared types and Zod schemas
 - example dataset and example settings
-- initial renderer pages and Electron filesystem bootstrap
 
 ## Tauri Status
 
@@ -45,22 +45,9 @@ The bundle is `src-tauri/target/release/bundle/macos/HospiAgenda.app`. Copy the
 `.app` to the USB root, then double-click `HospiAgenda.app` in Finder. This is
 an unsigned local test bundle, not a distributable release. `portable-data/`
 sits beside the app. The command above generated this bundle on macOS, but it
-does not verify launch from physical USB. Tauri bundling remains disabled in
-the default config, and `pnpm run release:usb` still builds Electron.
-
-Build the Tauri Windows USB package from macOS or Linux (needs
-`brew install mingw-w64` and `rustup target add x86_64-pc-windows-gnu`):
-
-```bash
-pnpm run release:usb:tauri -- win [--data-dir <managed-data-directory>]
-```
-
-It writes `dist-portable/usb-package/` with `HospiAgenda.exe`,
-`WebView2Loader.dll`, a Spanish `README.txt`, the manifest with SHA-256
-checksums, and `portable-data/` (empty, or seeded from `--data-dir`). It runs
-the same dependency audit gate as the Electron release; that audit covers npm dependencies only, and the manifest records the Rust crates as not audited. It has been built but
-not launched on Windows; the verification checklist is in
-[USB_RELEASE_HANDOFF_CHECKLIST.md](./docs/USB_RELEASE_HANDOFF_CHECKLIST.md#not-verified-no-windows-machine-at-build-time).
+does not verify launch from physical USB or create a Windows package. Tauri
+bundling remains disabled in the default config. The scripted Tauri USB
+package is in progress.
 
 The `pnpm tauri:build:raw` executable stores default managed data in
 `portable-data/` beside that executable:
@@ -108,21 +95,18 @@ Planning and migration reference files:
 - React
 - TypeScript
 - Vite
-- Electron
 - Tauri
+- Rust
 - Tailwind CSS
 - Zustand
 - Zod
 - Vitest
-- agent-browser (Electron E2E checks)
 
 ## Project Structure
 
 ```txt
 data/                    Example JSON fixtures tracked in the repository
 scripts/                 ODS extraction, normalization, validation, and conversion tooling
-src/main/                Electron main process
-src/preload/             Electron preload bridge
 src/renderer/            React application
 src-tauri/               Tauri Rust application
 src/shared/              Shared types, schemas, constants, and fixtures
@@ -139,43 +123,22 @@ corepack enable
 pnpm install --frozen-lockfile
 ```
 
-Start the development environment:
+Start the development environment (Tauri shell with the Vite dev server on
+port 5173):
 
 ```bash
-pnpm dev
+pnpm tauri:dev
 ```
 
-Optional local development environment file:
+The application has no user-configurable environment variables; see
+[ENVIRONMENT.md](./docs/ENVIRONMENT.md).
+
+Run the test suites:
 
 ```bash
-cp .env.example .env.local
+pnpm test                                        # Vitest: renderer and shared code
+cargo test --manifest-path src-tauri/Cargo.toml  # Rust backend, incl. spreadsheet parity goldens
 ```
-
-Available development variables:
-
-- `ELECTRON_OPEN_DEVTOOLS=1` opens Electron DevTools automatically in development.
-- Packaged builds automatically store Electron `userData` in `<USB_ROOT>/portable-data` when the platform executable is opened directly.
-- Linux AppImage portable runs also honor `APPIMAGE` so data stays beside the real USB-hosted `.AppImage`, not the temporary mount path.
-- Legacy portable installs without `managedPaths` metadata auto-rebase only when the old paths match the canonical `win` / `linux` / `mac` portable layout (`data/contacts.json` plus `backups`).
-- Electron `40.x` requires packaged macOS builds to enforce a macOS 12+ minimum; set Electron Builder `mac.minimumSystemVersion` to `12.0.0` so unsupported older macOS versions cannot install or launch the app.
-
-Run the test suite:
-
-```bash
-pnpm test
-```
-
-After `pnpm install --frozen-lockfile`, run the Electron E2E checks:
-
-```bash
-pnpm run test:e2e
-```
-
-The E2E runner uses temporary profiles to check eight viewport sizes, CSV and
-ODS import, conflict handling, contact persistence, backup restore, phone
-privacy, and 5,000-record search and import performance. It stops at the first
-failure within a group, then runs the other groups and reports every group
-that failed.
 
 Run the local pre-commit CI gate:
 
@@ -189,15 +152,9 @@ Equivalent shell helper:
 bash scripts/ci-local.sh
 ```
 
-Build a copy-ready USB release package:
-
-```bash
-pnpm run release:usb
-```
-
-The staged package is written to `dist-portable/usb-package/`. See
-[USB_RELEASE_HANDOFF_CHECKLIST.md](./docs/USB_RELEASE_HANDOFF_CHECKLIST.md) for the
-release and operator handoff checklist.
+The Tauri USB package script is in progress. See
+[USB_RELEASE_HANDOFF_CHECKLIST.md](./docs/USB_RELEASE_HANDOFF_CHECKLIST.md) for
+the release and operator handoff checklist.
 
 ## Automatic Commit Gate
 
@@ -207,6 +164,7 @@ The pre-commit hook runs:
 
 - `pnpm typecheck`
 - `pnpm test`
+- `pnpm run test:audit-gate:smoke`
 - `pnpm run build`
 
 If the gate fails:
@@ -223,7 +181,7 @@ Temporary bypass for an exceptional case:
 SKIP_PRECOMMIT_CI=1 git commit
 ```
 
-Build renderer and Electron sources:
+Build the renderer (`dist/`, the `frontendDist` Tauri embeds):
 
 ```bash
 pnpm run build

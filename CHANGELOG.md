@@ -1,10 +1,57 @@
 # Changelog
 
+## [0.16.0] - 2026-12-19
+
+### Removed
+
+- Remove Electron completely: the main and preload processes, electron-builder packaging and its USB script, the headless Electron end-to-end suite and its visual baseline, the Electron-only dependencies (`electron`, `electron-builder`, `agent-browser`, `concurrently`, `wait-on`, `follow-redirects`, `joi`, `papaparse`, `xlsx`) and the overrides that only served them. Tauri is the only runtime.
+
+### Changed
+
+- Point the Tauri before-build command at the existing renderer build script and test that every script it calls exists.
+- Rewrite the dependency audit gate tests to exercise the gate directly instead of through the Electron USB script.
+- Describe Tauri as the only runtime in the README, SECURITY.md, docs and project instructions.
+
+## [0.15.0] - 2026-12-19
+
+### Changed
+
+- Show each phone number and extension once per card and panel, without the "Corto:" or "Número corto:" labels; extensions that are not numbers are still shown.
+- Remove the hidden-phone behaviour everywhere: no "Ver teléfono en detalle", no "Confidencial" or "No facilitar a pacientes" badges or form controls, and imports no longer set those flags. Existing stored data that still carries them keeps loading and is never written back.
+- Keep the Tauri app version (Cargo.toml, tauri.conf.json) equal to the package version.
+
+## [0.14.0] - 2026-12-19
+
+### Added
+
+- Show the 22 agenda services as a list in a left rail on the Agenda page; each opens a read-only modal with that service's contacts, a small search and pagination. The modal shows every phone number.
+- Move the main navigation to the header: Agenda and Buscas, three dropdowns (Otros centros, Centros de salud, Salud mental), and the actions Nuevo registro, Gestión Buscas and Configuración on the right; the current page is marked with an underline and spacing adapts to the window width.
+
+### Changed
+
+- Show the last update in the header as "Actualizado <date>".
+- Keep contacts of zones with their own section (Juan Carlos I, Polivalente, Salud mental) out of the Agenda.
+- Place error toasts below the header and keep focused controls clear of the sticky header.
+
+## [0.13.1] - 2026-12-19
+
+### Security
+
+- Update `vite`, `vitest` and `react-router`, and pin patched versions of `tar`, `ws`, `cross-spawn` and `fast-uri`, so the release dependency audit reports no high or critical advisories.
+
 ## [0.13.0] - 2026-12-19
 
 ### Added
 
-- Build the Windows USB package of the Tauri app from macOS (`pnpm run release:usb:tauri -- win`): `HospiAgenda.exe` with its `WebView2Loader.dll`, a `portable-data` folder with optional initial data, a Spanish README, a release manifest and SHA-256 checksums, using the same dependency audit gate as the Electron package.
+- Focus the search field when a page with a search opens, and add the Ctrl/Cmd+K shortcut to return to it.
+- Show the import as three visible steps with four review counts (new, updates, unchanged, rejected) and a backup closing notice that goes away on its own.
+- Keep a fixed notice in Settings, and a mark on the Configuración menu entry, while the automatic backup is failing.
+
+### Changed
+
+- Name the main screen "Agenda" everywhere it is shown.
+- Use the destructive style and a consistent button order in every dialog; "Salir sin guardar" is now destructive.
+- Name search fields after the view they search, for screen readers.
 
 ## [0.12.1] - 2026-12-19
 

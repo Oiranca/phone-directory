@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ContactRecord } from "../../shared/types/contact";
-import { getHealthCenterNames, getHealthCenterName, matchesDirectoryCenter, matchesHealthCenterName } from "./directory-centers";
+import { DIRECTORY_CENTER_DESTINATIONS, getDirectoryCenterDestination, getHealthCenterNames, getHealthCenterName, matchesDirectoryCenter, matchesHealthCenterName } from "./directory-centers";
 
 const recordAt = (center?: string, sheetSlug = "test"): ContactRecord => ({
   id: "cnt_0001",
@@ -19,18 +19,58 @@ const recordAt = (center?: string, sheetSlug = "test"): ContactRecord => ({
 });
 
 describe("matchesDirectoryCenter", () => {
-  it("places named Negrín in Directorio", () => {
+  it("places named Negrín in Agenda", () => {
     expect(matchesDirectoryCenter(recordAt("HUGCDN"))).toBe(true);
     expect(matchesDirectoryCenter(recordAt("Hospital San Roque de Guía"))).toBe(false);
     expect(matchesDirectoryCenter(recordAt(undefined, "centros-de-salud"))).toBe(false);
   });
 
   it.each(["admision-central", "hospitales-de-dia", "rayos", "secretarias", "umi", "urgencias"])(
-    "places centerless %s source rows in Directorio",
+    "places centerless %s source rows in Agenda",
     (sheetSlug) => {
       expect(matchesDirectoryCenter(recordAt(undefined, sheetSlug))).toBe(true);
     }
   );
+
+  const sectionsListing = (record: ContactRecord) =>
+    DIRECTORY_CENTER_DESTINATIONS.filter((destination) => matchesDirectoryCenter(record, destination.id)).map(
+      (destination) => destination.id
+    );
+
+  it.each([
+    ["Juan Carlos 1º", "hjci"],
+    ["Juan Carlos I", "hjci"],
+    ["Hospital Juan Carlos I", "hjci"],
+    ["Polivalente", "hospital-polivalente"],
+    ["Hospital Polivalente", "hospital-polivalente"],
+    ["Unidad de Salud Mental de La Feria", "usm-la-feria"],
+    ["USM Canalejas", "usm-canalejas"]
+  ])("lists a centerless %s department record in exactly its own section", (department, sectionId) => {
+    const record = { ...recordAt(), organization: { department } };
+
+    expect(sectionsListing(record)).toEqual([sectionId]);
+  });
+
+  it("trusts an explicit center over the department", () => {
+    const record = { ...recordAt("HUGCDN"), organization: { department: "Polivalente" } };
+
+    expect(sectionsListing(record)).toEqual(["hugcdn"]);
+  });
+
+  it.each(["Centros de salud", "Consultorios Locales", "Salud mental"])(
+    "keeps a centerless %s department record without a health-center sheet in Directorio only",
+    (department) => {
+      const record = { ...recordAt(), organization: { department } };
+
+      expect(sectionsListing(record)).toEqual(["hugcdn"]);
+    }
+  );
+
+  it("keeps ordinary departments in Directorio", () => {
+    const record = { ...recordAt(), organization: { department: "Almacenes" } };
+
+    expect(matchesDirectoryCenter(record, "hugcdn")).toBe(true);
+  });
 
   it("matches each named center independently", () => {
     expect(matchesDirectoryCenter(recordAt("Hospital Polivalente"), "hospital-polivalente")).toBe(true);
@@ -77,7 +117,7 @@ describe("matchesDirectoryCenter", () => {
     expect(matchesDirectoryCenter(recordAt("Hospital desconocido"), "health-centers")).toBe(false);
   });
 
-  it("places a centerless non-health source row in Directorio", () => {
+  it("places a centerless non-health source row in Agenda", () => {
     expect(matchesDirectoryCenter(recordAt(undefined, "future-source"))).toBe(true);
     expect(matchesDirectoryCenter(recordAt(undefined, "future-source"), "health-centers")).toBe(false);
   });
@@ -112,5 +152,13 @@ describe("health center names", () => {
   it("matches selected centers without accent or case differences", () => {
     expect(matchesHealthCenterName(recordAt("Gáldar", "centros-de-salud"), "galdar")).toBe(true);
     expect(matchesHealthCenterName(recordAt("Agaete", "centros-de-salud"), "galdar")).toBe(false);
+  });
+});
+
+describe("main screen name", () => {
+  it("is Agenda in both the label and the title of the first destination", () => {
+    const destination = getDirectoryCenterDestination("hugcdn");
+
+    expect(destination).toMatchObject({ label: "Agenda", title: "Agenda — Alt+1" });
   });
 });

@@ -740,9 +740,9 @@ describe("DeduplicatePage", () => {
       expect(screen.queryByText("Duplicado fusionado correctamente")).not.toBeInTheDocument();
     });
 
-    it("sanitizes IPC error boilerplate before showing the merge-failure toast", async () => {
+    it("shows the merge-failure message in the toast", async () => {
       mergeContactsMock.mockRejectedValueOnce(
-        new Error("Error invoking remote method 'contacts:merge': Error: No se pudo fusionar: conflicto de datos.")
+        new Error("No se pudo fusionar: conflicto de datos.")
       );
 
       renderPage();
@@ -759,8 +759,6 @@ describe("DeduplicatePage", () => {
       await waitFor(() => {
         expect(screen.getByText("No se pudo fusionar: conflicto de datos.")).toBeInTheDocument();
       });
-      // The raw Electron IPC boilerplate must never reach the user
-      expect(screen.queryByText(/Error invoking remote method/)).not.toBeInTheDocument();
     });
   });
 
@@ -1306,9 +1304,7 @@ describe("DeduplicatePage", () => {
             label: "Principal",
             number: "70005",
             kind: "internal",
-            isPrimary: true,
-            confidential: false,
-            noPatientSharing: false
+            isPrimary: true
           }
         ],
         emails: [],
@@ -1328,9 +1324,7 @@ describe("DeduplicatePage", () => {
             label: "Secundario",
             number: "70006",
             kind: "internal",
-            isPrimary: true,
-            confidential: false,
-            noPatientSharing: false
+            isPrimary: true
           }
         ],
         emails: [],

@@ -550,7 +550,8 @@ fn validate_contacts_array(items: &[Value], strings: &[&str], booleans: &[&str],
 }
 
 fn validate_phones(items: &[Value], file_name: &str) -> Result<(), ContactsSettingsError> {
-    validate_contacts_array(items, &["id", "number", "kind"], &["isPrimary", "confidential", "noPatientSharing"], file_name)?;
+    validate_contacts_array(items, &["id", "number", "kind"], &["isPrimary"], file_name)?;
+    // The legacy confidential / noPatientSharing flags are neither required nor checked.
     for item in items {
         let item = item.as_object().expect("validated phone is an object");
         required_min_length_string(item, "number", file_name)?;
@@ -559,7 +560,7 @@ fn validate_phones(items: &[Value], file_name: &str) -> Result<(), ContactsSetti
             validate_contacts_array(
                 external_numbers.as_array().ok_or(ContactsSettingsError::InvalidData { file_name: file_name.to_owned(), reason: "externalNumbers must be an array" })?,
                 &["number"],
-                &["confidential", "noPatientSharing"],
+                &[],
                 file_name,
             )?;
         }
@@ -1235,6 +1236,34 @@ mod tests {
         assert_eq!(stored_contacts["records"][0]["contactMethods"]["phones"][0]["number"], "928000000");
         assert_eq!(stored_settings["dataFilePath"], "/data/contacts.json");
         assert_eq!(stored_settings["backupDirectoryPath"], "/data/backups");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn phones_load_with_or_without_the_legacy_hidden_phone_flags() {
+        let directory = temporary_directory();
+        let path = directory.join("contacts.json");
+        let mut dataset = contacts();
+        dataset["records"][0]["contactMethods"]["phones"] = json!([
+            { "id": "plain", "number": "928000001", "kind": "internal", "isPrimary": true },
+            {
+                "id": "legacy", "number": "928000002", "kind": "internal", "isPrimary": false,
+                "confidential": true, "noPatientSharing": true,
+                "externalNumbers": [{ "number": "928000003", "confidential": true, "noPatientSharing": false }, { "number": "928000004" }]
+            }
+        ]);
+
+        write_contacts(&path, &dataset).unwrap();
+
+        let phones = read_contacts(&path).unwrap()["records"][0]["contactMethods"]["phones"].clone();
+        assert_eq!(phones.as_array().unwrap().len(), 2);
+        assert!(phones[0].get("confidential").is_none());
+        // The store only tolerates the legacy fields: it neither strips nor rewrites them.
+        // Dropping them is the job of the renderer and of imports.
+        assert_eq!(phones[1]["confidential"], true);
+        assert_eq!(phones[1]["externalNumbers"].as_array().unwrap().len(), 2);
+        assert_eq!(phones[1]["externalNumbers"][0]["confidential"], true);
+        assert!(phones[1]["externalNumbers"][1].get("confidential").is_none());
         fs::remove_dir_all(directory).unwrap();
     }
 

@@ -61,9 +61,7 @@ export const defaultContacts: DirectoryDataset = {
             label: "Principal",
             number: "70005",
             kind: "internal",
-            isPrimary: true,
-            confidential: false,
-            noPatientSharing: true
+            isPrimary: true
           }
         ],
         emails: [],
@@ -105,9 +103,7 @@ export const defaultContacts: DirectoryDataset = {
             label: "General",
             number: "928000000",
             kind: "external",
-            isPrimary: true,
-            confidential: false,
-            noPatientSharing: false
+            isPrimary: true
           }
         ],
         emails: [],

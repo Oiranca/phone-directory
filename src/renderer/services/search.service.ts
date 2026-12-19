@@ -10,8 +10,6 @@ export interface DirectoryFilters {
   showInactive: boolean;
 }
 
-export type PrivacyFlag = "Confidencial" | "No facilitar a pacientes";
-
 const fuseOptions: IFuseOptions<ContactRecord> = {
   distance: 120,
   ignoreLocation: false,
@@ -184,22 +182,7 @@ export const searchRecords = (records: ContactRecord[], query: string, filters: 
 };
 
 export const getPreferredResultPhone = (record: ContactRecord) =>
-  record.contactMethods.phones.find((phone) => phone.isPrimary && !phone.noPatientSharing) ??
-  record.contactMethods.phones.find((phone) => !phone.noPatientSharing) ??
-  record.contactMethods.phones.find((phone) => phone.isPrimary) ??
-  record.contactMethods.phones[0];
-
-export const getPhonePrivacyFlags = (record: ContactRecord): PrivacyFlag[] => {
-  const hasConfidentialPhone = record.contactMethods.phones.some((phone) => phone.confidential);
-
-  const flags: PrivacyFlag[] = [];
-
-  if (hasConfidentialPhone) {
-    flags.push("Confidencial");
-  }
-
-  return flags;
-};
+  record.contactMethods.phones.find((phone) => phone.isPrimary) ?? record.contactMethods.phones[0];
 
 /** @internal — for tests only */
 export function _getFuseCacheEntry(records: ContactRecord[]): Fuse<ContactRecord> | undefined {

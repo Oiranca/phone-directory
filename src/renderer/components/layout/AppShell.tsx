@@ -1,8 +1,9 @@
-import type { PropsWithChildren } from "react";
+import type { CSSProperties, PropsWithChildren } from "react";
 import { useEffect, useRef } from "react";
 import { useNavigate, useLocation } from "react-router";
 import { useAppStore } from "../../store/useAppStore";
-import { NavRail } from "./NavRail";
+import { AgendaServiceRail } from "./AgendaServiceRail";
+import { TopNav } from "./TopNav";
 
 /**
  * CSS custom property name exposing the app header's rendered height,
@@ -12,8 +13,16 @@ import { NavRail } from "./NavRail";
  */
 export const APP_HEADER_HEIGHT_CSS_VAR = "--app-header-height";
 
+// Gap between header entries: today's compact 2px up to a 1024px window, growing with the
+// width and capped at 32px on very wide screens, so 1024px keeps the bar on one row.
+const HEADER_ENTRY_GAP = "clamp(0.125rem, calc((100vw - 64rem) / 40), 2rem)";
+
+// The HA mark is pinned to the window's left edge (16px), outside the centered container.
+// The container keeps room for it (56px) only while the window is too narrow to leave that margin.
+const HEADER_CONTENT_PADDING_LEFT = "max(1.5rem, calc(3.5rem - max(0px, (100vw - 80rem) / 2)))";
+
 /**
- * Renders the last-import watermark as `DD-MM-YYYY HH:mm`.
+ * Renders the last-import watermark as the date `DD-MM-YYYY`.
  * Returns null for an invalid/empty timestamp so the header text is hidden
  * entirely rather than showing a placeholder like "never" or "N/A".
  */
@@ -31,15 +40,13 @@ const formatLastImportedAt = (value: string | undefined): string | null => {
   const day = pad(date.getDate());
   const month = pad(date.getMonth() + 1);
   const year = date.getFullYear();
-  const hours = pad(date.getHours());
-  const minutes = pad(date.getMinutes());
 
-  return `${day}-${month}-${year} ${hours}:${minutes}`;
+  return `${day}-${month}-${year}`;
 };
 
 // Alt+N shortcut → route mapping. Documented in docs/KEYBOARD_SHORTCUTS.md;
-// intentionally decoupled from NavRail's visual item order (Configuración is
-// pinned to the bottom of the rail but keeps its historical Alt+3 binding).
+// intentionally decoupled from the visual item order of TopNav (Configuración
+// is last but keeps its historical Alt+3 binding).
 const shortcutRoutes: Record<string, string> = {
   Digit1: "/",
   Numpad1: "/",
@@ -89,7 +96,9 @@ export const AppShell = ({ children, isRecoveryMode = false, navigationDisabled 
   // land at the top of the new page content instead of retaining stale focus.
   useEffect(() => {
     const main = document.getElementById("main-content");
-    if (main) {
+    // A page that autofocused its own search field already moved focus into
+    // <main> (child effects run before this one); do not pull it back out.
+    if (main && !main.contains(document.activeElement)) {
       main.focus();
     }
   }, [location.pathname]);
@@ -168,9 +177,15 @@ export const AppShell = ({ children, isRecoveryMode = false, navigationDisabled 
         return;
       }
 
-      if (event.key === "/" && !isTextEntryElement(event.target)) {
+      // Search shortcut: "/" outside text entry, or Ctrl/Cmd+K anywhere. Matched on
+      // `event.key` (not the physical key) so it follows the active keyboard layout,
+      // and skipped during IME composition, which reports key "Process".
+      const isSlashSearch = event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey && !isTextEntryElement(event.target);
+      const isModifierSearch = isModifierShortcut && !event.altKey && key === "k";
+      if ((isSlashSearch || isModifierSearch) && !event.isComposing && !document.querySelector("dialog[open]")) {
         // Focus the search input of the CURRENT page (T9): use data-page-search attribute first,
-        // then fall back to known page-specific IDs.
+        // then fall back to known page-specific IDs. A page without a search ignores the
+        // shortcut: navigating away could discard unsaved work (dirty settings, a staged import).
         const searchInput =
           (document.querySelector<HTMLInputElement>("[data-page-search]")) ??
           (document.getElementById("directory-search") as HTMLInputElement | null) ??
@@ -203,51 +218,53 @@ export const AppShell = ({ children, isRecoveryMode = false, navigationDisabled 
       >
         Saltar al contenido principal
       </a>
-      <div className="flex min-h-screen">
-        {/* Primary navigation lives in the icon rail, docked to the left. It
-            is hidden in recovery mode, matching the previous top-nav's
-            behavior (the directory is locked and there's nowhere to
-            navigate to until recovery completes). */}
-        {!isRecoveryMode && <NavRail disabled={navigationDisabled} />}
-        <div className="flex min-w-0 flex-1 flex-col pb-[var(--nav-rail-height,72px)] sm:pb-0">
-          <header ref={headerRef} className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
-            <div className="mx-auto flex max-w-7xl flex-col gap-5 px-4 py-4 sm:px-6 lg:px-8">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-scs-blue">Agenda Hospitalaria</p>
-                </div>
-                {isRecoveryMode ? (
-                  <div className="inline-flex w-fit rounded-full bg-scs-yellow px-3 py-1.5 text-sm font-semibold text-scs-blueDark shadow-xs">
-                    Recuperación
-                  </div>
-                ) : lastImportedAtLabel ? (
-                  <p className="w-fit text-xs font-medium text-slate-500">
-                    Última actualización: {lastImportedAtLabel}
-                  </p>
-                ) : null}
-              </div>
-              {isRecoveryMode ? (
-                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-                  El directorio está bloqueado hasta importar una copia JSON válida o restablecer el directorio vacío.
-                </div>
-              ) : null}
-            </div>
-          </header>
-          <main
-            id="main-content"
-            tabIndex={-1}
-            // `<main>` receives programmatic focus on every route change
-            // (T1, above) purely so assistive tech announces the new page — it must
-            // NOT show the shared `focus-ring` visual treatment. Since this element's
-            // height is bounded to (almost exactly) the viewport, that ring's
-            // left/right edges rendered as two full-viewport-height vertical blue
-            // lines flanking the page on every load. `focus:outline-hidden` alone still
-            // suppresses the native focus outline without introducing a visible ring.
-            className="mx-auto w-full max-w-7xl px-4 py-5 focus:outline-hidden sm:px-6 sm:py-6 lg:px-8 lg:py-8"
-          >
-            {children}
-          </main>
+      <header ref={headerRef} className="relative z-40 border-b border-slate-200 bg-white/95 backdrop-blur sm:sticky sm:top-0">
+        {/* Decorative brand mark, pinned to the window's left edge. */}
+        <div aria-hidden="true" className="absolute left-4 top-2 flex h-8 w-8 items-center justify-center rounded-lg bg-scs-blue text-[11px] font-bold text-white">
+          HA
         </div>
+        <div className="mx-auto flex max-w-7xl flex-col gap-3 py-2 pr-4 sm:pr-6" style={{ paddingLeft: HEADER_CONTENT_PADDING_LEFT }}>
+          <div
+            className="flex min-h-8 flex-wrap items-center gap-y-0.5"
+            style={{ "--nav-gap": HEADER_ENTRY_GAP, columnGap: "var(--nav-gap)" } as CSSProperties}
+          >
+            {/* Primary navigation is hidden in recovery mode: the directory is
+                locked and there is nowhere to navigate to until recovery completes. */}
+            {!isRecoveryMode && <TopNav disabled={navigationDisabled} />}
+            {isRecoveryMode ? (
+              <div className="ml-auto inline-flex w-fit rounded-full bg-scs-yellow px-3 py-1.5 text-sm font-semibold text-scs-blueDark shadow-xs">
+                Recuperación
+              </div>
+            ) : lastImportedAtLabel ? (
+              <p className="w-fit shrink-0 pl-2 text-xs font-medium text-slate-500">
+                Actualizado {lastImportedAtLabel}
+              </p>
+            ) : null}
+          </div>
+          {isRecoveryMode ? (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+              El directorio está bloqueado hasta importar una copia JSON válida o restablecer el directorio vacío.
+            </div>
+          ) : null}
+        </div>
+      </header>
+      <div className="flex min-h-[calc(100vh-var(--app-header-height,0px))] flex-col sm:flex-row">
+        {/* The Agenda page is the only one with the service list: a left rail from sm up, stacked above the page below it. */}
+        {!isRecoveryMode && location.pathname === "/" && <AgendaServiceRail disabled={navigationDisabled} />}
+        <main
+          id="main-content"
+          tabIndex={-1}
+          // `<main>` receives programmatic focus on every route change
+          // (T1, above) purely so assistive tech announces the new page — it must
+          // NOT show the shared `focus-ring` visual treatment. Since this element's
+          // height is bounded to (almost exactly) the viewport, that ring's
+          // left/right edges rendered as two full-viewport-height vertical blue
+          // lines flanking the page on every load. `focus:outline-hidden` alone still
+          // suppresses the native focus outline without introducing a visible ring.
+          className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-4 py-5 focus:outline-hidden sm:px-6 sm:py-6 lg:px-8 lg:py-8"
+        >
+          {children}
+        </main>
       </div>
     </div>
   );

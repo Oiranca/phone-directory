@@ -220,6 +220,28 @@ describe("BeepersPage", () => {
     ).toEqual(["B-001", "Enfermera", "Urgencias", "Ana García"]);
   });
 
+  it("focuses the search field once the buscas have loaded", async () => {
+    renderPage();
+
+    const search = await screen.findByLabelText(/Buscar buscas/i);
+
+    await waitFor(() => expect(search).toHaveFocus());
+  });
+
+  it("names the search field after the Buscas view", async () => {
+    renderPage();
+
+    expect(await screen.findByRole("searchbox", { name: "Buscar en Buscas" })).toBeInTheDocument();
+  });
+
+  it("does not move focus to a search field on the create route, which has none", async () => {
+    renderPage("/beeper/new");
+
+    await screen.findByRole("button", { name: "Nuevo busca" });
+
+    expect(screen.queryByLabelText(/Buscar buscas/i)).not.toBeInTheDocument();
+  });
+
   it("filters records by search query", async () => {
     renderPage();
     await waitFor(() => {
@@ -451,9 +473,7 @@ describe("BeepersPage", () => {
       addBeeper: vi
         .fn()
         .mockRejectedValue(
-          new Error(
-            "Error invoking remote method 'beepers:add': Error: El número de busca ya existe."
-          )
+          new Error("El número de busca ya existe.")
         )
     });
     renderPage("/beeper/new");
@@ -470,8 +490,6 @@ describe("BeepersPage", () => {
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("El número de busca ya existe.");
     });
-    // The raw Electron IPC boilerplate must never reach the user
-    expect(screen.queryByText(/Error invoking remote method/)).not.toBeInTheDocument();
   });
 
   it("opens edit form pre-populated with record data", async () => {
@@ -1154,6 +1172,24 @@ describe("BeepersPage", () => {
     expect(within(teams).getByText("9001")).toBeInTheDocument();
     expect(within(teams).queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Nombre del equipo/i)).not.toBeInTheDocument();
+  });
+
+  it("offers a single Cerrar action in the teams dialog, at the right of the header and focused first", async () => {
+    setupWindowApi({ listBeeperTeams: vi.fn().mockResolvedValue(mockTeams) });
+    renderPage();
+    await screen.findByText("B-001");
+
+    fireEvent.click(screen.getByRole("button", { name: "Equipos" }));
+
+    const dialog = screen.getByRole("dialog");
+    const buttons = within(dialog).getAllByRole("button");
+    expect(buttons).toHaveLength(1);
+    const close = buttons[0]!;
+    expect(close).toHaveAccessibleName("Cerrar");
+    expect(close).toHaveFocus();
+    expect(close).not.toHaveClass("state-destructive");
+    expect(close.parentElement).toHaveClass("justify-between");
+    expect(close.previousElementSibling).toContainElement(within(dialog).getByRole("heading", { name: "Equipos" }));
   });
 
   it("shows a team without linked buscas as just its name and number", async () => {

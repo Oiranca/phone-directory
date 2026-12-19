@@ -4,7 +4,6 @@ import {
   _getFuseCacheEntry,
   _getRecordSearchTextCacheEntry,
   getPreferredResultPhone,
-  getPhonePrivacyFlags,
   normalizeTag
 } from "./search.service";
 import { defaultContacts } from "../../shared/fixtures/defaultContacts";
@@ -193,9 +192,7 @@ describe("searchRecords", () => {
               number: "70005",
               extension: "4455",
               kind: "internal",
-              isPrimary: true,
-              confidential: false,
-              noPatientSharing: false
+              isPrimary: true
             }
           ]
         },
@@ -220,9 +217,7 @@ describe("searchRecords", () => {
               label: "Principal",
               number: "928000001",
               kind: "external",
-              isPrimary: true,
-              confidential: false,
-              noPatientSharing: false
+              isPrimary: true
             }
           ]
         }
@@ -342,150 +337,53 @@ describe("searchRecords", () => {
   });
 });
 
-describe("confidential flags are advisory — flagged records remain searchable", () => {
-  it("returns a record whose only phone is confidential when searching by that phone NUMBER", () => {
-    // Advisory policy: confidential/noPatientSharing are presentation markers only.
-    // Flagged phone NUMBERS must remain in the Fuse index — the record must be found by querying
-    // its phone number directly (not the displayName) to prove the number itself is not stripped.
-    // The displayName ("Servicio genérico") contains no digits, so a hit on "99999" can only
-    // come from the indexed contactMethods.phones.number field.
-    const advisoryRecords: ContactRecord[] = [
-      {
-        ...structuredClone(records[0]),
-        id: "confidential-record",
-        displayName: "Servicio genérico",
-        contactMethods: {
-          emails: [],
-          phones: [
-            {
-              id: "ph-conf",
-              number: "99999",
-              kind: "internal",
-              isPrimary: true,
-              confidential: true,
-              noPatientSharing: true
-            }
-          ],
-          socials: []
-        }
-      }
-    ];
-
-    // Query is the confidential phone number itself — NOT present in displayName or any other field.
-    const result = searchRecords(advisoryRecords, "99999", defaultFilters);
-    expect(result.length).toBeGreaterThan(0);
-    expect(result[0]?.id).toBe("confidential-record");
-  });
-
-  it("returns a record when searching by a noPatientSharing-only phone number (confidential: false)", () => {
-    // Covers the noPatientSharing-only variant: phone has confidential: false, noPatientSharing: true.
-    // The number "77777" exists ONLY in this phone field — displayName "Central genérica" has no digits.
-    // A match proves the noPatientSharing flag alone does not cause the number to be stripped from the index.
-    const advisoryRecords: ContactRecord[] = [
-      {
-        ...structuredClone(records[0]),
-        id: "confidential-phone-search",
-        displayName: "Central genérica",
-        contactMethods: {
-          emails: [],
-          phones: [
-            {
-              id: "ph-conf2",
-              number: "77777",
-              kind: "internal",
-              isPrimary: true,
-              confidential: false,
-              noPatientSharing: true
-            }
-          ],
-          socials: []
-        }
-      }
-    ];
-
-    // Query is the phone number itself — NOT present in displayName or any other field.
-    const result = searchRecords(advisoryRecords, "77777", defaultFilters);
-    expect(result.length).toBeGreaterThan(0);
-    expect(result[0]?.id).toBe("confidential-phone-search");
-  });
-});
-
 describe("getPreferredResultPhone", () => {
-  it("returns the first non-confidential, non-noPatientSharing phone", () => {
+  const recordWithPhones = (phones: ContactRecord["contactMethods"]["phones"]) => {
     const record = structuredClone(records[0]) as ContactRecord;
-    record.contactMethods.phones = [
-      { id: "ph1", number: "11111", kind: "internal", isPrimary: false, confidential: true, noPatientSharing: false },
-      { id: "ph2", number: "22222", kind: "internal", isPrimary: false, confidential: false, noPatientSharing: true },
-      { id: "ph3", number: "33333", kind: "internal", isPrimary: true, confidential: false, noPatientSharing: false }
-    ];
-    const preferred = getPreferredResultPhone(record);
-    expect(preferred?.number).toBe("33333");
+    record.contactMethods.phones = phones;
+    return record;
+  };
+
+  it("returns the primary phone", () => {
+    const record = recordWithPhones([
+      { id: "ph1", number: "11111", kind: "internal", isPrimary: false },
+      { id: "ph2", number: "22222", kind: "internal", isPrimary: true }
+    ]);
+
+    expect(getPreferredResultPhone(record)?.number).toBe("22222");
   });
 
-  it("keeps a confidential primary phone visible ahead of a public secondary phone", () => {
-    const record = structuredClone(records[0]) as ContactRecord;
-    record.contactMethods.phones = [
-      { id: "ph1", number: "11111", kind: "internal", isPrimary: true, confidential: true, noPatientSharing: false },
-      { id: "ph2", number: "22222", kind: "internal", isPrimary: false, confidential: false, noPatientSharing: false }
-    ];
+  it("ignores legacy restriction flags still present in stored data", () => {
+    const record = recordWithPhones([
+      { id: "ph1", number: "11111", kind: "internal", isPrimary: true, confidential: true, noPatientSharing: true },
+      { id: "ph2", number: "22222", kind: "internal", isPrimary: false }
+    ]);
 
     expect(getPreferredResultPhone(record)?.number).toBe("11111");
   });
 
-  it("falls back to the primary phone when all phones have sharing restrictions", () => {
-    const record = structuredClone(records[0]) as ContactRecord;
-    record.contactMethods.phones = [
-      { id: "ph1", number: "11111", kind: "internal", isPrimary: false, confidential: true, noPatientSharing: true },
-      { id: "ph2", number: "22222", kind: "internal", isPrimary: true, confidential: true, noPatientSharing: true }
-    ];
-    const preferred = getPreferredResultPhone(record);
-    expect(preferred?.number).toBe("22222");
-  });
+  it("falls back to the first phone when none is primary", () => {
+    const record = recordWithPhones([{ id: "ph1", number: "55555", kind: "internal", isPrimary: false }]);
 
-  it("falls back to the first phone when no phone matches any preference", () => {
-    const record = structuredClone(records[0]) as ContactRecord;
-    record.contactMethods.phones = [
-      { id: "ph1", number: "55555", kind: "internal", isPrimary: false, confidential: true, noPatientSharing: true }
-    ];
-    const preferred = getPreferredResultPhone(record);
-    expect(preferred?.number).toBe("55555");
+    expect(getPreferredResultPhone(record)?.number).toBe("55555");
   });
 });
 
-describe("getPhonePrivacyFlags", () => {
-  it("returns an empty array when no phones have privacy flags", () => {
-    const record = structuredClone(records[0]) as ContactRecord;
-    record.contactMethods.phones = [
-      { id: "ph1", number: "11111", kind: "internal", isPrimary: true, confidential: false, noPatientSharing: false }
+describe("searching by phone number", () => {
+  it("finds a record whose phone still carries legacy restriction flags", () => {
+    const flagged: ContactRecord[] = [
+      {
+        ...structuredClone(records[0]),
+        id: "flagged-record",
+        displayName: "Servicio genérico",
+        contactMethods: {
+          emails: [],
+          phones: [{ id: "ph-flagged", number: "99999", kind: "internal", isPrimary: true, confidential: true, noPatientSharing: true }],
+          socials: []
+        }
+      }
     ];
-    expect(getPhonePrivacyFlags(record)).toEqual([]);
-  });
 
-  it("returns Confidencial when a phone is confidential", () => {
-    const record = structuredClone(records[0]) as ContactRecord;
-    record.contactMethods.phones = [
-      { id: "ph1", number: "11111", kind: "internal", isPrimary: true, confidential: true, noPatientSharing: false }
-    ];
-    const flags = getPhonePrivacyFlags(record);
-    expect(flags).toContain("Confidencial");
-    expect(flags).not.toContain("No facilitar a pacientes");
-  });
-
-  it("does not return No facilitar a pacientes when a phone only has noPatientSharing", () => {
-    const record = structuredClone(records[0]) as ContactRecord;
-    record.contactMethods.phones = [
-      { id: "ph1", number: "11111", kind: "internal", isPrimary: true, confidential: false, noPatientSharing: true }
-    ];
-    const flags = getPhonePrivacyFlags(record);
-    expect(flags).toEqual([]);
-  });
-
-  it("returns only Confidencial when a phone has both flags", () => {
-    const record = structuredClone(records[0]) as ContactRecord;
-    record.contactMethods.phones = [
-      { id: "ph1", number: "11111", kind: "internal", isPrimary: true, confidential: true, noPatientSharing: true }
-    ];
-    const flags = getPhonePrivacyFlags(record);
-    expect(flags).toEqual(["Confidencial"]);
+    expect(searchRecords(flagged, "99999", defaultFilters)[0]?.id).toBe("flagged-record");
   });
 });

@@ -1,5 +1,8 @@
 # Dependency Audit — 2026-09-15
 
+> Historical report. The Electron and `wait-on` dependency chains named below
+> were removed on 2026-12-19; see `docs/DECISIONS.md`.
+
 ## Summary
 
 `pnpm audit --json` reports zero advisories after updating only the patched

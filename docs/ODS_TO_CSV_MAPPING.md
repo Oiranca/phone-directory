@@ -31,7 +31,7 @@ Comentarios
 
 The importer detects this exact header (accent/case-insensitive) on a sheet
 named "Agenda" and routes it to a dedicated column-position-based parser
-(`normalizeTabularAgendaSheet` in `src/main/services/spreadsheet-parsers.ts`),
+(`resolve_agenda_columns` and `is_agenda_tabular_header` in `src-tauri/src/spreadsheet_import/agenda.rs`),
 **not** the generic label+phone heuristics used for the older sheet families.
 
 ### 0.2 Column mapping
@@ -43,7 +43,7 @@ named "Agenda" and routes it to a dedicated column-position-based parser
 | `Servicio`       | `organization.service`                     | Existing field. |
 | `Número 1`–`Número 7` | `contactMethods.phones[]`              | One phone entry per non-empty cell (a cell may expand to more than one number via the existing compact-range/suffix rules). |
 | `Horario`        | `organization.schedule` **(new field)**    | Operating hours (e.g. "8:00-22:00"). No existing field represented this. Also excluded from phone-number extraction (previously misparsed as a fake phone digit string). |
-| `Confidencial`   | `contactMethods.phones[*].confidential`    | Row-level "Si"/"Sí" (case/accent-insensitive) is applied to **every** phone built from that row's `Número 1`–`Número 7` columns, not just the first — reuses the existing `confidential` phone field (OIR-105/OIR-218), no new field. |
+| `Confidencial`   | none                                       | Read and ignored. The hidden-phone behaviour was removed: every number is shown and no `confidential` value is stored. |
 | `Edificio`       | `location.building`                        | Existing field. |
 | `Planta`         | `location.floor`                           | Existing field. A leading "Planta " word is stripped (e.g. "Planta 4" → "4") because the location-summary display already re-adds the "Planta " prefix. |
 | `Sector`         | `location.sector` **(new field)**          | Distinct from `department`/`service`/`area` (e.g. "Laboratorio", "Enfermería"). |
@@ -71,7 +71,8 @@ for — running them would misparse `Horario` values as fake phone numbers and,
 via cross-sheet merge-by-displayName, contaminate the real `Agenda` rows.
 
 This was confirmed against the real source file: parsing "Agenda" alone
-(pre-merge, per source row) yields exactly 670 rows / 23 confidential rows.
+(pre-merge, per source row) yields exactly 670 rows / 23 confidential rows
+(historical count: the app no longer stores a confidential flag).
 
 ## 1. Key Finding About the Source File
 
@@ -125,13 +126,14 @@ Recommended defaults:
 - `department`: leave empty unless clearly derivable
 - `service`: use `displayName` or extracted service context where useful
 
-Special note:
+Special note (historical, old behaviour: the hidden-phone flags were removed and
+are now ignored on import; keep such comments in `phoneXNotes`):
 
-Comments such as `NO DAR A LA CALLE` should map to:
+Comments such as `NO DAR A LA CALLE` used to map to:
 
 - `phoneXNoPatientSharing = true`
 
-Comments such as `DESPACHO MÉDICO` or internal-only operational text should map to:
+Comments such as `DESPACHO MÉDICO` or internal-only operational text used to map to:
 
 - `phoneXConfidential = true` when clearly sensitive
 - otherwise remain in `phoneXNotes`
@@ -305,7 +307,11 @@ Recommended default rules:
 
 ## 6. Sensitive Number Detection Rules
 
-The source file contains explicit warning phrases that should be normalized into privacy flags.
+> Historical. The hidden-phone behaviour was removed: the app shows every
+> number and the importers store neither `confidential` nor `noPatientSharing`.
+> Keep warning phrases in the phone notes instead of mapping them to flags.
+
+The source file contains explicit warning phrases that were once normalized into privacy flags.
 
 Map these phrases to:
 

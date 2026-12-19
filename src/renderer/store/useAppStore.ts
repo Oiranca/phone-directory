@@ -13,6 +13,13 @@ import { searchRecords } from "../services/search.service";
 
 export type BootstrapStatus = "idle" | "loading" | "success" | "error";
 
+/** The last automatic backup failure, kept until a later backup succeeds. */
+export interface AutoBackupFailure {
+  message: string;
+  /** ISO timestamp of the failure, compared with backup creation dates. */
+  failedAt: string;
+}
+
 interface AppStore {
   contacts: DirectoryDataset | null;
   settings: EditableAppSettings | null;
@@ -27,6 +34,9 @@ interface AppStore {
   bootstrapStatus: BootstrapStatus;
   bootstrapError: string;
   bootstrapHelp: string;
+  autoBackupFailure: AutoBackupFailure | null;
+  setAutoBackupFailure: (failure: AutoBackupFailure) => void;
+  clearAutoBackupFailure: () => void;
   initialize: (payload: BootstrapData) => void;
   initializeRecovery: (recovery: RecoveryState, settings: EditableAppSettings) => void;
   setIsLoading: (isLoading: boolean) => void;
@@ -65,6 +75,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
   bootstrapStatus: "idle",
   bootstrapError: "",
   bootstrapHelp: "",
+  autoBackupFailure: null,
+  setAutoBackupFailure: (autoBackupFailure) => set({ autoBackupFailure }),
+  clearAutoBackupFailure: () => set({ autoBackupFailure: null }),
   initialize: (payload) =>
     set({
       contacts: payload.contacts,

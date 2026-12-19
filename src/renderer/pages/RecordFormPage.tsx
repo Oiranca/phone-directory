@@ -63,7 +63,7 @@ export const RecordFormPage = () => {
   /**
    * Guard window close / reload / browser unload when the form is dirty.
    * useBlocker only intercepts React Router navigation — it does not cover
-   * Electron window close, page reload, or unload triggered outside the
+   * window close, page reload, or unload triggered outside the
    * router. The native beforeunload prompt covers those remaining paths.
    */
   useEffect(() => {
@@ -103,7 +103,7 @@ export const RecordFormPage = () => {
             to="/"
             className="inline-flex rounded-full bg-scs-blue px-5 py-3 text-sm font-semibold text-white"
           >
-            Volver al directorio
+            Volver a la agenda
           </Link>
         }
       />
@@ -266,6 +266,7 @@ export const RecordFormPage = () => {
         cancelLabel="Seguir editando"
         onConfirm={() => blocker.proceed?.()}
         onCancel={() => blocker.reset?.()}
+        isDestructive
       />
       <ConfirmDialog
         isOpen={deleteConfirmOpen}

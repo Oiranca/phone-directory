@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { FormEvent } from "react";
-import { MemoryRouter, useLocation } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
 import { useAppStore } from "../../store/useAppStore";
@@ -29,10 +29,43 @@ afterEach(() => {
 });
 
 describe("AppShell — default mode", () => {
-  it("reserves the measured mobile rail height", () => {
-    renderShell();
+  it("shows the service rail on the Agenda page only, and gives other pages the full width", () => {
+    const { unmount } = renderShell({}, ["/"]);
+    expect(document.querySelector("[data-service-rail]")).toBeInTheDocument();
+    unmount();
 
-    expect(screen.getByRole("main").parentElement).toHaveClass("pb-[var(--nav-rail-height,72px)]");
+    renderShell({}, ["/settings"]);
+    expect(document.querySelector("[data-service-rail]")).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Servicios de la agenda" })).not.toBeInTheDocument();
+  });
+
+  it("puts the primary navigation in the header, not in a side rail", () => {
+    renderShell({}, ["/settings"]);
+
+    expect(screen.getByRole("banner")).toContainElement(screen.getByRole("navigation", { name: "Navegación principal" }));
+    expect(document.querySelector("[data-navigation-sections]")).not.toBeInTheDocument();
+  });
+
+  it("pins the HA mark to the window edge, outside the centered container that holds the navigation", () => {
+    renderShell({}, ["/settings"]);
+
+    const mark = within(screen.getByRole("banner")).getByText("HA");
+    const container = screen.getByRole("navigation", { name: "Navegación principal" }).closest(".max-w-7xl")!;
+    expect(mark).toHaveClass("absolute", "left-4");
+    expect(container).not.toContainElement(mark);
+  });
+
+  it("grows the gap between header entries with the window, between 2px and 32px", () => {
+    renderShell({}, ["/settings"]);
+
+    const row = screen.getByRole("navigation", { name: "Navegación principal" }).parentElement!;
+    expect(row.style.getPropertyValue("--nav-gap")).toBe("clamp(0.125rem, calc((100vw - 64rem) / 40), 2rem)");
+  });
+
+  it("does not render the service rail in recovery mode", () => {
+    renderShell({ isRecoveryMode: true }, ["/"]);
+
+    expect(document.querySelector("[data-service-rail]")).not.toBeInTheDocument();
   });
 
   it("renders nav without a standalone duplicates link", () => {
@@ -79,20 +112,22 @@ describe("AppShell — default mode", () => {
     expect(screen.queryByText("Local")).not.toBeInTheDocument();
   });
 
-  it("header shows the 'AGENDA HOSPITALARIA' eyebrow, no 'Agenda' heading, and never mentions 'MVP'", () => {
+  it("header shows the HA mark instead of the old eyebrow, no 'Agenda' heading, and never mentions 'MVP'", () => {
     renderShell();
     const header = screen.getByRole("banner");
-    expect(screen.getByText("Agenda Hospitalaria")).toBeInTheDocument();
+    expect(within(header).getByText("HA")).toBeInTheDocument();
+    expect(within(header).getByText("HA")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.queryByText(/Agenda Hospitalaria/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
     expect(header.textContent).not.toMatch(/MVP/i);
   });
 
   it("hides the last-import watermark when no import has ever happened", () => {
     renderShell();
-    expect(screen.queryByText(/Última actualización/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Actualizado/)).not.toBeInTheDocument();
   });
 
-  it("shows the last-import watermark as DD-MM-YYYY HH:mm once an import has happened", () => {
+  it("shows the last-import watermark as the date DD-MM-YYYY once an import has happened", () => {
     useAppStore.setState({
       settings: {
         editorName: "",
@@ -110,7 +145,7 @@ describe("AppShell — default mode", () => {
     // timezone.
     const date = new Date("2026-06-15T09:05:00.000Z");
     const pad = (n: number) => String(n).padStart(2, "0");
-    const expected = `Última actualización: ${pad(date.getDate())}-${pad(date.getMonth() + 1)}-${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const expected = `Actualizado ${pad(date.getDate())}-${pad(date.getMonth() + 1)}-${date.getFullYear()}`;
 
     expect(screen.getByText(expected)).toBeInTheDocument();
   });
@@ -188,6 +223,162 @@ describe("AppShell — default mode", () => {
     expect(activeField).toHaveFocus();
   });
 
+  it.each([
+    ["Ctrl+K", { key: "k", ctrlKey: true }],
+    ["Cmd+K", { key: "K", metaKey: true }]
+  ])("focuses the page search with %s", (_label, init) => {
+    render(
+      <MemoryRouter future={future}>
+        <AppShell>
+          <input data-page-search aria-label="Buscar contactos" />
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    const notPrevented = fireEvent.keyDown(window, init);
+
+    expect(screen.getByLabelText("Buscar contactos")).toHaveFocus();
+    expect(notPrevented).toBe(false);
+  });
+
+  it("focuses the page search with Ctrl+K even when another text field has focus", () => {
+    render(
+      <MemoryRouter future={future}>
+        <AppShell>
+          <input data-page-search aria-label="Buscar contactos" />
+          <input aria-label="Campo activo" />
+        </AppShell>
+      </MemoryRouter>
+    );
+    const activeField = screen.getByLabelText("Campo activo");
+    activeField.focus();
+
+    fireEvent.keyDown(activeField, { key: "k", ctrlKey: true });
+
+    expect(screen.getByLabelText("Buscar contactos")).toHaveFocus();
+  });
+
+  it("accepts a slash typed with Shift, as on layouts where slash needs it", () => {
+    render(
+      <MemoryRouter future={future}>
+        <AppShell>
+          <input data-page-search aria-label="Buscar contactos" />
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    fireEvent.keyDown(window, { key: "/", code: "Digit7", shiftKey: true });
+
+    expect(screen.getByLabelText("Buscar contactos")).toHaveFocus();
+  });
+
+  it.each([
+    ["slash", { key: "/" }],
+    ["Ctrl+K", { key: "k", ctrlKey: true }]
+  ])("does nothing on a page without a search when %s is pressed, so no unsaved work is lost", (_label, init) => {
+    render(
+      <MemoryRouter initialEntries={["/settings"]} future={future}>
+        <AppShell>
+          <LocationProbe />
+          <button type="button">Guardar</button>
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    const notPrevented = fireEvent.keyDown(window, init);
+
+    expect(screen.getByTestId("location")).toHaveTextContent("/settings");
+    expect(notPrevented).toBe(true);
+  });
+
+  it.each([
+    ["slash", { key: "/" }],
+    ["Ctrl+K", { key: "k", ctrlKey: true }]
+  ])("ignores %s while a modal dialog is open", (_label, init) => {
+    render(
+      <MemoryRouter initialEntries={["/settings"]} future={future}>
+        <AppShell>
+          <LocationProbe />
+          <input data-page-search aria-label="Buscar contactos" />
+          <dialog open aria-label="Confirmar">
+            <button type="button">Cancelar</button>
+          </dialog>
+        </AppShell>
+      </MemoryRouter>
+    );
+    const dialogButton = screen.getByRole("button", { name: "Cancelar" });
+    dialogButton.focus();
+
+    fireEvent.keyDown(dialogButton, init);
+
+    expect(screen.getByLabelText("Buscar contactos")).not.toHaveFocus();
+    expect(screen.getByTestId("location")).toHaveTextContent("/settings");
+  });
+
+  it("ignores slash and Ctrl+K while an input method composition is in progress", () => {
+    render(
+      <MemoryRouter future={future}>
+        <AppShell>
+          <input data-page-search aria-label="Buscar contactos" />
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    fireEvent.keyDown(window, { key: "/", isComposing: true });
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true, isComposing: true });
+
+    expect(screen.getByLabelText("Buscar contactos")).not.toHaveFocus();
+  });
+
+  it("does not turn Alt+slash into a search shortcut", () => {
+    render(
+      <MemoryRouter future={future}>
+        <AppShell>
+          <input data-page-search aria-label="Buscar contactos" />
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    fireEvent.keyDown(window, { key: "/", altKey: true });
+
+    expect(screen.getByLabelText("Buscar contactos")).not.toHaveFocus();
+  });
+
+  it("keeps focus on a search field that autofocused after a route change", () => {
+    const SearchRoutes = () => (
+      <Routes>
+        <Route path="/" element={<p>Sin búsqueda</p>} />
+        <Route path="/beeper" element={<input data-page-search aria-label="Buscar contactos" ref={(node) => node?.focus()} />} />
+      </Routes>
+    );
+    render(
+      <MemoryRouter future={future}>
+        <AppShell>
+          <SearchRoutes />
+        </AppShell>
+      </MemoryRouter>
+    );
+    expect(screen.queryByLabelText("Buscar contactos")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("link", { name: "Buscas" })[0]!);
+
+    expect(screen.getByLabelText("Buscar contactos")).toHaveFocus();
+  });
+
+  it("still moves focus to the main region on a route change when the page has no search", () => {
+    render(
+      <MemoryRouter future={future}>
+        <AppShell>
+          <p>child</p>
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    fireEvent.click(screen.getAllByRole("link", { name: "Buscas" })[0]!);
+
+    expect(screen.getByRole("main")).toHaveFocus();
+  });
+
   it("opens the new record route with modifier+n", () => {
     render(
       <MemoryRouter future={future}>
@@ -233,7 +424,7 @@ describe("AppShell — default mode", () => {
     const notPrevented = fireEvent.keyDown(window, { key: "n", ctrlKey: true });
 
     expect(screen.getByTestId("location")).toHaveTextContent("/");
-    // The keypress must still be consumed so Electron/Chromium's native
+    // The keypress must still be consumed so the webview's native
     // Ctrl/Cmd+N (new window) can't fire while an unsaved form is open.
     expect(notPrevented).toBe(false);
   });
