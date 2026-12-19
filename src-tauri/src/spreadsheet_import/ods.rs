@@ -218,11 +218,14 @@ impl OdsTable {
     }
 
     /// Places `text` in every row and column the cell is repeated over.
-    fn add_cell(&mut self, text: Option<String>, column_repeat: u32) -> Result<(), String> {
+    /// The text is counted once per copy before any copy is made.
+    fn add_cell(&mut self, text: Option<String>, column_repeat: u32, budget: &mut CellBudget) -> Result<(), String> {
         let copies = u64::from(self.row_repeat) * u64::from(column_repeat);
         if self.cells.len() as u64 + copies > MAX_CELLS as u64 {
             return Err(too_many_cells());
         }
+
+        budget.spend_text(copies.saturating_mul(text.as_deref().map_or(0, str::len) as u64))?;
 
         let last_column = self.column.saturating_add(column_repeat - 1);
         self.bounds = extend_bounds(extend_bounds(self.bounds, self.row, self.column), self.last_repeated_row(), last_column);
@@ -298,7 +301,7 @@ impl OdsReader<'_> {
         }
     }
 
-    fn read_cell(&mut self, table: &mut OdsTable, element: &BytesStart<'_>, has_content: bool) -> Result<(), String> {
+    fn read_cell(&mut self, table: &mut OdsTable, element: &BytesStart<'_>, has_content: bool, budget: &mut CellBudget) -> Result<(), String> {
         let column_repeat = repeat_count(element, "table:number-columns-repeated")?;
         let is_covered = element.name().as_ref() == COVERED_CELL;
         let value = CellValue::read(element, &self.styles)?;
@@ -307,7 +310,7 @@ impl OdsReader<'_> {
         // A covered cell lies under a merged one and shows nothing.
         if !is_covered {
             match value.text(shown.as_deref())? {
-                Some(text) => table.add_cell(text, column_repeat)?,
+                Some(text) => table.add_cell(text, column_repeat, budget)?,
                 None if has_content => table.mark_position(),
                 None => {}
             }
@@ -317,7 +320,7 @@ impl OdsReader<'_> {
         Ok(())
     }
 
-    fn read_table(&mut self, name: String) -> Result<OdsTable, String> {
+    fn read_table(&mut self, name: String, budget: &mut CellBudget) -> Result<OdsTable, String> {
         let mut table = OdsTable { name, cells: Vec::new(), bounds: None, row: 0, row_repeat: 1, column: 0 };
 
         loop {
@@ -341,7 +344,7 @@ impl OdsReader<'_> {
                         table.end_row();
                     }
                 }
-                CELL | COVERED_CELL => self.read_cell(&mut table, element, has_content)?,
+                CELL | COVERED_CELL => self.read_cell(&mut table, element, has_content, budget)?,
                 _ => {}
             }
         }
@@ -363,7 +366,7 @@ pub fn read_ods_sheets(document_styles: Option<&[u8]>, content: &[u8], budget: &
         match ods.reader.read_event().map_err(read_error)? {
             Event::Start(element) if element.name().as_ref() == TABLE => {
                 check_sheet_count(sheets.len() + 1)?;
-                let table = ods.read_table(attribute(&element, "table:name")?.unwrap_or_default())?;
+                let table = ods.read_table(attribute(&element, "table:name")?.unwrap_or_default(), budget)?;
                 sheets.push((table.name, sheet_rows(table.cells, table.bounds, budget)?));
             }
             Event::Empty(element) if element.name().as_ref() == TABLE => {

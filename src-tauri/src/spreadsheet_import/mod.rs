@@ -33,6 +33,9 @@ const MAX_IMPORT_ROWS: usize = 5000;
 const CSV_SHEET_NAME: &str = "Sheet1";
 const MAX_SHEETS: usize = 100;
 const MAX_CELLS: usize = 250_000;
+/// The text of every cell of a workbook, repeats and shared strings counted
+/// once per cell. Real directories hold a fraction of this.
+const MAX_CELL_TEXT_BYTES: u64 = 25 * 1024 * 1024;
 const SUPPORTED_EXTENSIONS: [&str; 3] = [".ods", ".xlsx", ".xls"];
 
 const TOO_LARGE: &str = "El archivo supera el tamaño máximo permitido de 5 MB. Divide el archivo antes de importarlo.";
@@ -205,44 +208,71 @@ mod tests {
     const TOO_MANY_SHEETS: &str = "El archivo supera el límite máximo de 100 hojas. Divide el archivo antes de importarlo.";
     const TOO_MANY_ROWS: &str = "El archivo supera el límite máximo de 5000 filas. Divide el archivo e importa en lotes.";
 
-    fn stored(name: &'static str, content: &str) -> EntrySpec {
+    pub(super) fn stored(name: &'static str, content: &str) -> EntrySpec {
         EntrySpec { deflate: false, ..EntrySpec::deflated(name, content.as_bytes()) }
     }
 
-    fn ods(tables: &str) -> Vec<u8> {
+    pub(super) fn ods(tables: &str) -> Vec<u8> {
         let content = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet>{tables}</office:spreadsheet></office:body></office:document-content>"#
         );
         build_zip(&[stored("mimetype", "application/vnd.oasis.opendocument.spreadsheet"), stored("content.xml", &content)])
     }
 
-    fn text_cell(text: &str) -> String {
+    pub(super) fn text_cell(text: &str) -> String {
         format!(r#"<table:table-cell office:value-type="string"><text:p>{text}</text:p></table:table-cell>"#)
     }
 
-    fn contact_row(index: usize, row_attributes: &str) -> String {
+    pub(super) fn contact_row(index: usize, row_attributes: &str) -> String {
         format!("<table:table-row{row_attributes}>{}{}</table:table-row>", text_cell(&format!("Servicio de prueba {index}")), text_cell(&format!("7{index:04}")))
     }
 
-    fn contact_table(name: &str, rows: &str) -> String {
+    pub(super) fn contact_table(name: &str, rows: &str) -> String {
         format!(r#"<table:table table:name="{name}">{rows}</table:table>"#)
     }
 
-    fn contact_rows(count: usize) -> String {
+    pub(super) fn contact_rows(count: usize) -> String {
         (0..count).map(|index| contact_row(index, "")).collect()
     }
 
-    fn xlsx(sheet_xml: &str) -> Vec<u8> {
+    /// The entries of a one-sheet workbook named `Listado`.
+    fn xlsx_entries(sheet_xml: &str) -> Vec<EntrySpec> {
         let sheet = format!(r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{sheet_xml}</worksheet>"#);
         let workbook = r#"<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Listado" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
         let relationships = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#;
 
         let root_relationships = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
 
-        build_zip(&[stored("_rels/.rels", root_relationships), stored("xl/workbook.xml", workbook), stored("xl/_rels/workbook.xml.rels", relationships), EntrySpec::deflated("xl/worksheets/sheet1.xml", sheet.as_bytes())])
+        vec![stored("_rels/.rels", root_relationships), stored("xl/workbook.xml", workbook), stored("xl/_rels/workbook.xml.rels", relationships), EntrySpec::deflated("xl/worksheets/sheet1.xml", sheet.as_bytes())]
     }
 
-    fn inline_cell(reference: &str, text: &str) -> String {
+    pub(super) fn xlsx(sheet_xml: &str) -> Vec<u8> {
+        build_zip(&xlsx_entries(sheet_xml))
+    }
+
+    /// A workbook whose only shared string is `text`, shown by `cells` cells of column A.
+    pub(super) fn xlsx_repeating_shared_string(text: &str, cells: usize) -> Vec<u8> {
+        let shared_strings = format!(r#"<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="1"><si><t>{text}</t></si></sst>"#);
+        let rows: String = (1..=cells).map(|row| format!(r#"<row r="{row}"><c r="A{row}" t="s"><v>0</v></c></row>"#)).collect();
+        let mut entries = xlsx_entries(&format!("<sheetData>{rows}</sheetData>"));
+        entries.push(EntrySpec::deflated("xl/sharedStrings.xml", shared_strings.as_bytes()));
+        build_zip(&entries)
+    }
+
+    /// Letters that deflate poorly, so a test file stays under the compression-ratio limit.
+    pub(super) fn noise(length: usize) -> String {
+        let mut state: u64 = 88172645463325252;
+        (0..length)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                char::from(b'a' + (state % 26) as u8)
+            })
+            .collect()
+    }
+
+    pub(super) fn inline_cell(reference: &str, text: &str) -> String {
         format!(r#"<c r="{reference}" t="inlineStr"><is><t>{text}</t></is></c>"#)
     }
 
@@ -316,8 +346,32 @@ mod tests {
     }
 
     #[test]
+    fn refuses_an_ods_cell_whose_repeated_text_passes_the_text_limit() {
+        // 300 copies of a 100 KB text: 300 cells, but 30 MB of text.
+        let cell = format!(r#"<table:table-row><table:table-cell table:number-columns-repeated="300" office:value-type="string"><text:p>{}</text:p></table:table-cell></table:table-row>"#, noise(100_000));
+
+        assert_eq!(error_of(normalize_workbook("listado.ods", &ods(&contact_table("Listado", &cell)))), grid::too_much_text());
+    }
+
+    #[test]
+    fn refuses_an_xlsx_shared_string_whose_uses_pass_the_text_limit() {
+        // One 100 KB shared string shown by 300 cells: 30 MB of text.
+        let workbook = xlsx_repeating_shared_string(&noise(100_000), 300);
+
+        assert_eq!(error_of(normalize_workbook("listado.xlsx", &workbook)), grid::too_much_text());
+    }
+
+    #[test]
     fn refuses_an_ods_entity_that_is_not_predefined() {
         let table = contact_table("Listado", &format!("{}<table:table-row>{}</table:table-row>", contact_rows(3), text_cell("&bomb;")));
+
+        assert_eq!(error_of(normalize_workbook("listado.ods", &ods(&table))), zip_preflight::READ_ERROR);
+    }
+
+    #[test]
+    fn refuses_an_ods_attribute_entity_that_is_not_predefined() {
+        let cell = r#"<table:table-row><table:table-cell office:value-type="string" office:string-value="&bomb;"/></table:table-row>"#;
+        let table = contact_table("Listado", &format!("{}{cell}", contact_rows(3)));
 
         assert_eq!(error_of(normalize_workbook("listado.ods", &ods(&table))), zip_preflight::READ_ERROR);
     }

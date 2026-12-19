@@ -99,7 +99,9 @@ fn read_xlsx_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRo
                 let (row, column) = cell.get_position();
                 let value = Data::from(cell.get_value().clone());
                 if value != Data::Empty {
-                    cells.push(PositionedCell { row, column, text: cell_text(value) });
+                    let text = cell_text(value);
+                    budget.spend_text(text.as_deref().map_or(0, str::len) as u64)?;
+                    cells.push(PositionedCell { row, column, text });
                 }
             }
         }
@@ -126,10 +128,14 @@ fn read_xls_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRow
     for name in names {
         let range = workbook.worksheet_range(&name).map_err(read_error)?;
         let (top, left) = range.start().unwrap_or_default();
-        let cells: Vec<PositionedCell> = range
-            .used_cells()
-            .map(|(row, column, value)| PositionedCell { row: top + row as u32, column: left + column as u32, text: cell_text(value.clone()) })
-            .collect();
+        let mut cells = Vec::new();
+
+        for (row, column, value) in range.used_cells() {
+            let text = cell_text(value.clone());
+            budget.spend_text(text.as_deref().map_or(0, str::len) as u64)?;
+            cells.push(PositionedCell { row: top + row as u32, column: left + column as u32, text });
+        }
+
         let bounds = bounding_box(&cells);
         sheets.push((name, sheet_rows(cells, bounds, budget)?));
     }
@@ -170,4 +176,46 @@ pub fn read_workbook_sheets(file_name: &str, bytes: &[u8]) -> Result<Vec<SheetDa
         .into_iter()
         .map(|(name, rows)| SheetData { slug: sheet_slug(&name, file_name), name, rows })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::PathBuf};
+
+    use super::*;
+    use crate::spreadsheet_import::grid::too_much_text;
+    use crate::spreadsheet_import::tests::{contact_rows, contact_table, ods, xlsx_repeating_shared_string};
+
+    fn small_text_budget() -> CellBudget {
+        CellBudget::with_text_limit(20)
+    }
+
+    #[test]
+    fn ods_text_beyond_the_text_limit_is_refused() {
+        let workbook = ods(&contact_table("Listado", &contact_rows(3)));
+
+        assert_eq!(read_zip_sheets(&workbook, &mut small_text_budget()).map(|_| ()), Err(too_much_text()));
+    }
+
+    #[test]
+    fn xlsx_text_beyond_the_text_limit_is_refused() {
+        let workbook = xlsx_repeating_shared_string("a shared string", 3);
+
+        assert_eq!(read_zip_sheets(&workbook, &mut small_text_budget()).map(|_| ()), Err(too_much_text()));
+    }
+
+    #[test]
+    fn xls_text_beyond_the_text_limit_is_refused() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/spreadsheet-parity/cells/centers-multiline.xls");
+        let workbook = fs::read(path).expect("fixture exists");
+
+        assert_eq!(read_xls_sheets(&workbook, &mut small_text_budget()).map(|_| ()), Err(too_much_text()));
+    }
+
+    #[test]
+    fn text_within_the_limit_is_read() {
+        let workbook = ods(&contact_table("Listado", &contact_rows(3)));
+
+        assert!(read_zip_sheets(&workbook, &mut CellBudget::default()).is_ok());
+    }
 }

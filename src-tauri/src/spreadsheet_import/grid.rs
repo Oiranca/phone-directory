@@ -3,7 +3,7 @@
 //! Rows follow the layout the Electron importer got from SheetJS: dense over
 //! the sheet's range, blank rows dropped, every cell cleaned to plain text.
 
-use super::{profile::score_centers_header, text::clean, MAX_CELLS};
+use super::{profile::score_centers_header, text::clean, MAX_CELLS, MAX_CELL_TEXT_BYTES};
 
 /// Rows inspected when deciding whether a sheet is the health-centers sheet.
 const CENTERS_HEADER_SCAN_ROWS: usize = 5;
@@ -24,16 +24,41 @@ pub fn too_many_cells() -> String {
     format!("El archivo supera el límite máximo de {MAX_CELLS} celdas. Divide el archivo antes de importarlo.")
 }
 
-/// Sums sheet areas as they are read and fails once the cell limit is passed.
-#[derive(Default)]
+pub fn too_much_text() -> String {
+    "El archivo contiene demasiado texto en sus celdas. Divide el archivo antes de importarlo.".to_owned()
+}
+
+/// Sums sheet areas and cell text as they are read, and fails once either
+/// limit is passed. The cell limit bounds how many cells a file unfolds into;
+/// the text limit bounds how many bytes they hold, which a repeated cell or a
+/// shared string multiplies without adding cells.
 pub struct CellBudget {
     used: u64,
+    used_text_bytes: u64,
+    max_text_bytes: u64,
+}
+
+impl Default for CellBudget {
+    fn default() -> Self {
+        CellBudget { used: 0, used_text_bytes: 0, max_text_bytes: MAX_CELL_TEXT_BYTES }
+    }
 }
 
 impl CellBudget {
+    #[cfg(test)]
+    pub fn with_text_limit(max_text_bytes: u64) -> Self {
+        CellBudget { max_text_bytes, ..Self::default() }
+    }
+
     pub fn spend(&mut self, cells: u64) -> Result<(), String> {
         self.used = self.used.saturating_add(cells);
         if self.used > MAX_CELLS as u64 { Err(too_many_cells()) } else { Ok(()) }
+    }
+
+    /// Counts `bytes` of cell text, once for every cell that will hold them.
+    pub fn spend_text(&mut self, bytes: u64) -> Result<(), String> {
+        self.used_text_bytes = self.used_text_bytes.saturating_add(bytes);
+        if self.used_text_bytes > self.max_text_bytes { Err(too_much_text()) } else { Ok(()) }
     }
 }
 
