@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.9.0] - 2026-12-19
+
+### Added
+
+- Import JSON datasets (contacts, Buscas, combined, iMessage export and settings) in the Tauri app with preview, confirmation, cancel, backup before write, audit entry and rollback of a failed combined import.
+
+### Fixed
+
+- Reject non-regular files without blocking on reads and cover symlink write targets in Tauri JSON storage.
+
+## [0.8.2] - 2026-12-19
+
+### Changed
+
+- Remove the Busca role input; new Buscas are saved with the `BUSCA` role and edits keep the stored role.
+- Show the department input in uppercase while typing.
+
+### Fixed
+
+- Widen the desktop navigation rail so the Consultorios Locales label no longer wraps.
+
 ## [0.8.1] - 2026-12-13
 
 ### Fixed

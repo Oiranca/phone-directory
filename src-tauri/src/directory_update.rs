@@ -1,4 +1,4 @@
-//! Detection of published directory releases (#541).
+//! Directory releases: detection (#541) and safe application (#542).
 //!
 //! A release is the single JSON file at the configured `updateSourcePath`. Its
 //! identity is the SHA-256 of the file contents, so republishing identical
@@ -6,18 +6,26 @@
 //! either. Only that one file is ever read; no directory is listed.
 
 use std::{
+    io,
     path::{Component, Path, PathBuf},
     sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use crate::{
-    contacts_settings::{self, MAX_JSON_FILE_SIZE_BYTES},
+    audit_log::AuditLog,
+    contacts_settings::{self, is_sha256_hex, MAX_JSON_FILE_SIZE_BYTES},
     data_paths::ManagedPaths,
     fs_json,
+    json_import::{self, sha256_hex, PendingJsonImports},
+    EditCount,
 };
+
+const NOT_A_DIRECTORY: &str = "El archivo publicado no contiene un directorio y no se puede aplicar.";
+const CHANGED_WHILE_PREVIEWING: &str = "El archivo publicado cambió mientras se preparaba la actualización. Vuelve a intentarlo.";
+const NO_RELEASE: &str = "No hay ninguna actualización del directorio pendiente.";
 
 /// Rejects a source path that cannot be a published release. `backup_directory`
 /// is never an update source, so equal-or-inside paths are refused after
@@ -26,7 +34,10 @@ pub fn validate_source_path(source: &Path, backup_directory: &Path) -> Result<()
     if !source.is_absolute() {
         return Err("update source path must be absolute".to_owned());
     }
-    if source.extension().is_none_or(|extension| extension != "json") {
+    let is_json = source
+        .extension()
+        .is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("json"));
+    if !is_json {
         return Err("update source path must end in .json".to_owned());
     }
     let source = resolve_lenient(source);
@@ -72,17 +83,36 @@ fn normalize(path: &Path) -> PathBuf {
     normalized
 }
 
-fn release_id(contents: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(contents))
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ReleaseState {
+    Applied,
+    Skipped,
+    Deferred,
+    Available,
+}
+
+impl ReleaseState {
+    fn status(self) -> &'static str {
+        match self {
+            ReleaseState::Applied => "up-to-date",
+            ReleaseState::Skipped => "skipped",
+            ReleaseState::Deferred => "deferred",
+            ReleaseState::Available => "available",
+        }
+    }
 }
 
 enum Source {
     NotConfigured,
     Unavailable(String),
-    Found { path: PathBuf, release: String, applied: bool },
+    Found { path: PathBuf, release: String, state: ReleaseState },
 }
 
-fn read_source(paths: &ManagedPaths) -> Result<Source, String> {
+fn read_source(paths: &ManagedPaths, now_ms: u64) -> Result<Source, String> {
     let (_, backup_directory, settings) =
         contacts_settings::configured_paths(paths).map_err(|error| error.to_string())?;
     let Some(source) = settings.get("updateSourcePath").and_then(Value::as_str) else {
@@ -94,209 +124,382 @@ fn read_source(paths: &ManagedPaths) -> Result<Source, String> {
     }
     let contents = match fs_json::read_file_up_to(&source, MAX_JSON_FILE_SIZE_BYTES) {
         Ok(contents) => contents,
+        Err(error) if error.kind() == io::ErrorKind::FileTooLarge => {
+            return Ok(Source::Unavailable("update source is too large".to_owned()));
+        }
         Err(_) => return Ok(Source::Unavailable("update source cannot be read".to_owned())),
     };
-    let release = release_id(&contents);
-    let applied = settings.get("appliedRelease").and_then(Value::as_str) == Some(release.as_str());
-    Ok(Source::Found { path: source, release, applied })
+    let release = sha256_hex(&contents);
+    let is = |field: &str| settings.get(field).and_then(Value::as_str) == Some(release.as_str());
+    let deferred = settings.get("deferredRelease").is_some_and(|deferred| {
+        deferred.get("release").and_then(Value::as_str) == Some(release.as_str())
+            && deferred.get("until").and_then(Value::as_u64).is_some_and(|until| now_ms < until)
+    });
+    let state = if is("appliedRelease") {
+        ReleaseState::Applied
+    } else if is("skippedRelease") {
+        ReleaseState::Skipped
+    } else if deferred {
+        ReleaseState::Deferred
+    } else {
+        ReleaseState::Available
+    };
+    Ok(Source::Found { path: source, release, state })
 }
 
 /// Reports whether the configured source holds a release this installation has
 /// not applied. Source problems are a status, not an error: an unreachable
 /// share is routine and must not interrupt the user.
 pub fn check_release(paths: &ManagedPaths) -> Result<Value, String> {
-    Ok(match read_source(paths)? {
+    check_release_at(paths, now_ms())
+}
+
+fn check_release_at(paths: &ManagedPaths, now_ms: u64) -> Result<Value, String> {
+    Ok(match read_source(paths, now_ms)? {
         Source::NotConfigured => json!({ "status": "not-configured" }),
         Source::Unavailable(message) => json!({ "status": "unavailable", "message": message }),
-        Source::Found { release, applied, .. } => {
-            json!({ "status": if applied { "up-to-date" } else { "available" }, "release": release })
-        }
+        Source::Found { release, state, .. } => json!({ "status": state.status(), "release": release }),
     })
 }
 
-/// The existing JSON preview and confirmation flow (#561). Applying a release
-/// goes through it so validation, staging and the write itself are not
-/// duplicated here.
+/// The existing JSON preview and confirmation flow (`json_import`). Applying a
+/// release goes through it so validation, staging, the safety backup and the
+/// write itself are not duplicated here.
 pub trait JsonImportFlow {
-    /// Stages the file at `source` and returns the preview, including its import token.
+    /// Stages the file at `source` and returns the preview object, including its import token.
     fn preview(&self, source: &Path) -> Result<Value, String>;
     /// Applies the staged import and returns the result the renderer reloads from.
+    /// It runs with `ContactWriteLock` already held by `apply_release`, so an
+    /// implementation must call the non-locking import function.
     fn confirm(&self, import_token: &str) -> Result<Value, String>;
+    /// Drops a staged import that will not be confirmed.
+    fn cancel(&self, import_token: &str);
 }
 
-/// Stand-in until the Rust JSON import commands exist.
-pub struct JsonImportUnavailable;
+/// `JsonImportFlow` over the real `json_import` functions.
+pub struct JsonImportAdapter<'a> {
+    pub paths: &'a ManagedPaths,
+    pub pending: &'a PendingJsonImports,
+    pub audit_log: &'a Mutex<AuditLog>,
+    pub edit_count: &'a EditCount,
+}
 
-impl JsonImportFlow for JsonImportUnavailable {
-    fn preview(&self, _source: &Path) -> Result<Value, String> {
-        Err("JSON import is not available yet".to_owned())
+impl JsonImportFlow for JsonImportAdapter<'_> {
+    fn preview(&self, source: &Path) -> Result<Value, String> {
+        let envelope = json_import::preview_json_file(self.paths, self.pending, source)?;
+        Ok(envelope["preview"].clone())
     }
 
-    fn confirm(&self, _import_token: &str) -> Result<Value, String> {
-        Err("JSON import is not available yet".to_owned())
+    fn confirm(&self, import_token: &str) -> Result<Value, String> {
+        json_import::confirm_json_import(self.paths, self.pending, import_token, self.audit_log, self.edit_count)
+    }
+
+    fn cancel(&self, import_token: &str) {
+        json_import::cancel_json_import(self.pending, import_token);
     }
 }
 
-/// Previews the unapplied release through the JSON import flow. The release id
-/// is read before and after staging so a file swapped meanwhile is refused
-/// instead of being recorded under the wrong identity.
+/// Previews the unapplied release through the JSON import flow. Only a
+/// directory dataset is accepted, and a source swapped while staging is
+/// refused instead of being recorded under the wrong identity. Every refusal
+/// discards the staged import.
 pub fn preview_release(paths: &ManagedPaths, flow: &impl JsonImportFlow) -> Result<Value, String> {
-    let Source::Found { path, release, applied: false } = read_source(paths)? else {
-        return Err("there is no unapplied directory release".to_owned());
+    let Source::Found { path, release, state } = read_source(paths, now_ms())? else {
+        return Err(NO_RELEASE.to_owned());
     };
+    if state == ReleaseState::Applied {
+        return Err(NO_RELEASE.to_owned());
+    }
     let preview = flow.preview(&path)?;
-    match read_source(paths)? {
+    let token = preview["importToken"].as_str().unwrap_or_default().to_owned();
+    if !matches!(preview["detectedType"].as_str(), Some("contacts" | "combined")) {
+        flow.cancel(&token);
+        return Err(NOT_A_DIRECTORY.to_owned());
+    }
+    match read_source(paths, now_ms())? {
         Source::Found { release: after, .. } if after == release => {}
-        _ => return Err("the directory release changed while it was being previewed".to_owned()),
+        _ => {
+            flow.cancel(&token);
+            return Err(CHANGED_WHILE_PREVIEWING.to_owned());
+        }
     }
     Ok(json!({ "release": release, "preview": preview }))
 }
 
-/// Applies a previewed release: safety backup first, then the confirmed import,
-/// and only after both succeed the release is recorded as applied.
+/// Applies a previewed release. The write lock is held across the import and
+/// the record so no other write lands between them. The safety backup is the
+/// import's own, taken before it writes. The release is recorded as applied
+/// only after the import succeeded.
 pub fn apply_release(
     paths: &ManagedPaths,
     write_lock: &Mutex<()>,
     flow: &impl JsonImportFlow,
-    backup: impl FnOnce() -> Result<(), String>,
     release: &str,
     import_token: &str,
 ) -> Result<Value, String> {
-    if release.len() != 64 || !release.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
+    if !is_sha256_hex(release) {
         return Err("release id is not a SHA-256 digest".to_owned());
     }
-    backup()?;
-    let result = flow.confirm(import_token)?;
     let _guard = write_lock.lock().map_err(|_| "contact write lock failed".to_owned())?;
-    record_applied_release(paths, release)
-        .map_err(|error| format!("the directory release was imported but could not be recorded: {error}"))?;
+    match read_source(paths, now_ms())? {
+        Source::Found { release: current, state, .. } if current == release && state != ReleaseState::Applied => {}
+        _ => {
+            flow.cancel(import_token);
+            return Err(NO_RELEASE.to_owned());
+        }
+    }
+    let result = flow.confirm(import_token)?;
+    update_settings(paths, |settings| {
+        settings["appliedRelease"] = Value::String(release.to_owned());
+    })
+    .map_err(|error| format!("The directory release was imported but could not be recorded: {error}"))?;
     Ok(result)
 }
 
-fn record_applied_release(paths: &ManagedPaths, release: &str) -> Result<(), String> {
+/// Hides `release` until `until_ms` (unix milliseconds); it survives restarts.
+pub fn defer_release(paths: &ManagedPaths, write_lock: &Mutex<()>, release: &str, until_ms: u64) -> Result<(), String> {
+    if !is_sha256_hex(release) {
+        return Err("release id is not a SHA-256 digest".to_owned());
+    }
+    let _guard = write_lock.lock().map_err(|_| "contact write lock failed".to_owned())?;
+    update_settings(paths, |settings| {
+        settings["deferredRelease"] = json!({ "release": release, "until": until_ms });
+    })
+}
+
+/// Stops offering `release` until a different one is published.
+pub fn skip_release(paths: &ManagedPaths, write_lock: &Mutex<()>, release: &str) -> Result<(), String> {
+    if !is_sha256_hex(release) {
+        return Err("release id is not a SHA-256 digest".to_owned());
+    }
+    let _guard = write_lock.lock().map_err(|_| "contact write lock failed".to_owned())?;
+    update_settings(paths, |settings| {
+        settings["skippedRelease"] = Value::String(release.to_owned());
+    })
+}
+
+fn update_settings(paths: &ManagedPaths, change: impl FnOnce(&mut Value)) -> Result<(), String> {
     let mut settings = contacts_settings::read_managed_settings(paths).map_err(|error| error.to_string())?;
-    settings["appliedRelease"] = Value::String(release.to_owned());
+    change(&mut settings);
     contacts_settings::write_settings(&paths.settings_file_path, &settings).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
+    use std::{
+        cell::RefCell,
+        fs,
+        path::{Path, PathBuf},
+        sync::{atomic::{AtomicU64, Ordering}, Mutex},
+    };
 
     use serde_json::{json, Value};
 
-    use std::{cell::RefCell, path::Path, sync::Mutex};
-
-    use super::{apply_release, check_release, preview_release, release_id, validate_source_path, JsonImportFlow};
-    use crate::{contacts_settings, data_paths::ManagedPaths};
+    use super::*;
+    use crate::{
+        contacts_settings::{default_contacts, default_settings, read_settings, write_contacts, write_settings},
+        data_paths::managed_paths,
+    };
 
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    const NOW: u64 = 1_000;
 
-    fn temp_root() -> PathBuf {
+    /// A temp workspace removed on drop, with one app data root and a folder
+    /// for published files.
+    struct Fixture {
+        root: PathBuf,
+        paths: ManagedPaths,
+        pending: PendingJsonImports,
+        audit_log: Mutex<AuditLog>,
+        edit_count: EditCount,
+        lock: Mutex<()>,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn fixture(extra: Value) -> Fixture {
         let root = std::env::temp_dir().join(format!(
             "hospiagenda-update-{}-{}",
             std::process::id(),
             SEQUENCE.fetch_add(1, Ordering::Relaxed),
         ));
-        fs::create_dir_all(&root).unwrap();
-        root
-    }
-
-    fn paths_with(extra: Value) -> ManagedPaths {
-        let paths = crate::data_paths::managed_paths(&temp_root().join("app"));
+        let paths = managed_paths(&root.join("app"));
         fs::create_dir_all(&paths.data_directory).unwrap();
         fs::create_dir_all(&paths.backup_directory).unwrap();
-        let mut settings = contacts_settings::default_settings(&paths);
+        fs::create_dir_all(root.join("published")).unwrap();
+        let mut settings = default_settings(&paths);
         for (key, value) in extra.as_object().unwrap() {
             settings[key] = value.clone();
         }
-        contacts_settings::write_settings(&paths.settings_file_path, &settings).unwrap();
-        contacts_settings::write_contacts(&paths.contacts_file_path, &contacts_settings::default_contacts()).unwrap();
-        paths
+        write_settings(&paths.settings_file_path, &settings).unwrap();
+        write_contacts(&paths.contacts_file_path, &default_contacts()).unwrap();
+        Fixture {
+            root,
+            paths,
+            pending: PendingJsonImports::default(),
+            audit_log: Mutex::new(AuditLog::new()),
+            edit_count: EditCount(Mutex::new(0)),
+            lock: Mutex::new(()),
+        }
     }
 
-    fn publish(contents: &str) -> PathBuf {
-        let source = temp_root().join("published.json");
-        fs::write(&source, contents).unwrap();
-        source
+    impl Fixture {
+        fn publish(&self, contents: &str) -> PathBuf {
+            let source = self.root.join("published").join("directory.json");
+            fs::write(&source, contents).unwrap();
+            source
+        }
+
+        fn point_at(&self, source: &Path) {
+            let mut settings = read_settings(&self.paths.settings_file_path).unwrap();
+            settings["updateSourcePath"] = json!(source);
+            write_settings(&self.paths.settings_file_path, &settings).unwrap();
+        }
+
+        fn status(&self) -> String {
+            check_release_at(&self.paths, NOW).unwrap()["status"].as_str().unwrap().to_owned()
+        }
+
+        fn adapter(&self) -> JsonImportAdapter<'_> {
+            JsonImportAdapter { paths: &self.paths, pending: &self.pending, audit_log: &self.audit_log, edit_count: &self.edit_count }
+        }
     }
+
+    fn contacts_with_one_record() -> Value {
+        let mut contacts = default_contacts();
+        let first = contacts["records"][0].clone();
+        contacts["records"] = json!([first]);
+        contacts["metadata"]["recordCount"] = 1.into();
+        contacts
+    }
+
+    fn release_of(contents: &str) -> String {
+        sha256_hex(contents.as_bytes())
+    }
+
+    // Detection
 
     #[test]
     fn unconfigured_source_reports_not_configured() {
-        let paths = paths_with(json!({}));
-        assert_eq!(check_release(&paths).unwrap()["status"], "not-configured");
+        assert_eq!(fixture(json!({})).status(), "not-configured");
     }
 
     #[test]
     fn unapplied_release_is_available_with_its_content_hash() {
-        let source = publish("{\"a\":1}");
-        let paths = paths_with(json!({ "updateSourcePath": source }));
-        let result = check_release(&paths).unwrap();
+        let fixture = fixture(json!({}));
+        fixture.point_at(&fixture.publish("{\"a\":1}"));
+        let result = check_release_at(&fixture.paths, NOW).unwrap();
         assert_eq!(result["status"], "available");
-        assert_eq!(result["release"], release_id(b"{\"a\":1}"));
+        assert_eq!(result["release"], release_of("{\"a\":1}"));
     }
 
     #[test]
     fn applied_release_is_not_reported_as_new_but_changed_content_is() {
-        let source = publish("{\"a\":1}");
-        let paths = paths_with(json!({
-            "updateSourcePath": source,
-            "appliedRelease": release_id(b"{\"a\":1}"),
-        }));
-        assert_eq!(check_release(&paths).unwrap()["status"], "up-to-date");
+        let fixture = fixture(json!({ "appliedRelease": release_of("{\"a\":1}") }));
+        let source = fixture.publish("{\"a\":1}");
+        fixture.point_at(&source);
+        assert_eq!(fixture.status(), "up-to-date");
         fs::write(&source, "{\"a\":2}").unwrap();
-        assert_eq!(check_release(&paths).unwrap()["status"], "available");
+        assert_eq!(fixture.status(), "available");
     }
 
     #[test]
     fn missing_source_is_unavailable_not_an_error() {
-        let missing = temp_root().join("gone.json");
-        let paths = paths_with(json!({ "updateSourcePath": missing }));
-        assert_eq!(check_release(&paths).unwrap()["status"], "unavailable");
+        let fixture = fixture(json!({}));
+        fixture.point_at(&fixture.root.join("published").join("gone.json"));
+        assert_eq!(fixture.status(), "unavailable");
     }
 
     #[test]
     fn source_inside_the_backup_directory_is_never_read() {
-        let paths = paths_with(json!({}));
-        let inside = paths.backup_directory.join("contacts-backup.json");
+        let fixture = fixture(json!({}));
+        let inside = fixture.paths.backup_directory.join("contacts-backup.json");
         fs::write(&inside, "{}").unwrap();
-        assert!(validate_source_path(&inside, &paths.backup_directory).is_err());
-
-        let mut settings = contacts_settings::read_settings(&paths.settings_file_path).unwrap();
-        settings["updateSourcePath"] = json!(inside);
-        contacts_settings::write_settings(&paths.settings_file_path, &settings).unwrap();
-        assert_eq!(check_release(&paths).unwrap()["status"], "unavailable");
+        assert!(validate_source_path(&inside, &fixture.paths.backup_directory).is_err());
+        fixture.point_at(&inside);
+        assert_eq!(fixture.status(), "unavailable");
     }
 
     #[test]
-    fn backup_directory_itself_and_dot_dot_escapes_are_rejected() {
-        let paths = paths_with(json!({}));
-        let sneaky = paths.backup_directory.join("..").join("backups").join("x.json");
-        assert!(validate_source_path(&sneaky, &paths.backup_directory).is_err());
-        let outside = temp_root().join("x.json");
-        assert!(validate_source_path(&outside, &paths.backup_directory).is_ok());
+    fn backup_directory_dot_dot_escapes_are_rejected_and_outside_paths_are_not() {
+        let fixture = fixture(json!({}));
+        let sneaky = fixture.paths.backup_directory.join("..").join("backups").join("x.json");
+        assert!(validate_source_path(&sneaky, &fixture.paths.backup_directory).is_err());
+        let outside = fixture.root.join("published").join("x.json");
+        assert!(validate_source_path(&outside, &fixture.paths.backup_directory).is_ok());
     }
 
     #[cfg(unix)]
     #[test]
     fn symlink_into_the_backup_directory_is_rejected() {
-        let paths = paths_with(json!({}));
-        let link_dir = temp_root().join("link");
-        std::os::unix::fs::symlink(&paths.backup_directory, &link_dir).unwrap();
-        assert!(validate_source_path(&link_dir.join("x.json"), &paths.backup_directory).is_err());
+        let fixture = fixture(json!({}));
+        let link_dir = fixture.root.join("link");
+        std::os::unix::fs::symlink(&fixture.paths.backup_directory, &link_dir).unwrap();
+        assert!(validate_source_path(&link_dir.join("x.json"), &fixture.paths.backup_directory).is_err());
     }
 
     #[test]
-    fn relative_and_non_json_sources_are_rejected() {
-        let backup = temp_root();
-        assert!(validate_source_path(std::path::Path::new("release.json"), &backup).is_err());
-        assert!(validate_source_path(&temp_root().join("release.txt"), &backup).is_err());
+    fn relative_and_non_json_sources_are_rejected_but_the_extension_is_case_insensitive() {
+        let fixture = fixture(json!({}));
+        let backup = &fixture.paths.backup_directory;
+        assert!(validate_source_path(Path::new("release.json"), backup).is_err());
+        assert!(validate_source_path(&fixture.root.join("release.txt"), backup).is_err());
+        assert!(validate_source_path(&fixture.root.join("RELEASE.JSON"), backup).is_ok());
     }
 
-    fn editable_with_source(paths: &ManagedPaths, source: Option<&std::path::Path>) -> Value {
-        let mut editable = contacts_settings::editable_settings(
-            &contacts_settings::read_settings(&paths.settings_file_path).unwrap(),
-        );
+    #[test]
+    fn an_oversized_source_is_unavailable() {
+        let fixture = fixture(json!({}));
+        let source = fixture.publish("");
+        fs::write(&source, vec![b' '; MAX_JSON_FILE_SIZE_BYTES + 1]).unwrap();
+        fixture.point_at(&source);
+        let result = check_release_at(&fixture.paths, NOW).unwrap();
+        assert_eq!(result["status"], "unavailable");
+        assert_eq!(result["message"], "update source is too large");
+    }
+
+    // Deferral and skipping
+
+    #[test]
+    fn a_deferred_release_stays_hidden_until_its_time_and_survives_a_restart() {
+        let fixture = fixture(json!({}));
+        let source = fixture.publish("{\"a\":1}");
+        fixture.point_at(&source);
+        let release = release_of("{\"a\":1}");
+        defer_release(&fixture.paths, &fixture.lock, &release, 5_000).unwrap();
+        assert_eq!(check_release_at(&fixture.paths, 4_999).unwrap()["status"], "deferred");
+        assert_eq!(check_release_at(&fixture.paths, 5_000).unwrap()["status"], "available");
+    }
+
+    #[test]
+    fn a_deferral_does_not_hide_a_different_release() {
+        let fixture = fixture(json!({}));
+        let source = fixture.publish("{\"a\":1}");
+        fixture.point_at(&source);
+        defer_release(&fixture.paths, &fixture.lock, &release_of("{\"a\":1}"), 5_000).unwrap();
+        fs::write(&source, "{\"a\":2}").unwrap();
+        assert_eq!(check_release_at(&fixture.paths, 1).unwrap()["status"], "available");
+    }
+
+    #[test]
+    fn a_skipped_release_is_never_offered_again_but_the_next_one_is() {
+        let fixture = fixture(json!({}));
+        let source = fixture.publish("{\"a\":1}");
+        fixture.point_at(&source);
+        skip_release(&fixture.paths, &fixture.lock, &release_of("{\"a\":1}")).unwrap();
+        assert_eq!(check_release_at(&fixture.paths, u64::MAX).unwrap()["status"], "skipped");
+        fs::write(&source, "{\"a\":2}").unwrap();
+        assert_eq!(fixture.status(), "available");
+    }
+
+    // Settings
+
+    fn editable_with_source(fixture: &Fixture, source: Option<&Path>) -> Value {
+        let mut editable = contacts_settings::editable_settings(&read_settings(&fixture.paths.settings_file_path).unwrap());
         if let Some(source) = source {
             editable["updateSourcePath"] = json!(source);
         }
@@ -304,125 +507,259 @@ mod tests {
     }
 
     #[test]
-    fn saving_settings_persists_the_source_and_keeps_the_applied_release() {
-        let applied = release_id(b"applied");
-        let paths = paths_with(json!({ "appliedRelease": applied }));
-        let source = publish("{}");
-        let (saved, _) = crate::save_settings_at_paths(&paths, &editable_with_source(&paths, Some(&source))).unwrap();
+    fn saving_settings_persists_the_source_and_keeps_the_release_records() {
+        let applied = release_of("applied");
+        let fixture = fixture(json!({ "appliedRelease": applied, "skippedRelease": release_of("skipped") }));
+        let source = fixture.publish("{}");
+        let (saved, _) = crate::save_settings_at_paths(&fixture.paths, &editable_with_source(&fixture, Some(&source))).unwrap();
         assert_eq!(saved["updateSourcePath"], json!(source));
         assert!(saved.get("appliedRelease").is_none(), "appliedRelease is not editable");
-        let persisted = contacts_settings::read_settings(&paths.settings_file_path).unwrap();
+        let persisted = read_settings(&fixture.paths.settings_file_path).unwrap();
         assert_eq!(persisted["appliedRelease"], json!(applied));
+        assert_eq!(persisted["skippedRelease"], json!(release_of("skipped")));
     }
 
     #[test]
-    fn saving_a_source_inside_the_backup_directory_is_refused_and_empty_clears_it() {
-        let paths = paths_with(json!({}));
-        let inside = paths.backup_directory.join("x.json");
-        assert!(crate::save_settings_at_paths(&paths, &editable_with_source(&paths, Some(&inside))).is_err());
+    fn saving_without_the_key_keeps_the_source_and_only_an_explicit_empty_value_clears_it() {
+        let fixture = fixture(json!({}));
+        let source = fixture.publish("{}");
+        crate::save_settings_at_paths(&fixture.paths, &editable_with_source(&fixture, Some(&source))).unwrap();
 
-        let source = publish("{}");
-        crate::save_settings_at_paths(&paths, &editable_with_source(&paths, Some(&source))).unwrap();
-        let mut cleared = editable_with_source(&paths, None);
+        let mut without_key = editable_with_source(&fixture, None);
+        without_key.as_object_mut().unwrap().remove("updateSourcePath");
+        let (saved, _) = crate::save_settings_at_paths(&fixture.paths, &without_key).unwrap();
+        assert_eq!(saved["updateSourcePath"], json!(source));
+
+        let mut cleared = editable_with_source(&fixture, None);
         cleared["updateSourcePath"] = json!("  ");
-        let (saved, _) = crate::save_settings_at_paths(&paths, &cleared).unwrap();
+        let (saved, _) = crate::save_settings_at_paths(&fixture.paths, &cleared).unwrap();
         assert!(saved.get("updateSourcePath").is_none());
     }
 
+    #[test]
+    fn saving_a_source_inside_the_backup_directory_is_refused() {
+        let fixture = fixture(json!({}));
+        let inside = fixture.paths.backup_directory.join("x.json");
+        assert!(crate::save_settings_at_paths(&fixture.paths, &editable_with_source(&fixture, Some(&inside))).is_err());
+    }
+
+    #[test]
+    fn malformed_release_records_are_rejected_when_settings_are_written() {
+        for (field, value) in [
+            ("appliedRelease", json!("nope")),
+            ("skippedRelease", json!(7)),
+            ("deferredRelease", json!({ "release": "nope", "until": 1 })),
+            ("deferredRelease", json!({ "release": release_of("x"), "until": "soon" })),
+        ] {
+            let fixture = fixture(json!({}));
+            let mut settings = read_settings(&fixture.paths.settings_file_path).unwrap();
+            settings[field] = value;
+            assert!(write_settings(&fixture.paths.settings_file_path, &settings).is_err(), "{field}");
+        }
+    }
+
+    #[test]
+    fn an_imported_settings_file_keeps_the_source_and_release_records() {
+        let fixture = fixture(json!({ "appliedRelease": release_of("applied") }));
+        let source = fixture.publish("{}");
+        fixture.point_at(&source);
+        let imported = json!({ "editorName": "Marta", "ui": read_settings(&fixture.paths.settings_file_path).unwrap()["ui"] });
+        let parsed = json_import::ParsedJson { kind: json_import::JsonKind::Settings, data: imported };
+        json_import::apply_parsed_json(&fixture.paths, &parsed, "settings.json", &fixture.audit_log, &fixture.edit_count).unwrap();
+        let persisted = read_settings(&fixture.paths.settings_file_path).unwrap();
+        assert_eq!(persisted["editorName"], "Marta");
+        assert_eq!(persisted["updateSourcePath"], json!(source));
+        assert_eq!(persisted["appliedRelease"], json!(release_of("applied")));
+    }
+
+    // Preview and apply with a fake flow
+
     struct FakeFlow<'a> {
-        calls: &'a RefCell<Vec<&'static str>>,
+        calls: &'a RefCell<Vec<String>>,
+        detected_type: &'static str,
         confirm_fails: bool,
         swap_source_on_preview: Option<PathBuf>,
     }
 
+    fn fake(calls: &RefCell<Vec<String>>) -> FakeFlow<'_> {
+        FakeFlow { calls, detected_type: "contacts", confirm_fails: false, swap_source_on_preview: None }
+    }
+
     impl JsonImportFlow for FakeFlow<'_> {
         fn preview(&self, _source: &Path) -> Result<Value, String> {
-            self.calls.borrow_mut().push("preview");
+            self.calls.borrow_mut().push("preview".to_owned());
             if let Some(source) = &self.swap_source_on_preview {
                 fs::write(source, "{\"swapped\":true}").unwrap();
             }
-            Ok(json!({ "importToken": "token" }))
+            Ok(json!({ "importToken": "token", "detectedType": self.detected_type }))
         }
 
         fn confirm(&self, _import_token: &str) -> Result<Value, String> {
-            self.calls.borrow_mut().push("confirm");
+            self.calls.borrow_mut().push("confirm".to_owned());
             if self.confirm_fails { Err("import failed".to_owned()) } else { Ok(json!({ "kind": "contacts-import" })) }
+        }
+
+        fn cancel(&self, import_token: &str) {
+            self.calls.borrow_mut().push(format!("cancel:{import_token}"));
         }
     }
 
-    fn flow<'a>(calls: &'a RefCell<Vec<&'static str>>) -> FakeFlow<'a> {
-        FakeFlow { calls, confirm_fails: false, swap_source_on_preview: None }
+    fn published(contents: &str) -> (Fixture, String) {
+        let fixture = fixture(json!({}));
+        fixture.point_at(&fixture.publish(contents));
+        (fixture, release_of(contents))
     }
 
     #[test]
     fn preview_returns_the_release_and_the_staged_preview() {
-        let source = publish("{\"a\":1}");
-        let paths = paths_with(json!({ "updateSourcePath": source }));
+        let (fixture, release) = published("{\"a\":1}");
         let calls = RefCell::new(Vec::new());
-        let result = preview_release(&paths, &flow(&calls)).unwrap();
-        assert_eq!(result["release"], release_id(b"{\"a\":1}"));
+        let result = preview_release(&fixture.paths, &fake(&calls)).unwrap();
+        assert_eq!(result["release"], release);
         assert_eq!(result["preview"]["importToken"], "token");
     }
 
     #[test]
-    fn preview_refuses_an_applied_release_and_never_stages_it() {
-        let source = publish("{\"a\":1}");
-        let paths = paths_with(json!({ "updateSourcePath": source, "appliedRelease": release_id(b"{\"a\":1}") }));
+    fn preview_refuses_an_applied_release_without_staging_it() {
+        let fixture = fixture(json!({ "appliedRelease": release_of("{\"a\":1}") }));
+        fixture.point_at(&fixture.publish("{\"a\":1}"));
         let calls = RefCell::new(Vec::new());
-        assert!(preview_release(&paths, &flow(&calls)).is_err());
+        assert!(preview_release(&fixture.paths, &fake(&calls)).is_err());
         assert!(calls.borrow().is_empty());
     }
 
     #[test]
-    fn preview_refuses_a_source_swapped_while_staging() {
-        let source = publish("{\"a\":1}");
-        let paths = paths_with(json!({ "updateSourcePath": source }));
+    fn preview_refuses_a_non_directory_release_and_discards_it() {
+        let (fixture, _) = published("{\"a\":1}");
         let calls = RefCell::new(Vec::new());
-        let swapping = FakeFlow { calls: &calls, confirm_fails: false, swap_source_on_preview: Some(source) };
-        assert!(preview_release(&paths, &swapping).is_err());
+        let flow = FakeFlow { detected_type: "settings", ..fake(&calls) };
+        assert!(preview_release(&fixture.paths, &flow).is_err());
+        assert_eq!(*calls.borrow(), vec!["preview", "cancel:token"]);
     }
 
     #[test]
-    fn apply_backs_up_then_imports_then_records_the_release() {
-        let source = publish("{\"a\":1}");
-        let paths = paths_with(json!({ "updateSourcePath": source }));
-        let release = release_id(b"{\"a\":1}");
+    fn preview_refuses_a_source_swapped_while_staging_and_discards_it() {
+        let (fixture, _) = published("{\"a\":1}");
         let calls = RefCell::new(Vec::new());
-        let result = apply_release(&paths, &Mutex::new(()), &flow(&calls), || { calls.borrow_mut().push("backup"); Ok(()) }, &release, "token").unwrap();
+        let flow = FakeFlow { swap_source_on_preview: Some(fixture.root.join("published").join("directory.json")), ..fake(&calls) };
+        assert!(preview_release(&fixture.paths, &flow).is_err());
+        assert_eq!(*calls.borrow(), vec!["preview", "cancel:token"]);
+    }
+
+    #[test]
+    fn apply_imports_then_records_the_release() {
+        let (fixture, release) = published("{\"a\":1}");
+        let calls = RefCell::new(Vec::new());
+        let result = apply_release(&fixture.paths, &fixture.lock, &fake(&calls), &release, "token").unwrap();
         assert_eq!(result["kind"], "contacts-import");
-        assert_eq!(*calls.borrow(), vec!["backup", "confirm"]);
-        assert_eq!(check_release(&paths).unwrap()["status"], "up-to-date");
+        assert_eq!(*calls.borrow(), vec!["confirm"]);
+        assert_eq!(fixture.status(), "up-to-date");
     }
 
     #[test]
     fn a_failed_import_leaves_the_release_unapplied() {
-        let source = publish("{\"a\":1}");
-        let paths = paths_with(json!({ "updateSourcePath": source }));
-        let release = release_id(b"{\"a\":1}");
+        let (fixture, release) = published("{\"a\":1}");
         let calls = RefCell::new(Vec::new());
-        let failing = FakeFlow { calls: &calls, confirm_fails: true, swap_source_on_preview: None };
-        assert!(apply_release(&paths, &Mutex::new(()), &failing, || Ok(()), &release, "token").is_err());
-        assert_eq!(check_release(&paths).unwrap()["status"], "available");
+        let flow = FakeFlow { confirm_fails: true, ..fake(&calls) };
+        assert!(apply_release(&fixture.paths, &fixture.lock, &flow, &release, "token").is_err());
+        assert_eq!(fixture.status(), "available");
     }
 
     #[test]
-    fn a_failed_backup_stops_before_the_import() {
-        let source = publish("{\"a\":1}");
-        let paths = paths_with(json!({ "updateSourcePath": source }));
-        let release = release_id(b"{\"a\":1}");
+    fn a_release_that_is_not_the_current_one_is_refused_before_confirming() {
+        let (fixture, _) = published("{\"a\":1}");
         let calls = RefCell::new(Vec::new());
-        assert!(apply_release(&paths, &Mutex::new(()), &flow(&calls), || Err("disk full".to_owned()), &release, "token").is_err());
-        assert!(calls.borrow().is_empty());
-        assert_eq!(check_release(&paths).unwrap()["status"], "available");
+        assert!(apply_release(&fixture.paths, &fixture.lock, &fake(&calls), &release_of("other"), "token").is_err());
+        assert_eq!(*calls.borrow(), vec!["cancel:token"]);
+        assert_eq!(fixture.status(), "available");
     }
 
     #[test]
-    fn a_malformed_release_id_is_refused_before_any_write() {
-        let paths = paths_with(json!({}));
+    fn an_already_applied_release_is_not_confirmed_again() {
+        let fixture = fixture(json!({ "appliedRelease": release_of("{\"a\":1}") }));
+        fixture.point_at(&fixture.publish("{\"a\":1}"));
         let calls = RefCell::new(Vec::new());
-        let backed_up = RefCell::new(false);
-        assert!(apply_release(&paths, &Mutex::new(()), &flow(&calls), || { *backed_up.borrow_mut() = true; Ok(()) }, "nope", "token").is_err());
-        assert!(!*backed_up.borrow());
+        assert!(apply_release(&fixture.paths, &fixture.lock, &fake(&calls), &release_of("{\"a\":1}"), "token").is_err());
+        assert_eq!(*calls.borrow(), vec!["cancel:token"]);
+    }
+
+    #[test]
+    fn a_malformed_release_id_is_refused_before_anything_runs() {
+        let (fixture, _) = published("{}");
+        let calls = RefCell::new(Vec::new());
+        assert!(apply_release(&fixture.paths, &fixture.lock, &fake(&calls), "nope", "token").is_err());
         assert!(calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn apply_holds_the_write_lock_while_confirming() {
+        struct LockProbe<'a>(&'a Mutex<()>, &'a RefCell<Option<bool>>);
+        impl JsonImportFlow for LockProbe<'_> {
+            fn preview(&self, _source: &Path) -> Result<Value, String> { unreachable!() }
+            fn confirm(&self, _token: &str) -> Result<Value, String> {
+                *self.1.borrow_mut() = Some(self.0.try_lock().is_err());
+                Ok(json!({}))
+            }
+            fn cancel(&self, _token: &str) {}
+        }
+        let (fixture, release) = published("{\"a\":1}");
+        let held = RefCell::new(None);
+        apply_release(&fixture.paths, &fixture.lock, &LockProbe(&fixture.lock, &held), &release, "token").unwrap();
+        assert_eq!(*held.borrow(), Some(true));
+    }
+
+    // Against the real import flow
+
+    fn real_directory(fixture: &Fixture) -> (String, Value) {
+        let dataset = contacts_with_one_record();
+        let contents = serde_json::to_string(&dataset).unwrap();
+        fixture.point_at(&fixture.publish(&contents));
+        (release_of(&contents), dataset)
+    }
+
+    #[test]
+    fn the_real_flow_previews_applies_and_backs_up_the_pre_import_dataset() {
+        let fixture = fixture(json!({}));
+        let (release, _) = real_directory(&fixture);
+        let before = fs::read(&fixture.paths.contacts_file_path).unwrap();
+
+        let previewed = preview_release(&fixture.paths, &fixture.adapter()).unwrap();
+        assert_eq!(previewed["release"], release);
+        assert_eq!(previewed["preview"]["detectedType"], "contacts");
+        let token = previewed["preview"]["importToken"].as_str().unwrap();
+
+        let result = apply_release(&fixture.paths, &fixture.lock, &fixture.adapter(), &release, token).unwrap();
+        assert_eq!(result["kind"], "contacts-import");
+        assert_eq!(fixture.status(), "up-to-date");
+
+        let stored: Value = serde_json::from_slice(&fs::read(&fixture.paths.contacts_file_path).unwrap()).unwrap();
+        assert_eq!(stored["records"].as_array().unwrap().len(), 1);
+        let backups: Vec<Vec<u8>> = fs::read_dir(&fixture.paths.backup_directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with("contacts-"))
+            .map(|path| fs::read(path).unwrap())
+            .collect();
+        assert_eq!(backups, vec![before], "exactly one contacts backup holding the pre-import dataset");
+    }
+
+    #[test]
+    fn the_real_flow_refuses_a_settings_shaped_release_and_discards_the_staged_import() {
+        let fixture = fixture(json!({}));
+        let contents = serde_json::to_string(&json!({
+            "editorName": "Marta", "dataFilePath": "<managed-by-app>", "backupDirectoryPath": "<managed-by-app>",
+            "ui": { "showInactiveByDefault": true }
+        })).unwrap();
+        fixture.point_at(&fixture.publish(&contents));
+        assert!(preview_release(&fixture.paths, &fixture.adapter()).is_err());
+        let parsed_token = fixture.pending_token();
+        assert_eq!(parsed_token, None, "the staged import is discarded");
+        assert_eq!(fixture.status(), "available");
+    }
+
+    impl Fixture {
+        fn pending_token(&self) -> Option<String> {
+            json_import::pending_token(&self.pending)
+        }
     }
 }

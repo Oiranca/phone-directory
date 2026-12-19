@@ -13,6 +13,8 @@ mod backups;
 #[allow(dead_code)]
 mod beepers;
 mod directory_update;
+mod imessage_import;
+mod json_import;
 
 use std::{
     fs,
@@ -176,7 +178,7 @@ fn save_settings_at_paths(paths: &ManagedPaths, settings: &serde_json::Value) ->
                 persisted.remove(key);
             }
             Some(value) => { persisted.insert(key.to_owned(), value.clone()); }
-            None if key == "lastImportedAt" || key == "updateSourcePath" => { persisted.remove(key); }
+            None if key == "lastImportedAt" => { persisted.remove(key); }
             None => {}
         }
     }
@@ -429,7 +431,7 @@ fn normalized_name(value: &str) -> String {
     value.trim().nfkd().filter(|character| !is_combining_mark(*character)).flat_map(char::to_lowercase).filter(|character| character.is_alphanumeric()).collect()
 }
 
-fn normalized_phone(value: &str) -> String {
+pub(crate) fn normalized_phone(value: &str) -> String {
     value.chars().filter(char::is_ascii_digit).collect()
 }
 
@@ -618,6 +620,43 @@ async fn browse_for_path(app: tauri::AppHandle, path_type: String) -> Result<Opt
         _ => return Err("invalid path selection type".to_owned()),
     };
     Ok(selected.map(|path| path.to_string()))
+}
+
+#[tauri::command]
+async fn pick_and_import_dataset(
+    app: tauri::AppHandle,
+    pending: State<'_, json_import::PendingJsonImports>,
+) -> Result<serde_json::Value, String> {
+    let selected = app
+        .dialog()
+        .file()
+        .set_title("Importar directorio")
+        .add_filter("Archivos importables", &["json"])
+        .blocking_pick_file();
+    let Some(selected) = selected else {
+        return Ok(serde_json::json!({ "kind": "cancelled" }));
+    };
+    let source_path = selected.into_path().map_err(|_| "No se pudo acceder al archivo seleccionado.".to_owned())?;
+    json_import::preview_selected_file(&current_managed_paths(&app)?, &pending, &source_path)
+}
+
+#[tauri::command]
+fn confirm_json_import(
+    app: tauri::AppHandle,
+    import_token: String,
+    pending: State<'_, json_import::PendingJsonImports>,
+    audit_log: State<'_, Mutex<audit_log::AuditLog>>,
+    write_lock: State<'_, ContactWriteLock>,
+    edit_count: State<'_, EditCount>,
+) -> Result<serde_json::Value, String> {
+    let _guard = write_lock.0.lock().map_err(|_| "contact write lock failed".to_owned())?;
+    let paths = current_managed_paths(&app)?;
+    json_import::confirm_json_import(&paths, &pending, &import_token, &audit_log, &edit_count)
+}
+
+#[tauri::command]
+fn cancel_json_import(import_token: String, pending: State<'_, json_import::PendingJsonImports>) {
+    json_import::cancel_json_import(&pending, &import_token);
 }
 
 #[tauri::command]
@@ -901,9 +940,21 @@ fn append_audit_nonblocking(
     records_affected: usize,
     import_source: Option<&str>,
 ) {
+    append_audit_at(audit_log, paths, settings, action, records_affected, import_source, &backups::format_rfc3339(std::time::SystemTime::now()));
+}
+
+fn append_audit_at(
+    audit_log: &Mutex<audit_log::AuditLog>,
+    paths: &ManagedPaths,
+    settings: &serde_json::Value,
+    action: &str,
+    records_affected: usize,
+    import_source: Option<&str>,
+    timestamp: &str,
+) {
     let Ok(mut audit_log) = audit_log.lock() else { return; };
     let mut entry = serde_json::json!({
-        "timestamp": backups::format_rfc3339(std::time::SystemTime::now()),
+        "timestamp": timestamp,
         "editor": settings["editorName"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or("Editor local"),
         "action": action,
         "recordsAffected": records_affected,
@@ -993,32 +1044,51 @@ where
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn check_directory_update(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     directory_update::check_release(&current_managed_paths(&app)?)
 }
 
-#[tauri::command]
-fn preview_directory_update(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    directory_update::preview_release(&current_managed_paths(&app)?, &directory_update::JsonImportUnavailable)
+#[tauri::command(async)]
+fn preview_directory_update(
+    app: tauri::AppHandle,
+    pending: State<'_, json_import::PendingJsonImports>,
+    audit_log: State<'_, Mutex<audit_log::AuditLog>>,
+    edit_count: State<'_, EditCount>,
+) -> Result<serde_json::Value, String> {
+    let paths = current_managed_paths(&app)?;
+    let flow = directory_update::JsonImportAdapter { paths: &paths, pending: &pending, audit_log: &audit_log, edit_count: &edit_count };
+    directory_update::preview_release(&paths, &flow)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn confirm_directory_update(
     app: tauri::AppHandle,
     release: String,
     import_token: String,
+    pending: State<'_, json_import::PendingJsonImports>,
+    audit_log: State<'_, Mutex<audit_log::AuditLog>>,
     write_lock: State<'_, ContactWriteLock>,
+    edit_count: State<'_, EditCount>,
 ) -> Result<serde_json::Value, String> {
     let paths = current_managed_paths(&app)?;
-    directory_update::apply_release(
-        &paths,
-        &write_lock.0,
-        &directory_update::JsonImportUnavailable,
-        || backups::create_backup(&paths).map(|_| ()).map_err(|error| error.to_string()),
-        &release,
-        &import_token,
-    )
+    let flow = directory_update::JsonImportAdapter { paths: &paths, pending: &pending, audit_log: &audit_log, edit_count: &edit_count };
+    directory_update::apply_release(&paths, &write_lock.0, &flow, &release, &import_token)
+}
+
+#[tauri::command]
+fn cancel_directory_update(import_token: String, pending: State<'_, json_import::PendingJsonImports>) {
+    json_import::cancel_json_import(&pending, &import_token);
+}
+
+#[tauri::command(async)]
+fn defer_directory_update(app: tauri::AppHandle, release: String, until_ms: u64, write_lock: State<'_, ContactWriteLock>) -> Result<(), String> {
+    directory_update::defer_release(&current_managed_paths(&app)?, &write_lock.0, &release, until_ms)
+}
+
+#[tauri::command(async)]
+fn skip_directory_update(app: tauri::AppHandle, release: String, write_lock: State<'_, ContactWriteLock>) -> Result<(), String> {
+    directory_update::skip_release(&current_managed_paths(&app)?, &write_lock.0, &release)
 }
 
 #[tauri::command]
@@ -1055,6 +1125,7 @@ fn main() {
         .manage(Mutex::new(false))
         .manage(ContactWriteLock(Mutex::new(())))
         .manage(EditCount(Mutex::new(0)))
+        .manage(json_import::PendingJsonImports::default())
         .setup(|app| {
             if let Ok(paths) = current_managed_paths(app.handle()) {
                 let _ = app.state::<Mutex<audit_log::AuditLog>>().lock()
@@ -1094,6 +1165,12 @@ fn main() {
             check_directory_update,
             preview_directory_update,
             confirm_directory_update,
+            cancel_directory_update,
+            defer_directory_update,
+            skip_directory_update,
+            pick_and_import_dataset,
+            confirm_json_import,
+            cancel_json_import,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HospiAgenda")

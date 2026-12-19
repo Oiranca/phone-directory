@@ -69,6 +69,26 @@ describe("createTauriHospitalDirectoryApi", () => {
     expect(transport.invoke).toHaveBeenCalledWith(TAURI_COMMANDS.mergeContacts, { request });
   });
 
+  it.each([
+    ["getBootstrapData", () => [], TAURI_COMMANDS.getBootstrapData, undefined],
+    ["saveSettings", () => [{ a: 1 }], TAURI_COMMANDS.saveSettings, { settings: { a: 1 } }],
+    ["createRecord", () => [{ b: 2 }], TAURI_COMMANDS.createRecord, { record: { b: 2 } }],
+    ["deleteRecord", () => ["r1"], TAURI_COMMANDS.deleteRecord, { recordId: "r1" }],
+    ["restoreBackup", () => ["file.json"], TAURI_COMMANDS.restoreBackup, { backupFileName: "file.json" }],
+    ["confirmJsonImport", () => ["t"], TAURI_COMMANDS.confirmJsonImport, { importToken: "t" }],
+    ["cancelJsonImport", () => ["t"], TAURI_COMMANDS.cancelJsonImport, { importToken: "t" }],
+    ["updateBeeper", () => ["b1", { c: 3 }], TAURI_COMMANDS.updateBeeper, { id: "b1", record: { c: 3 } }],
+    ["setBeeperTeamMembers", () => ["t1", ["b1"]], TAURI_COMMANDS.setBeeperTeamMembers, { teamId: "t1", beeperIds: ["b1"] }]
+  ] as const)("sends %s with its explicit command and named arguments", async (method, args, command, payload) => {
+    const transport = createTransport();
+    transport.invoke.mockResolvedValueOnce(undefined);
+    const api = createTauriHospitalDirectoryApi(transport) as unknown as Record<string, (...input: unknown[]) => Promise<unknown>>;
+
+    await api[method](...args());
+
+    expect(transport.invoke).toHaveBeenCalledWith(command, payload);
+  });
+
   it("propagates command rejections", async () => {
     const transport = createTransport();
     const failure = new Error("command failed");

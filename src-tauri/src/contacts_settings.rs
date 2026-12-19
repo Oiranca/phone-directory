@@ -10,8 +10,8 @@ use crate::{
 };
 
 pub(crate) const MAX_JSON_FILE_SIZE_BYTES: usize = 10 * 1024 * 1024;
-const MAX_DATASET_RECORDS: usize = 10_000;
-const MAX_JSON_DEPTH: usize = 20;
+pub(crate) const MAX_DATASET_RECORDS: usize = 10_000;
+pub(crate) const MAX_JSON_DEPTH: usize = 20;
 const MAX_JSON_OBJECT_FIELDS: usize = 100;
 const MAX_JSON_TOTAL_FIELDS: usize = 500_000;
 const RECORD_TYPES: [&str; 8] = ["person", "service", "department", "control", "supervision", "room", "external-center", "other"];
@@ -75,6 +75,14 @@ pub fn read_settings(path: &Path) -> Result<AppSettings, ContactsSettingsError> 
     normalize_settings(&mut settings, file_name(path)?)?;
     validate_settings(&settings, file_name(path)?)?;
     Ok(settings)
+}
+
+/// Validates and normalizes a settings document that did not come from the settings file.
+pub(crate) fn validated_settings(settings: &Value, file_name: &str) -> Result<AppSettings, ContactsSettingsError> {
+    let mut normalized = settings.clone();
+    normalize_settings(&mut normalized, file_name.to_owned())?;
+    validate_settings(&normalized, file_name.to_owned())?;
+    Ok(normalized)
 }
 
 pub fn write_settings(path: &Path, settings: &AppSettings) -> Result<(), ContactsSettingsError> {
@@ -160,7 +168,8 @@ fn is_recoverable_contacts_error(error: &ContactsSettingsError) -> bool {
         ContactsSettingsError::InvalidJson { .. } | ContactsSettingsError::InvalidData { .. } => true,
         ContactsSettingsError::File(file_error) => matches!(
             file_error.kind(),
-            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory | io::ErrorKind::FileTooLarge
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory | io::ErrorKind::Unsupported
+                | io::ErrorKind::FileTooLarge
         ),
     }
 }
@@ -169,7 +178,7 @@ fn recovery_message(error: &ContactsSettingsError) -> &'static str {
     match error {
         ContactsSettingsError::File(file_error) if file_error.kind() == io::ErrorKind::NotFound =>
             "El archivo de datos configurado no existe o ya no está disponible.",
-        ContactsSettingsError::File(file_error) if matches!(file_error.kind(), io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory) =>
+        ContactsSettingsError::File(file_error) if matches!(file_error.kind(), io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory | io::ErrorKind::Unsupported) =>
             "La ruta de datos configurada no apunta a un archivo utilizable.",
         _ => "El archivo local contacts.json está dañado o tiene un formato no válido.",
     }
@@ -183,7 +192,7 @@ fn recovery_details(error: &ContactsSettingsError) -> &'static str {
             "El archivo tiene una estructura inválida. Utiliza la plantilla oficial para importar contactos.",
         ContactsSettingsError::File(file_error) if file_error.kind() == io::ErrorKind::NotFound =>
             "El archivo configurado no existe. Importa una copia JSON válida o restablece un directorio vacío para volver a trabajar.",
-        ContactsSettingsError::File(file_error) if matches!(file_error.kind(), io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory) =>
+        ContactsSettingsError::File(file_error) if matches!(file_error.kind(), io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory | io::ErrorKind::Unsupported) =>
             "La ruta configurada no apunta a un archivo JSON válido. Corrige la ruta o restablece un directorio vacío para volver a trabajar.",
         _ => "El archivo no es un JSON válido. Verifica que el archivo no esté corrupto.",
     }
@@ -449,12 +458,18 @@ fn validate_settings(value: &Value, file_name: String) -> Result<(), ContactsSet
     if object.get("updateSourcePath").is_some() {
         required_nonempty_string(object, "updateSourcePath", &file_name)?;
     }
-    if let Some(applied_release) = object.get("appliedRelease") {
-        let is_sha256 = applied_release
-            .as_str()
-            .is_some_and(|value| value.len() == 64 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
-        if !is_sha256 {
-            return invalid_data(file_name, "appliedRelease must be a SHA-256 hex digest");
+    for field in ["appliedRelease", "skippedRelease"] {
+        if object.get(field).is_some_and(|value| !value.as_str().is_some_and(is_sha256_hex)) {
+            return invalid_data(file_name, "release id must be a SHA-256 hex digest");
+        }
+    }
+    if let Some(deferred) = object.get("deferredRelease") {
+        let valid = deferred.as_object().is_some_and(|deferred| {
+            deferred.get("release").and_then(Value::as_str).is_some_and(is_sha256_hex)
+                && deferred.get("until").is_some_and(Value::is_u64)
+        });
+        if !valid {
+            return invalid_data(file_name, "deferredRelease is invalid");
         }
     }
     Ok(())
@@ -610,32 +625,43 @@ fn required_number(object: &serde_json::Map<String, Value>, field: &str, file_na
     if object.get(field).is_some_and(Value::is_number) { Ok(()) } else { invalid_data(file_name.to_owned(), "required number field is missing or invalid") }
 }
 
+pub(crate) fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn is_integer_in_range(value: Option<&Value>, minimum: i64, maximum: i64) -> bool {
     value.and_then(Value::as_i64).is_some_and(|value| (minimum..=maximum).contains(&value))
 }
 
-fn assert_bounded_structure(value: &Value, file_name: &str) -> Result<(), ContactsSettingsError> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum BoundsViolation {
+    TooDeep,
+    TooManyItems,
+    TooManyFields,
+}
+
+pub(crate) fn check_bounded_structure(value: &Value) -> Result<(), BoundsViolation> {
     let mut pending = vec![(value, 0_usize)];
     let mut total_fields = 0_usize;
 
     while let Some((current, depth)) = pending.pop() {
         if depth > MAX_JSON_DEPTH {
-            return invalid_data(file_name.to_owned(), "JSON is too deeply nested");
+            return Err(BoundsViolation::TooDeep);
         }
         match current {
             Value::Array(items) => {
                 if items.len() > MAX_DATASET_RECORDS {
-                    return invalid_data(file_name.to_owned(), "JSON array has too many items");
+                    return Err(BoundsViolation::TooManyItems);
                 }
                 pending.extend(items.iter().map(|item| (item, depth + 1)));
             }
             Value::Object(fields) => {
                 if fields.len() > MAX_JSON_OBJECT_FIELDS {
-                    return invalid_data(file_name.to_owned(), "JSON object has too many fields");
+                    return Err(BoundsViolation::TooManyFields);
                 }
                 total_fields += fields.len();
                 if total_fields > MAX_JSON_TOTAL_FIELDS {
-                    return invalid_data(file_name.to_owned(), "JSON has too many fields");
+                    return Err(BoundsViolation::TooManyFields);
                 }
                 pending.extend(fields.values().map(|item| (item, depth + 1)));
             }
@@ -644,6 +670,17 @@ fn assert_bounded_structure(value: &Value, file_name: &str) -> Result<(), Contac
     }
 
     Ok(())
+}
+
+fn assert_bounded_structure(value: &Value, file_name: &str) -> Result<(), ContactsSettingsError> {
+    check_bounded_structure(value).or_else(|violation| {
+        let reason = match violation {
+            BoundsViolation::TooDeep => "JSON is too deeply nested",
+            BoundsViolation::TooManyItems => "JSON array has too many items",
+            BoundsViolation::TooManyFields => "JSON has too many fields",
+        };
+        invalid_data(file_name.to_owned(), reason)
+    })
 }
 
 fn required_object<'a>(value: &'a Value, file_name: String, reason: &'static str) -> Result<&'a serde_json::Map<String, Value>, ContactsSettingsError> {
@@ -876,6 +913,40 @@ mod tests {
         assert_eq!(result["recovery"]["reason"], "invalid-contacts-json");
         assert_eq!(result["recovery"]["contactsFilePath"], custom_contacts.to_string_lossy().as_ref());
         assert!(result.get("contacts").is_none());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bootstrap_returns_recovery_for_a_fifo_configured_contacts_file_without_overwrite() {
+        use std::{ffi::CString, os::unix::{ffi::OsStrExt, fs::FileTypeExt}, sync::mpsc, time::Duration};
+
+        let directory = temporary_directory();
+        let paths = managed_paths(&directory);
+        let custom_contacts = directory.join("custom").join("contacts.json");
+        fs::create_dir_all(&paths.data_directory).unwrap();
+        fs::create_dir_all(&paths.backup_directory).unwrap();
+        fs::create_dir_all(custom_contacts.parent().unwrap()).unwrap();
+        let path_bytes = CString::new(custom_contacts.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(path_bytes.as_ptr(), 0o600) }, 0);
+        let mut settings = default_settings(&paths);
+        settings["dataFilePath"] = Value::String(custom_contacts.to_string_lossy().into_owned());
+        settings["managedPaths"]["dataFilePath"] = Value::Bool(false);
+        write_settings(&paths.settings_file_path, &settings).unwrap();
+        write_contacts(&paths.contacts_file_path, &contacts()).unwrap();
+        let (sender, receiver) = mpsc::channel();
+        let bootstrap_directory = directory.clone();
+
+        std::thread::spawn(move || sender.send(bootstrap(&managed_paths(&bootstrap_directory))).unwrap());
+
+        let result = receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("bootstrapping a FIFO must not block")
+            .unwrap();
+        assert_eq!(result["recovery"]["reason"], "invalid-contacts-json");
+        assert_eq!(result["recovery"]["contactsFilePath"], custom_contacts.to_string_lossy().as_ref());
+        assert!(fs::symlink_metadata(&custom_contacts).unwrap().file_type().is_fifo());
+        assert_eq!(read_contacts(&paths.contacts_file_path).unwrap(), contacts());
         fs::remove_dir_all(directory).unwrap();
     }
 
