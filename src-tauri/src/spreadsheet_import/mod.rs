@@ -1,0 +1,344 @@
+//! Import of XLSX, XLS and ODS workbooks: turns the hospital's spreadsheet
+//! layouts into flat import rows and pager records.
+//!
+//! This is the Tauri port of the Electron spreadsheet importer and is held to
+//! its output by the golden files under `tests/fixtures/spreadsheet-parity`.
+
+mod agenda;
+mod beepers;
+mod centers;
+mod general_format;
+mod grid;
+mod merge;
+mod ods;
+mod profile;
+mod row;
+mod service;
+mod text;
+mod workbook;
+mod zip_preflight;
+
+use serde_json::{json, Value};
+
+pub use beepers::{BeepersParseResult, ParsedBeeperRecord};
+pub use profile::DetectionConfidence;
+pub use row::ImportRow;
+
+use beepers::{parse_beeper_sheets, BeeperSheet};
+use profile::{detect_sheet_profile, is_beepers_sheet, summarize_detected_format, SheetParser};
+
+pub const MAX_IMPORT_SIZE_BYTES: usize = 5 * 1024 * 1024;
+pub const MAX_IMPORT_ROWS: usize = 5000;
+const MAX_SHEETS: usize = 100;
+const MAX_CELLS: usize = 250_000;
+const SUPPORTED_EXTENSIONS: [&str; 3] = [".ods", ".xlsx", ".xls"];
+
+const TOO_LARGE: &str = "El archivo supera el tamaño máximo permitido de 5 MB. Divide el archivo antes de importarlo.";
+const UNSUPPORTED_EXTENSION: &str = "Formato no soportado. Usa CSV, ODS, XLSX o XLS.";
+const NO_SUPPORTED_SHEETS: &str =
+    "No se encontraron hojas soportadas para importar. Usa Admisión Central, Urgencias, Rayos, Secretarías, Hospitales de día, UMI o Centros de salud.";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpreadsheetNormalization {
+    pub rows: Vec<ImportRow>,
+    pub detected_format: &'static str,
+    pub detection_confidence: DetectionConfidence,
+    pub beepers: BeepersParseResult,
+}
+
+impl SpreadsheetNormalization {
+    /// The result in the shape the import preview was built from in Electron.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "rows": self.rows.iter().map(ImportRow::to_json).collect::<Vec<_>>(),
+            "detectedFormat": self.detected_format,
+            "detectionConfidence": self.detection_confidence.as_str(),
+            "beepersParseResult": {
+                "records": self.beepers.records.iter().map(ParsedBeeperRecord::to_json).collect::<Vec<_>>(),
+                "parsedCellCount": self.beepers.parsed_cell_count,
+                "skippedRowCount": self.beepers.skipped_row_count,
+            },
+            "beepersSkippedRowCount": self.beepers.skipped_row_count,
+            // Social handles are imported as contacts, so none is ever skipped.
+            "socialHandleSkippedRowCount": 0,
+        })
+    }
+}
+
+/// Normalizes every supported sheet of a workbook, with no cap on the rows.
+pub fn normalize_workbook(file_name: &str, bytes: &[u8]) -> Result<SpreadsheetNormalization, String> {
+    let sheets = workbook::read_workbook_sheets(file_name, bytes)?;
+    let mut records = Vec::new();
+    let mut profiles = Vec::new();
+    let mut beeper_sheets = Vec::new();
+
+    for sheet in sheets.iter().filter(|sheet| !sheet.rows.is_empty()) {
+        if is_beepers_sheet(&sheet.slug) {
+            beeper_sheets.push(BeeperSheet { name: &sheet.name, rows: &sheet.rows });
+            continue;
+        }
+
+        let Some(profile) = detect_sheet_profile(sheet) else { continue };
+
+        records.extend(match profile.parser {
+            SheetParser::Centers => centers::normalize_centers_sheet(sheet, &profile),
+            SheetParser::Tabular => agenda::normalize_tabular_agenda_sheet(sheet, &profile),
+            SheetParser::Service => service::normalize_service_sheet(sheet, &profile),
+        });
+        profiles.push(profile);
+    }
+
+    let beepers = parse_beeper_sheets(&beeper_sheets);
+
+    // A workbook of pager sheets alone is a valid import.
+    if records.is_empty() && beepers.parsed_cell_count == 0 {
+        return Err(NO_SUPPORTED_SHEETS.to_owned());
+    }
+
+    let (detected_format, detection_confidence) = summarize_detected_format(&profiles);
+
+    Ok(SpreadsheetNormalization { rows: merge::merge_records_by_display_name(records), detected_format, detection_confidence, beepers })
+}
+
+fn has_supported_extension(file_name: &str) -> bool {
+    let lowered = file_name.to_lowercase();
+    SUPPORTED_EXTENSIONS.iter().any(|extension| lowered.ends_with(extension))
+}
+
+/// Reads a workbook selected for import, enforcing the file-size and row limits.
+pub fn read_spreadsheet_import(file_name: &str, bytes: &[u8]) -> Result<SpreadsheetNormalization, String> {
+    if bytes.len() > MAX_IMPORT_SIZE_BYTES {
+        return Err(TOO_LARGE.to_owned());
+    }
+
+    if !has_supported_extension(file_name) {
+        return Err(UNSUPPORTED_EXTENSION.to_owned());
+    }
+
+    let normalized = normalize_workbook(file_name, bytes)?;
+
+    if normalized.rows.len() > MAX_IMPORT_ROWS {
+        return Err(format!("El archivo supera el límite máximo de {MAX_IMPORT_ROWS} filas. Divide el archivo e importa en lotes."));
+    }
+
+    Ok(normalized)
+}
+
+#[cfg(test)]
+mod test_support {
+    use std::{fs, path::PathBuf};
+
+    use serde_json::Value;
+
+    /// `(input, expected)` pairs the Electron helper `name` produced.
+    pub fn electron_helper_cases(name: &str) -> Vec<(String, Value)> {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/spreadsheet-parity/helpers.golden.json");
+        let goldens: Value = serde_json::from_slice(&fs::read(path).expect("helper golden file exists")).expect("helper golden file is JSON");
+
+        goldens[name]
+            .as_array()
+            .unwrap_or_else(|| panic!("helper golden {name} exists"))
+            .iter()
+            .map(|case| (case[0].as_str().expect("helper input is text").to_owned(), case[1].clone()))
+            .collect()
+    }
+
+    /// Inputs of helper `name` for which `actual` differs from Electron.
+    pub fn inputs_differing_from_electron(name: &str, actual: impl Fn(&str) -> Value) -> Vec<String> {
+        let cases = electron_helper_cases(name);
+        assert!(!cases.is_empty(), "helper golden {name} has cases");
+
+        cases.into_iter().filter(|(input, expected)| actual(input) != *expected).map(|(input, _)| input).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        zip_preflight::test_support::{build_zip, EntrySpec},
+        *,
+    };
+
+    const TOO_MANY_CELLS: &str = "El archivo supera el límite máximo de 250000 celdas. Divide el archivo antes de importarlo.";
+    const TOO_MANY_SHEETS: &str = "El archivo supera el límite máximo de 100 hojas. Divide el archivo antes de importarlo.";
+    const TOO_MANY_ROWS: &str = "El archivo supera el límite máximo de 5000 filas. Divide el archivo e importa en lotes.";
+
+    fn stored(name: &'static str, content: &str) -> EntrySpec {
+        EntrySpec { deflate: false, ..EntrySpec::deflated(name, content.as_bytes()) }
+    }
+
+    fn ods(tables: &str) -> Vec<u8> {
+        let content = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet>{tables}</office:spreadsheet></office:body></office:document-content>"#
+        );
+        build_zip(&[stored("mimetype", "application/vnd.oasis.opendocument.spreadsheet"), stored("content.xml", &content)])
+    }
+
+    fn text_cell(text: &str) -> String {
+        format!(r#"<table:table-cell office:value-type="string"><text:p>{text}</text:p></table:table-cell>"#)
+    }
+
+    fn contact_row(index: usize, row_attributes: &str) -> String {
+        format!("<table:table-row{row_attributes}>{}{}</table:table-row>", text_cell(&format!("Servicio de prueba {index}")), text_cell(&format!("7{index:04}")))
+    }
+
+    fn contact_table(name: &str, rows: &str) -> String {
+        format!(r#"<table:table table:name="{name}">{rows}</table:table>"#)
+    }
+
+    fn contact_rows(count: usize) -> String {
+        (0..count).map(|index| contact_row(index, "")).collect()
+    }
+
+    fn xlsx(sheet_xml: &str) -> Vec<u8> {
+        let sheet = format!(r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{sheet_xml}</worksheet>"#);
+        let workbook = r#"<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Listado" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
+        let relationships = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#;
+
+        let root_relationships = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
+
+        build_zip(&[stored("_rels/.rels", root_relationships), stored("xl/workbook.xml", workbook), stored("xl/_rels/workbook.xml.rels", relationships), EntrySpec::deflated("xl/worksheets/sheet1.xml", sheet.as_bytes())])
+    }
+
+    fn inline_cell(reference: &str, text: &str) -> String {
+        format!(r#"<c r="{reference}" t="inlineStr"><is><t>{text}</t></is></c>"#)
+    }
+
+    fn error_of(result: Result<SpreadsheetNormalization, String>) -> String {
+        result.expect_err("import is refused")
+    }
+
+    #[test]
+    fn reads_contacts_from_a_flat_ods_sheet() {
+        let normalized = normalize_workbook("listado.ods", &ods(&contact_table("Listado", &contact_rows(3)))).expect("flat sheet imports");
+
+        assert_eq!(normalized.rows.iter().map(|row| row.display_name.as_str()).collect::<Vec<_>>(), ["Servicio de prueba 0", "Servicio de prueba 1", "Servicio de prueba 2"]);
+    }
+
+    #[test]
+    fn expands_a_repeated_ods_row_into_one_contact_per_copy() {
+        let rows = format!("{}{}", contact_rows(2), contact_row(2, r#" table:number-rows-repeated="2""#));
+
+        let normalized = normalize_workbook("listado.ods", &ods(&contact_table("Listado", &rows))).expect("repeated row imports");
+
+        // Both copies share name and number, so they merge into one contact.
+        assert_eq!(normalized.rows.len(), 3);
+        assert_eq!(normalized.rows[2].merged_source_ids, None);
+    }
+
+    #[test]
+    fn ignores_the_empty_filler_row_a_spreadsheet_appends_to_a_sheet() {
+        let filler = r#"<table:table-row table:number-rows-repeated="1048000"><table:table-cell table:number-columns-repeated="16384"/></table:table-row>"#;
+
+        let normalized = normalize_workbook("listado.ods", &ods(&contact_table("Listado", &format!("{}{filler}", contact_rows(3)))));
+
+        assert_eq!(normalized.map(|result| result.rows.len()), Ok(3));
+    }
+
+    #[test]
+    fn refuses_an_ods_row_repeated_past_the_cell_limit() {
+        let rows = format!("{}{}", contact_rows(2), contact_row(2, r#" table:number-rows-repeated="1000000""#));
+
+        assert_eq!(error_of(normalize_workbook("listado.ods", &ods(&contact_table("Listado", &rows)))), TOO_MANY_CELLS);
+    }
+
+    #[test]
+    fn refuses_an_ods_cell_repeated_past_the_cell_limit() {
+        let wide = r#"<table:table-row><table:table-cell table:number-columns-repeated="250001" office:value-type="string"><text:p>x</text:p></table:table-cell></table:table-row>"#;
+
+        assert_eq!(error_of(normalize_workbook("listado.ods", &ods(&contact_table("Listado", wide)))), TOO_MANY_CELLS);
+    }
+
+    #[test]
+    fn refuses_an_ods_sheet_whose_cells_span_more_than_the_cell_limit() {
+        let far = format!(r#"{}<table:table-row table:number-rows-repeated="125000"><table:table-cell/></table:table-row>{}"#, contact_rows(3), contact_row(3, ""));
+
+        assert_eq!(error_of(normalize_workbook("listado.ods", &ods(&contact_table("Listado", &far)))), TOO_MANY_CELLS);
+    }
+
+    #[test]
+    fn counts_the_cells_of_every_sheet_against_one_limit() {
+        // Each sheet spans 2 x 62 501 cells: within the limit alone, not together.
+        let sheet = |name: &str| contact_table(name, &format!(r#"{}<table:table-row table:number-rows-repeated="62497"><table:table-cell/></table:table-row>{}"#, contact_rows(3), contact_row(3, "")));
+
+        assert!(normalize_workbook("listado.ods", &ods(&sheet("Uno"))).is_ok());
+        assert_eq!(error_of(normalize_workbook("listado.ods", &ods(&format!("{}{}", sheet("Uno"), sheet("Dos"))))), TOO_MANY_CELLS);
+    }
+
+    #[test]
+    fn refuses_more_sheets_than_the_sheet_limit() {
+        let tables = |count: usize| (0..count).map(|index| contact_table(&format!("Listado {index}"), &contact_rows(3))).collect::<String>();
+
+        assert!(normalize_workbook("listado.ods", &ods(&tables(MAX_SHEETS))).is_ok());
+        assert_eq!(error_of(normalize_workbook("listado.ods", &ods(&tables(MAX_SHEETS + 1)))), TOO_MANY_SHEETS);
+    }
+
+    #[test]
+    fn refuses_an_ods_entity_that_is_not_predefined() {
+        let table = contact_table("Listado", &format!("{}<table:table-row>{}</table:table-row>", contact_rows(3), text_cell("&bomb;")));
+
+        assert_eq!(error_of(normalize_workbook("listado.ods", &ods(&table))), zip_preflight::READ_ERROR);
+    }
+
+    #[test]
+    fn refuses_an_xlsx_sheet_whose_cells_span_more_than_the_cell_limit() {
+        let sheet = format!("<sheetData><row r=\"1\">{}</row><row r=\"250001\">{}</row></sheetData>", inline_cell("A1", "Servicio"), inline_cell("B250001", "71000"));
+
+        assert_eq!(error_of(normalize_workbook("listado.xlsx", &xlsx(&sheet))), TOO_MANY_CELLS);
+    }
+
+    #[test]
+    fn refuses_an_xlsx_sheet_that_declares_a_range_past_the_cell_limit() {
+        let sheet = format!("<dimension ref=\"A1:XFD1048576\"/><sheetData><row r=\"1\">{}</row></sheetData>", inline_cell("A1", "Servicio"));
+
+        assert_eq!(error_of(normalize_workbook("listado.xlsx", &xlsx(&sheet))), TOO_MANY_CELLS);
+    }
+
+    #[test]
+    fn refuses_a_zip_archive_that_is_not_a_workbook() {
+        let archive = build_zip(&[stored("notes.txt", "not a spreadsheet")]);
+
+        assert_eq!(error_of(normalize_workbook("listado.xlsx", &archive)), zip_preflight::UNSUPPORTED_FORMAT);
+    }
+
+    #[test]
+    fn refuses_a_workbook_entry_that_inflates_past_its_declared_size() {
+        let lying = EntrySpec { declared_uncompressed_size: Some(64), ..EntrySpec::deflated("xl/worksheets/sheet1.xml", &vec![b' '; 3000]) };
+        let archive = build_zip(&[stored("xl/workbook.xml", "<workbook/>"), lying]);
+
+        assert_eq!(error_of(normalize_workbook("listado.xlsx", &archive)), "No se pudo validar la hoja de cálculo seleccionada. Los tamaños internos del ZIP no coinciden.");
+    }
+
+    #[test]
+    fn accepts_exactly_the_maximum_number_of_rows() {
+        let workbook = ods(&contact_table("Listado", &contact_rows(MAX_IMPORT_ROWS)));
+
+        assert_eq!(read_spreadsheet_import("listado.ods", &workbook).map(|result| result.rows.len()), Ok(MAX_IMPORT_ROWS));
+    }
+
+    #[test]
+    fn refuses_more_rows_than_the_maximum() {
+        let workbook = ods(&contact_table("Listado", &contact_rows(MAX_IMPORT_ROWS + 1)));
+
+        assert_eq!(error_of(read_spreadsheet_import("listado.ods", &workbook)), TOO_MANY_ROWS);
+    }
+
+    #[test]
+    fn refuses_a_file_larger_than_the_size_limit() {
+        assert_eq!(error_of(read_spreadsheet_import("listado.ods", &vec![0; MAX_IMPORT_SIZE_BYTES + 1])), TOO_LARGE);
+    }
+
+    #[test]
+    fn refuses_an_extension_that_is_not_a_spreadsheet() {
+        let workbook = ods(&contact_table("Listado", &contact_rows(3)));
+
+        assert_eq!(error_of(read_spreadsheet_import("listado.txt", &workbook)), UNSUPPORTED_EXTENSION);
+    }
+
+    #[test]
+    fn accepts_an_uppercase_spreadsheet_extension() {
+        let workbook = ods(&contact_table("Listado", &contact_rows(3)));
+
+        assert!(read_spreadsheet_import("LISTADO.ODS", &workbook).is_ok());
+    }
+}

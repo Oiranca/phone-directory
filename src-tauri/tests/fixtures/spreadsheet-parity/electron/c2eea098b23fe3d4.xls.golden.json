@@ -1,0 +1,6 @@
+{
+ "sourceName": "renamed.xls",
+ "outcome": {
+  "error": "La hoja de cálculo está demasiado comprimida para importarla con seguridad. Exporta una versión más pequeña."
+ }
+}

@@ -1,0 +1,476 @@
+//! Text normalization shared by the sheet heuristics and the sheet parsers.
+//!
+//! Each function reproduces a JavaScript helper of the Electron importer, so
+//! character classes follow ECMAScript rules (`\s`, `\d`, `\w`, case-insensitive
+//! matching), not Rust's Unicode defaults.
+
+use std::sync::OnceLock;
+
+use regex::Regex;
+use unicode_normalization::UnicodeNormalization;
+
+const NO_SHARE_MARKERS: [&str; 5] = [
+    "NO DAR A LA CALLE",
+    "NO PASAR DESPACHO MÉDICO",
+    "NO DAR EL NÚMERO LARGO A LA CALLE",
+    "NO PASAR LLAMADAS EXTERNAS",
+    "NO HACEN CAMBIOS DE CITAS",
+];
+const CONFIDENTIAL_MARKERS: [&str; 2] = ["DESPACHO MÉDICO", "INTERNAL USE ONLY"];
+const INDEX_MARKERS: [&str; 2] = ["INDICEAGENDA", "INDICEAGENDAHOSPITALARIA"];
+const MAX_COMPACT_RANGE_SPAN: f64 = 20.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Privacy {
+    pub confidential: bool,
+    pub no_patient_sharing: bool,
+}
+
+/// ECMAScript `\s`.
+pub fn is_js_whitespace(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{000B}' | '\u{000C}' | '\r' | ' ' | '\u{00A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}'
+    )
+}
+
+/// ECMAScript `\w`.
+fn is_js_word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// Collapses every whitespace run to one space and trims both ends.
+pub fn clean(value: &str) -> String {
+    value.split(is_js_whitespace).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// ECMAScript `String.prototype.trim`.
+pub fn js_trim(value: &str) -> &str {
+    value.trim_matches(is_js_whitespace)
+}
+
+fn collapse_js_whitespace(value: &str, replacement: &str) -> String {
+    let mut collapsed = String::with_capacity(value.len());
+    let mut in_whitespace = false;
+
+    for c in value.chars() {
+        if is_js_whitespace(c) {
+            if !in_whitespace {
+                collapsed.push_str(replacement);
+            }
+            in_whitespace = true;
+        } else {
+            collapsed.push(c);
+            in_whitespace = false;
+        }
+    }
+
+    collapsed
+}
+
+pub fn has_letters(value: &str) -> bool {
+    value.chars().any(|c| c.is_ascii_alphabetic() || "ÁÉÍÓÚáéíóúÑñ".contains(c))
+}
+
+fn has_ascii_digit(value: &str) -> bool {
+    value.chars().any(|c| c.is_ascii_digit())
+}
+
+pub fn ascii_digits(value: &str) -> String {
+    value.chars().filter(char::is_ascii_digit).collect()
+}
+
+fn strip_diacritics_nfkd(value: &str) -> String {
+    static DIACRITIC: OnceLock<Regex> = OnceLock::new();
+    let decomposed: String = value.nfkd().collect();
+
+    DIACRITIC
+        .get_or_init(|| Regex::new(r"\p{Diacritic}").expect("diacritic regex is valid"))
+        .replace_all(&decomposed, "")
+        .into_owned()
+}
+
+/// Lowercase ASCII slug; falls back to `sheet` when nothing is left.
+pub fn normalize_ascii(value: &str) -> String {
+    let lowered = strip_diacritics_nfkd(value).to_lowercase();
+    let mut slug = String::with_capacity(lowered.len());
+
+    for c in lowered.chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            slug.push(c);
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+
+    let slug = slug.trim_matches('-');
+    if slug.is_empty() { "sheet".to_owned() } else { slug.to_owned() }
+}
+
+/// Uppercase, without diacritics or whitespace: the form headers are matched in.
+pub fn normalize_marker(value: &str) -> String {
+    strip_diacritics_nfkd(value).to_uppercase().chars().filter(|c| !is_js_whitespace(*c)).collect()
+}
+
+/// Identity key for a display name: two names that normalize alike are one contact.
+pub fn normalize_display_name(value: &str) -> String {
+    collapse_js_whitespace(&strip_diacritics_nfkd(js_trim(value)).to_lowercase(), " ")
+}
+
+pub fn dedupe_keep_order(values: Vec<String>) -> Vec<String> {
+    let mut unique: Vec<String> = Vec::with_capacity(values.len());
+
+    for value in values {
+        if !unique.contains(&value) {
+            unique.push(value);
+        }
+    }
+
+    unique
+}
+
+/// ECMAScript `Number.prototype.toString` for a non-negative integral double.
+fn js_integer_to_string(value: f64) -> String {
+    if value < 1e21 {
+        return format!("{value}");
+    }
+
+    let scientific = format!("{value:e}");
+    scientific.replacen('e', "e+", 1)
+}
+
+fn split_compact_range(part: &str) -> Option<(&str, &str)> {
+    let (start, end) = part.split_once('-')?;
+    let all_digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+
+    (all_digits(start) && all_digits(end)).then_some((start, end))
+}
+
+/// Expands `928101-15` to `928101..=928115`; `None` unless it is a short range.
+fn expand_compact_range(part: &str) -> Option<Vec<String>> {
+    let (start_raw, end_suffix) = split_compact_range(part)?;
+
+    if start_raw.len() <= end_suffix.len() {
+        return None;
+    }
+
+    let prefix = &start_raw[..start_raw.len() - end_suffix.len()];
+    let start: f64 = start_raw.parse().ok()?;
+    let end: f64 = format!("{prefix}{end_suffix}").parse().ok()?;
+
+    if !start.is_finite() || !end.is_finite() || end < start || end - start > MAX_COMPACT_RANGE_SPAN {
+        return None;
+    }
+
+    let length = (end - start + 1.0) as usize;
+    Some((0..length).map(|index| js_integer_to_string(start + index as f64)).collect())
+}
+
+/// Expands `02` after `928101` to `928102` by borrowing the missing prefix.
+fn expand_compact_suffix(previous_digits: Option<&str>, current_part: &str) -> Option<String> {
+    let previous = previous_digits?;
+    let current = ascii_digits(current_part);
+
+    if current.is_empty() || current.len() >= previous.len() {
+        return None;
+    }
+
+    let candidate = format!("{}{current}", &previous[..previous.len() - current.len()]);
+    candidate.bytes().all(|b| b.is_ascii_digit()).then_some(candidate)
+}
+
+/// Phone-like digit strings of a cell, in order and without repeats.
+pub fn extract_numbers(text: &str, minimum_digits: usize) -> Vec<String> {
+    let value = clean(text);
+    let mut results: Vec<String> = Vec::new();
+    let mut previous_digits: Option<String> = None;
+
+    for part in value.split('/') {
+        let part = clean(part);
+
+        if part.is_empty() {
+            continue;
+        }
+
+        if let Some(expanded) = expand_compact_range(&part) {
+            previous_digits = expanded.last().cloned();
+            results.extend(expanded);
+            continue;
+        }
+
+        let digits = ascii_digits(&part);
+
+        if digits.len() >= minimum_digits {
+            previous_digits = Some(digits.clone());
+            results.push(digits);
+            continue;
+        }
+
+        if let Some(expanded) = expand_compact_suffix(previous_digits.as_deref(), &part) {
+            previous_digits = Some(expanded.clone());
+            results.push(expanded);
+        }
+    }
+
+    dedupe_keep_order(results)
+}
+
+pub fn detect_privacy(notes: &str) -> Privacy {
+    let upper = notes.to_uppercase();
+
+    Privacy {
+        confidential: CONFIDENTIAL_MARKERS.iter().any(|marker| upper.contains(marker)),
+        no_patient_sharing: NO_SHARE_MARKERS.iter().any(|marker| upper.contains(marker)),
+    }
+}
+
+/// True for the "Sí" of a Confidencial column, whatever its case or accent.
+pub fn parse_si_no_flag(value: &str) -> bool {
+    normalize_marker(value) == "SI"
+}
+
+pub fn looks_like_date_value(value: &str) -> bool {
+    static DATE: OnceLock<Regex> = OnceLock::new();
+
+    DATE.get_or_init(|| Regex::new(r"^[0-9]{1,4}[/.-][0-9]{1,2}[/.-][0-9]{1,4}$").expect("date regex is valid"))
+        .is_match(&clean(value))
+}
+
+pub fn is_phone_length(number: &str) -> bool {
+    (4..=9).contains(&number.len())
+}
+
+pub fn has_phone_like_number(value: &str) -> bool {
+    !looks_like_date_value(value) && extract_numbers(value, 4).iter().any(|number| is_phone_length(number))
+}
+
+/// True for the "Índice agenda" navigation cells scattered through the sheets.
+pub fn is_index_marker(value: &str) -> bool {
+    INDEX_MARKERS.contains(&normalize_marker(value).as_str())
+}
+
+/// Cleaned, non-empty note fragments without the workbook's index markers.
+pub fn clean_note_fragments<S: AsRef<str>>(values: &[S]) -> Vec<String> {
+    values
+        .iter()
+        .map(|value| clean(value.as_ref()))
+        .filter(|value| !value.is_empty() && !is_index_marker(value))
+        .collect()
+}
+
+pub fn aliases_from_label(label: &str) -> String {
+    let upper = label.to_uppercase();
+
+    [("TAC", "scanner"), ("RX", "radiologia"), ("UMI", "uci"), ("SECRETAR", "secretaria")]
+        .iter()
+        .filter(|(marker, _)| upper.contains(marker))
+        .map(|(_, alias)| *alias)
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// ECMAScript `Canonicalize` for a case-insensitive, non-Unicode regex.
+fn js_canonicalize(c: char) -> char {
+    let mut upper = c.to_uppercase();
+
+    match (upper.next(), upper.next()) {
+        (Some(single), None) if !(c as u32 >= 128 && (single as u32) < 128) => single,
+        _ => c,
+    }
+}
+
+fn js_case_insensitive_eq(left: char, right: char) -> bool {
+    js_canonicalize(left) == js_canonicalize(right)
+}
+
+/// Matches `pattern` at the start of `value`; a `ú` in `pattern` stands for `[uú]`.
+fn js_case_insensitive_prefix_len(value: &str, pattern: &str) -> Option<usize> {
+    let mut consumed = 0;
+    let mut chars = value.chars();
+
+    for expected in pattern.chars() {
+        let actual = chars.next()?;
+        let matches = if expected == '\u{fa}' {
+            js_case_insensitive_eq(actual, 'u') || js_case_insensitive_eq(actual, '\u{fa}')
+        } else {
+            js_case_insensitive_eq(actual, expected)
+        };
+
+        if !matches {
+            return None;
+        }
+
+        consumed += actual.len_utf8();
+    }
+
+    Some(consumed)
+}
+
+fn js_case_insensitive_full_match(value: &str, pattern: &str) -> bool {
+    js_case_insensitive_prefix_len(value, pattern) == Some(value.len())
+}
+
+fn is_spanish_uppercase_letter(c: char) -> bool {
+    c.is_ascii_uppercase() || "ÁÉÍÓÚÑ".contains(c)
+}
+
+/// An all-uppercase heading such as `URGENCIAS` or `BANCO DE SANGRE (2)`.
+fn is_uppercase_heading(value: &str) -> bool {
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else { return false };
+    let mut rest_len = 0;
+
+    for c in chars {
+        if !(is_spanish_uppercase_letter(c) || is_js_whitespace(c) || c.is_ascii_digit() || "-.()".contains(c)) {
+            return false;
+        }
+        rest_len += 1;
+    }
+
+    is_spanish_uppercase_letter(first) && rest_len > 0
+}
+
+/// True for structural cells (headers, headings, markers) that name no contact.
+pub fn is_excluded_label(label: &str) -> bool {
+    let value = clean(label);
+
+    if value.is_empty() || is_index_marker(&value) {
+        return true;
+    }
+
+    let matches_noise_pattern = js_case_insensitive_full_match(&value, "servicio")
+        || js_case_insensitive_prefix_len(&value, "n\u{fa}mero").is_some()
+        || js_case_insensitive_full_match(&value, "centros de salud")
+        || js_case_insensitive_full_match(&value, "sala")
+        || js_case_insensitive_full_match(&value, "salas")
+        || is_uppercase_heading(&value);
+    // A long label that carries digits is a real entry, not a heading.
+    let is_numbered_phrase = has_ascii_digit(&value) && value.split(' ').count() > 3;
+
+    matches_noise_pattern && !is_numbered_phrase
+}
+
+pub fn is_meaningful_service_label(value: &str) -> bool {
+    let normalized = clean(value);
+
+    !normalized.is_empty()
+        && has_letters(&normalized)
+        && !is_excluded_label(&normalized)
+        && !looks_like_date_value(&normalized)
+        && !normalized.starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// Title-cases a label, treating `_` and `-` as spaces.
+pub fn prettify_label(value: &str) -> String {
+    let lowered: String = value.chars().map(|c| if c == '_' || c == '-' { ' ' } else { c }).collect::<String>().to_lowercase();
+    let mut pretty = String::with_capacity(lowered.len());
+    let mut previous_is_word = false;
+
+    for c in lowered.chars() {
+        let is_word = is_js_word_char(c);
+        pretty.push(if is_word && !previous_is_word { c.to_ascii_uppercase() } else { c });
+        previous_is_word = is_word;
+    }
+
+    clean(&pretty)
+}
+
+pub fn infer_area_from_label(value: &str) -> Option<&'static str> {
+    const AREAS: [(&str, &[&str]); 3] = [
+        ("sanitaria-asistencial", &["urgencias", "hospitales-de-dia", "hospitalizacion", "planta", "umi", "quirofanos", "criticos", "uci"]),
+        ("gestion-administracion", &["admision", "secretarias", "secretaria", "citas", "usuario", "almacenes", "telecomunicaciones"]),
+        ("especialidades", &["rayos", "cc-ee", "consulta", "especialidades"]),
+    ];
+    let normalized = normalize_ascii(value);
+
+    AREAS.iter().find(|(_, keywords)| keywords.iter().any(|keyword| normalized.contains(keyword))).map(|(area, _)| *area)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+
+    use super::*;
+    use crate::spreadsheet_import::test_support::inputs_differing_from_electron;
+
+    const NONE: Vec<String> = Vec::new();
+
+    fn privacy_json(privacy: Privacy) -> Value {
+        json!({ "confidential": privacy.confidential, "noPatientSharing": privacy.no_patient_sharing })
+    }
+
+    #[test]
+    fn clean_matches_electron() {
+        assert_eq!(inputs_differing_from_electron("clean", |input| json!(clean(input))), NONE);
+    }
+
+    #[test]
+    fn has_letters_matches_electron() {
+        assert_eq!(inputs_differing_from_electron("hasLetters", |input| json!(has_letters(input))), NONE);
+    }
+
+    #[test]
+    fn normalize_ascii_matches_electron() {
+        assert_eq!(inputs_differing_from_electron("normalizeAscii", |input| json!(normalize_ascii(input))), NONE);
+    }
+
+    #[test]
+    fn normalize_marker_matches_electron() {
+        assert_eq!(inputs_differing_from_electron("normalizeMarker", |input| json!(normalize_marker(input))), NONE);
+    }
+
+    #[test]
+    fn normalize_display_name_matches_electron() {
+        assert_eq!(inputs_differing_from_electron("normalizeDisplayNameForMerge", |input| json!(normalize_display_name(input))), NONE);
+    }
+
+    #[test]
+    fn extract_numbers_matches_electron() {
+        assert_eq!(inputs_differing_from_electron("extractNumbers", |input| json!(extract_numbers(input, 4))), NONE);
+    }
+
+    #[test]
+    fn extract_numbers_with_three_digit_minimum_matches_electron() {
+        assert_eq!(inputs_differing_from_electron("extractNumbersMinThree", |input| json!(extract_numbers(input, 3))), NONE);
+    }
+
+    #[test]
+    fn detect_privacy_matches_electron() {
+        assert_eq!(inputs_differing_from_electron("detectPrivacy", |input| privacy_json(detect_privacy(input))), NONE);
+    }
+
+    #[test]
+    fn parse_si_no_flag_matches_electron() {
+        assert_eq!(inputs_differing_from_electron("parseSiNoFlag", |input| json!(parse_si_no_flag(input))), NONE);
+    }
+
+    #[test]
+    fn looks_like_date_value_matches_electron() {
+        assert_eq!(inputs_differing_from_electron("looksLikeDateValue", |input| json!(looks_like_date_value(input))), NONE);
+    }
+
+    #[test]
+    fn has_phone_like_number_matches_electron() {
+        assert_eq!(inputs_differing_from_electron("hasPhoneLikeNumber", |input| json!(has_phone_like_number(input))), NONE);
+    }
+
+    #[test]
+    fn aliases_from_label_matches_electron() {
+        assert_eq!(inputs_differing_from_electron("aliasesFromLabel", |input| json!(aliases_from_label(input))), NONE);
+    }
+
+    #[test]
+    fn is_excluded_label_matches_electron() {
+        assert_eq!(inputs_differing_from_electron("isExcludedLabel", |input| json!(is_excluded_label(input))), NONE);
+    }
+
+    #[test]
+    fn prettify_label_matches_electron() {
+        assert_eq!(inputs_differing_from_electron("prettifyLabel", |input| json!(prettify_label(input))), NONE);
+    }
+
+    #[test]
+    fn infer_area_from_label_matches_electron() {
+        assert_eq!(inputs_differing_from_electron("inferAreaFromLabel", |input| json!(infer_area_from_label(input))), NONE);
+    }
+}

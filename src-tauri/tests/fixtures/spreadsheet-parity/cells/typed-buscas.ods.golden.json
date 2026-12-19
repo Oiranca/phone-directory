@@ -1,0 +1,67 @@
+{
+ "sourceName": "typed-buscas.ods",
+ "outcome": {
+  "ok": {
+   "rows": [],
+   "detectedFormat": "hoja de cálculo cruda mixta",
+   "detectionConfidence": "high",
+   "beepersParseResult": {
+    "records": [
+     {
+      "deviceNumber": "7101",
+      "department": "Anestesia",
+      "name": "Persona Uno",
+      "category": "Doctora/or",
+      "sourceSheet": "Buscas Todos",
+      "sourceRow": 0
+     },
+     {
+      "deviceNumber": "7102",
+      "department": "Anestesia",
+      "name": "Persona Uno",
+      "category": "Doctora/or",
+      "sourceSheet": "Buscas Todos",
+      "sourceRow": 0
+     },
+     {
+      "deviceNumber": "71033",
+      "department": "Cardiología",
+      "sourceSheet": "Buscas Todos",
+      "sourceRow": 1
+     },
+     {
+      "deviceNumber": "7104",
+      "department": "Cardiología",
+      "sourceSheet": "Buscas Todos",
+      "sourceRow": 1
+     },
+     {
+      "deviceNumber": "7201",
+      "department": "Cirugía General",
+      "holderType": "Principal",
+      "sourceSheet": "Buscas_Facultativos",
+      "sourceRow": 0
+     },
+     {
+      "deviceNumber": "7203",
+      "department": "Cirugía General",
+      "holderType": "Adjunto 1",
+      "sourceSheet": "Buscas_Facultativos",
+      "sourceRow": 0
+     },
+     {
+      "deviceNumber": "7204",
+      "department": "Digestivo",
+      "holderType": "Principal / Residente",
+      "sourceSheet": "Buscas_Facultativos",
+      "sourceRow": 1
+     }
+    ],
+    "parsedCellCount": 8,
+    "skippedRowCount": 4
+   },
+   "beepersSkippedRowCount": 4,
+   "socialHandleSkippedRowCount": 0
+  }
+ }
+}

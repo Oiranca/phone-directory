@@ -1,0 +1,173 @@
+//! Reads an XLSX, XLS or ODS file into rows of cell text, under the import limits.
+//!
+//! The container is identified by its content, never by its extension. Cells
+//! become the text the Electron importer saw: numbers go through the General
+//! number format, and rows keep the layout SheetJS produced.
+
+use std::io::Cursor;
+
+use calamine::{Data, Dimensions, Reader, SheetType, Xls, XlsError, XlsOptions, Xlsx};
+
+use super::{
+    general_format::general_format,
+    grid::{bounding_box, sheet_rows, too_many_cells, Bounds, CellBudget, PositionedCell},
+    ods::{read_ods_sheets, short_date},
+    text::normalize_ascii,
+    zip_preflight::{check_inflated_sizes, check_zip_structure, inflate_entry, is_zip, too_many_sheets, ZipEntry, READ_ERROR, UNSUPPORTED_FORMAT},
+    MAX_CELLS, MAX_SHEETS,
+};
+
+const CFB_SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+const XLSX_WORKBOOK_ENTRY: &str = "xl/workbook.xml";
+const ODS_CONTENT_ENTRY: &str = "content.xml";
+const ODS_STYLES_ENTRY: &str = "styles.xml";
+
+/// Name and rows of one sheet, before it is given a slug.
+pub type NamedRows = (String, Vec<Vec<String>>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SheetData {
+    pub name: String,
+    pub slug: String,
+    pub rows: Vec<Vec<String>>,
+}
+
+fn read_error<E>(_: E) -> String {
+    READ_ERROR.to_owned()
+}
+
+pub fn check_sheet_count(count: usize) -> Result<(), String> {
+    if count > MAX_SHEETS { Err(too_many_sheets()) } else { Ok(()) }
+}
+
+/// Text of an Excel cell. Excel formats are not applied: the Electron importer
+/// read these cells without their styles, so a date shows its serial number.
+fn cell_text(value: Data) -> Option<String> {
+    match value {
+        Data::String(text) => Some(text),
+        Data::Float(number) => Some(general_format(number)),
+        Data::Int(number) => Some(general_format(number as f64)),
+        Data::Bool(flag) => Some(if flag { "TRUE" } else { "FALSE" }.to_owned()),
+        Data::DateTime(serial) => Some(general_format(serial.as_f64())),
+        Data::DateTimeIso(iso) => Some(short_date(&iso).unwrap_or(iso)),
+        Data::DurationIso(iso) => Some(iso),
+        Data::Error(_) | Data::Empty => None,
+    }
+}
+
+fn file_stem(file_name: &str) -> &str {
+    match file_name.rfind('.') {
+        Some(index) if index > 0 => &file_name[..index],
+        _ => file_name,
+    }
+}
+
+/// A default tab name says nothing, so such a sheet is named after its file.
+fn sheet_slug(sheet_name: &str, file_name: &str) -> String {
+    let slug = normalize_ascii(sheet_name);
+    if slug == "sheet1" || slug == "hoja1" { normalize_ascii(file_stem(file_name)) } else { slug }
+}
+
+/// The range a worksheet declares for itself. It decides which column is the
+/// first one, so a sheet whose first columns are blank keeps them. A missing or
+/// single-cell declaration says nothing and is ignored.
+fn declared_range(dimensions: Dimensions) -> Option<Bounds> {
+    (dimensions.start != dimensions.end).then_some((dimensions.start.0, dimensions.start.1, dimensions.end.0, dimensions.end.1))
+}
+
+/// Streams XLSX cells, so a sheet with two distant cells never allocates the
+/// area between them before the cell limit is checked.
+fn read_xlsx_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRows>, String> {
+    let mut workbook: Xlsx<_> = Xlsx::new(Cursor::new(bytes)).map_err(read_error)?;
+    let metadata = workbook.sheets_metadata().to_vec();
+    check_sheet_count(metadata.len())?;
+    let mut sheets = Vec::with_capacity(metadata.len());
+
+    for sheet in metadata {
+        let mut cells = Vec::new();
+        let mut declared_bounds = None;
+
+        if sheet.typ == SheetType::WorkSheet {
+            let mut reader = workbook.worksheet_cells_reader(&sheet.name).map_err(read_error)?;
+            declared_bounds = declared_range(reader.dimensions());
+
+            while let Some(cell) = reader.next_cell().map_err(read_error)? {
+                if cells.len() >= MAX_CELLS {
+                    return Err(too_many_cells());
+                }
+
+                let (row, column) = cell.get_position();
+                let value = Data::from(cell.get_value().clone());
+                if value != Data::Empty {
+                    cells.push(PositionedCell { row, column, text: cell_text(value) });
+                }
+            }
+        }
+
+        let bounds = declared_bounds.or_else(|| bounding_box(&cells));
+        sheets.push((sheet.name, sheet_rows(cells, bounds, budget)?));
+    }
+
+    Ok(sheets)
+}
+
+/// XLS loads every sheet on open; the reader itself enforces the cell limit.
+fn read_xls_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRows>, String> {
+    let mut options = XlsOptions::default();
+    options.max_cells = MAX_CELLS;
+    let mut workbook = Xls::new_with_options(Cursor::new(bytes), options).map_err(|error| match error {
+        XlsError::CellLimitExceeded { .. } => too_many_cells(),
+        _ => READ_ERROR.to_owned(),
+    })?;
+    let names = workbook.sheet_names();
+    check_sheet_count(names.len())?;
+    let mut sheets = Vec::with_capacity(names.len());
+
+    for name in names {
+        let range = workbook.worksheet_range(&name).map_err(read_error)?;
+        let (top, left) = range.start().unwrap_or_default();
+        let cells: Vec<PositionedCell> = range
+            .used_cells()
+            .map(|(row, column, value)| PositionedCell { row: top + row as u32, column: left + column as u32, text: cell_text(value.clone()) })
+            .collect();
+        let bounds = bounding_box(&cells);
+        sheets.push((name, sheet_rows(cells, bounds, budget)?));
+    }
+
+    Ok(sheets)
+}
+
+fn read_zip_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRows>, String> {
+    let entries = check_zip_structure(bytes)?;
+    check_inflated_sizes(bytes, &entries)?;
+    let entry = |name: &str| entries.iter().find(|entry| entry.file_name == name);
+    let inflate = |entry: &ZipEntry| inflate_entry(bytes, entry);
+
+    if entry(XLSX_WORKBOOK_ENTRY).is_some() {
+        read_xlsx_sheets(bytes, budget)
+    } else if let Some(content) = entry(ODS_CONTENT_ENTRY) {
+        let styles = entry(ODS_STYLES_ENTRY).map(inflate).transpose()?;
+        read_ods_sheets(styles.as_deref(), &inflate(content)?, budget)
+    } else {
+        Err(UNSUPPORTED_FORMAT.to_owned())
+    }
+}
+
+/// Reads every sheet of the workbook in `bytes`. `file_name` only names sheets
+/// left with a default tab name.
+pub fn read_workbook_sheets(file_name: &str, bytes: &[u8]) -> Result<Vec<SheetData>, String> {
+    let mut budget = CellBudget::default();
+    let sheets = if is_zip(bytes) {
+        read_zip_sheets(bytes, &mut budget)?
+    } else if bytes.starts_with(&CFB_SIGNATURE) {
+        read_xls_sheets(bytes, &mut budget)?
+    } else {
+        // Neither container: there is no sheet to offer.
+        Vec::new()
+    };
+
+    Ok(sheets
+        .into_iter()
+        .map(|(name, rows)| SheetData { slug: sheet_slug(&name, file_name), name, rows })
+        .collect())
+}
