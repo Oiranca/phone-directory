@@ -640,7 +640,7 @@ pub(crate) fn filesystem_error(operation: &'static str, path: &Path, error: io::
 mod tests {
     use super::{
         filesystem_error, open_verified_directory_with, read_file, read_file_up_to, retry_transient_replace, write_file_atomically,
-        write_file_atomically_with_replace_and_write,
+        write_file_atomically_with_replace_and_write, write_new_file,
     };
     #[cfg(unix)]
     use super::{ensure_private_directory, write_file_atomically_with_replace};
@@ -1158,6 +1158,38 @@ mod tests {
         let error = read_file(&link).unwrap_err();
 
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        remove_test_directory(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_symlink_leaf_for_writes_without_touching_its_target() {
+        let directory = test_directory();
+        let target = directory.join("target.json");
+        let link = directory.join("contacts.json");
+        fs::create_dir(&directory).unwrap();
+        fs::write(&target, b"private").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let error = write_file_atomically(&link, b"updated").unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(fs::read(&target).unwrap(), b"private");
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        remove_test_directory(&directory);
+    }
+
+    #[test]
+    fn write_new_file_refuses_to_replace_an_existing_file() {
+        let directory = test_directory();
+        let path = directory.join("backup.json");
+        fs::create_dir(&directory).unwrap();
+        fs::write(&path, b"original").unwrap();
+
+        let error = write_new_file(&path, b"updated").unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"original");
         remove_test_directory(&directory);
     }
 }
