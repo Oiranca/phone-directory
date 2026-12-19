@@ -570,6 +570,86 @@ mod tests {
     }
 
     #[test]
+    fn a_pager_whose_number_was_corrected_by_hand_is_found_again_by_its_source() {
+        let workspace = workspace();
+        workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+        let first = workspace.imported_beepers();
+        let corrected_id = first[0]["id"].as_str().unwrap();
+        beepers::update_imported(&workspace.paths, corrected_id, &json!({ "deviceNumber": "9999", "department": "Anestesia", "assignedTo": "Persona Uno" })).unwrap();
+
+        workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+
+        let second = workspace.imported_beepers();
+        assert_eq!(second.len(), 3, "the corrected pager is not imported a second time");
+        assert_eq!(second[0]["id"], corrected_id);
+        assert_eq!(second[0]["deviceNumber"], "9999");
+        assert_eq!(second[0]["manuallyEdited"], true);
+    }
+
+    #[test]
+    fn a_stored_pager_with_no_name_takes_the_name_the_sheet_gives_it() {
+        let workspace = workspace();
+        workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+        let first = workspace.imported_beepers();
+        let id = first[0]["id"].as_str().unwrap();
+        beepers::update_imported(&workspace.paths, id, &json!({ "deviceNumber": "7101", "department": "Anestesia", "assignedTo": "" })).unwrap();
+        assert!(workspace.imported_beepers()[0].get("name").is_none(), "the name was cleared by hand");
+
+        workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+
+        let second = workspace.imported_beepers();
+        assert_eq!(second[0]["id"], id);
+        assert_eq!(second[0]["name"], "Persona Uno");
+    }
+
+    #[test]
+    fn a_team_membership_of_a_pager_the_workbook_no_longer_has_is_removed() {
+        let workspace = workspace();
+        workspace.import_workbook(PAGERS_WORKBOOK, "buscas.xlsx");
+        let stored = workspace.imported_beepers();
+        let id_of = |device_number: &str| stored.iter().find(|record| record["deviceNumber"] == device_number).unwrap()["id"].as_str().unwrap().to_owned();
+        let (kept, removed) = (id_of("7101"), id_of("7203"));
+        let team = beepers::add_team(&workspace.paths, &json!({ "name": "Equipo", "displayId": "9001" })).unwrap();
+        beepers::set_team_members(&workspace.paths, team["id"].as_str().unwrap(), &[kept.clone(), removed]).unwrap();
+
+        // The agenda workbook holds 7101 but not 7203.
+        workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+
+        assert_eq!(beepers::read_dataset(&workspace.paths).unwrap()["teamMemberships"], json!([{ "teamId": team["id"], "beeperId": kept }]));
+    }
+
+    fn persist_pagers_counted_as(workspace: &Workspace, parsed_cell_count: u64) -> Value {
+        let contents = fs::read(workspace.workbook(AGENDA_WORKBOOK, "agenda.ods")).unwrap();
+        let mut parsed = spreadsheet_import::parse_spreadsheet(&contents, "agenda.ods", "Marta").unwrap();
+        parsed.preview["parsedBeepersCellCount"] = parsed_cell_count.into();
+        persist_beepers(&workspace.paths, &parsed)
+    }
+
+    #[test]
+    fn a_workbook_with_more_pager_cells_than_the_limit_is_reported_and_stores_nothing() {
+        let workspace = workspace();
+        workspace.import_workbook(PAGERS_WORKBOOK, "buscas.xlsx");
+        let stored = fs::read(&workspace.paths.beepers_file_path).unwrap();
+        let backups = workspace.beeper_backups();
+
+        let status = persist_pagers_counted_as(&workspace, 5001);
+
+        assert_eq!(status, json!({ "status": "partial-failure", "parsedCellCount": 5001, "message": BEEPERS_NOT_SAVED }));
+        assert_eq!(fs::read(&workspace.paths.beepers_file_path).unwrap(), stored);
+        assert_eq!(workspace.beeper_backups(), backups);
+    }
+
+    #[test]
+    fn a_workbook_with_exactly_the_pager_cell_limit_is_stored() {
+        let workspace = workspace();
+
+        let status = persist_pagers_counted_as(&workspace, 5000);
+
+        assert_eq!(status["status"], "success");
+        assert_eq!(workspace.imported_beepers().len(), 3);
+    }
+
+    #[test]
     fn a_workbook_of_pager_sheets_alone_imports_its_pagers_and_leaves_the_contacts() {
         let workspace = workspace();
 
