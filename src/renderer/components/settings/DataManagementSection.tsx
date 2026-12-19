@@ -51,7 +51,7 @@ type PendingConfirmation =
  *   local-backup action plus a portable combined-data export.
  * - "Importar" is now a single unified entry point: one button opens exactly
  *   one native file dialog (filtered to .json/.csv/.ods/.xls/.xlsx) via
- *   window.hospitalDirectory.pickAndImportDataset(). The main process
+ *   window.hospitalDirectory.pickAndImportDataset(). The Tauri backend
  *   determines the picked file's extension and dispatches internally to the
  *   schema-aware JSON import (combined data, contacts, beepers, or settings) or
  *   previewCsvImport() (CSV/ODS/XLS/XLSX normalize/validate/preview)
@@ -449,7 +449,7 @@ export const DataManagementSection = () => {
       }
     }
 
-    // Policies show at once; only the counts wait for the main process.
+    // Policies show at once; only the counts wait for the Tauri backend.
     startTransition(() => {
       setCsvPreview((current) =>
         current?.importToken === preview.importToken

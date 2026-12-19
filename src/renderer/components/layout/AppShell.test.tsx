@@ -424,7 +424,7 @@ describe("AppShell — default mode", () => {
     const notPrevented = fireEvent.keyDown(window, { key: "n", ctrlKey: true });
 
     expect(screen.getByTestId("location")).toHaveTextContent("/");
-    // The keypress must still be consumed so Electron/Chromium's native
+    // The keypress must still be consumed so the webview's native
     // Ctrl/Cmd+N (new window) can't fire while an unsaved form is open.
     expect(notPrevented).toBe(false);
   });

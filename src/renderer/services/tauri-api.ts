@@ -12,8 +12,7 @@ export interface TauriTransport {
   listen: <T>(event: string, listener: (event: TauriEvent<T>) => void) => Promise<() => void>;
 }
 
-// These command names are the Rust boundary for #548–#552. They deliberately
-// remain separate from Electron's private IPC channel names.
+// These command names are the Rust boundary for #548–#552.
 export const TAURI_COMMANDS = {
   getBootstrapData: "get_bootstrap_data",
   getSettingsDefaults: "get_settings_defaults",

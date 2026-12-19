@@ -7,9 +7,7 @@ This application is designed for **local USB installation on shared workstations
 ## Code Signing Status
 
 ### macOS
-- **Hardened Runtime**: Enabled (`hardenedRuntime: true`)
-- **Gatekeeper Assessment**: Disabled (`gatekeeperAssess: false`)
-- **Entitlements**: Configured for local execution
+- **Code Signing**: None (the Tauri build is unsigned; see `docs/CODE_SIGNING.md`)
 - **Distribution**: No notarization required for USB deployment
 
 ### Windows
@@ -29,7 +27,7 @@ The following vulnerabilities have been addressed as of this release:
 
 - **react-router / react-router-dom**: Upgraded to `>=6.30.4` (patches GHSA-2j2x-hqr9-3h42 — moderate severity open redirect vulnerability)
 - **esbuild** (via vite): Upgraded to vite `>=6.4.3` which pulls esbuild `>=0.25.0` (patches GHSA-67mh-4wv8-2f99 — moderate severity CORS bypass during development)
-- **Build and release toolchain**: Upgraded direct tooling (`concurrently`, `electron-builder`, `postcss`, `vite`, and `wait-on`) and pinned patched transitives with `pnpm.overrides` for `cross-spawn`, `form-data`, `js-yaml`, `tar`, `tmp`, `undici`, and `ws`.
+- **Build and release toolchain**: Upgraded direct tooling (`postcss` and `vite`) and pinned patched transitives with `pnpm` overrides for `brace-expansion`, `browserslist`, `cross-spawn`, `form-data`, `nanoid`, and `ws`. Electron, electron-builder, `concurrently` and `wait-on` were removed on 2026-12-19, and their transitive overrides with them.
 - **`braces` (GHSA-vfj7-8cjw-p6xm)**: Tailwind CSS 4 removes the development dependency path that installed the vulnerable package. The release allowlist is empty.
 
 ### Accepted Risks
@@ -50,14 +48,14 @@ Files exceeding these limits will be rejected with an error message instructing 
 
 ### Pre-Release Audit Gate
 
-The USB release script (`scripts/release-usb.sh`) sources `scripts/lib/audit-gate.sh` and runs `pnpm audit --json` automatically before every build. The raw JSON output is filtered through `scripts/audit-allowlist.json`: advisories whose GHSA ID appears in the allowlist are accepted; any remaining high-severity or critical advisory that is **not** in the allowlist aborts the release with a non-zero exit code. Infrastructure errors (missing lockfile, registry unreachable, invalid output) also abort the release — the gate fails safe rather than fail-open. No USB artifact will be produced until the gate passes.
+`scripts/lib/audit-gate.sh` runs `pnpm audit --json` and is meant to be sourced by the USB package script before every build (the Tauri USB package script is in progress; the former Electron `release-usb.sh` was removed). Its tests run in `pnpm run ci`. The raw JSON output is filtered through `scripts/audit-allowlist.json`: advisories whose GHSA ID appears in the allowlist are accepted; any remaining high-severity or critical advisory that is **not** in the allowlist aborts the release with a non-zero exit code. Infrastructure errors (missing lockfile, registry unreachable, invalid output) also abort the release — the gate fails safe rather than fail-open. No USB artifact will be produced until the gate passes.
 
 ### Manual Update Cadence
 
 Before each release:
 
-1. **Review and update Electron** — check the [Electron releases page](https://releases.electronjs.org/) for security releases. Update `electron` in `package.json` and validate the build passes.
-2. **Review critical dependencies** — check `react`, `react-router-dom`, `vite`, and any IPC/file-system utilities for known advisories.
+1. **Review and update Tauri** — check the Tauri releases for security fixes. Update `@tauri-apps/api` and `@tauri-apps/cli` in `package.json` and the `tauri` crates in `src-tauri/Cargo.toml`, then validate `cargo test` and the build pass.
+2. **Review critical dependencies** — check `react`, `react-router`, `vite`, and any file-system utilities (JavaScript and Rust) for known advisories.
 3. **Run `pnpm audit`** — review all reported advisories. Resolve high-severity and critical findings before producing USB artifacts. For advisories that cannot be patched (e.g. transitive dependency with no upstream fix), document them in the **Accepted Risks** section above with a clear mitigation rationale.
 4. **Document accepted risks** — any advisory explicitly accepted must be recorded in this file with severity, CVE/GHSA identifier, mitigation rationale, and remediation path.
 
@@ -70,12 +68,12 @@ When the allowlist cannot be updated in time (e.g. an emergency release), the ga
 ```bash
 SKIP_AUDIT=1 \
   SKIP_AUDIT_REASON="Emergency exception documented in SECURITY.md" \
-  pnpm run release:usb
+  <command that calls run_audit_gate>
 ```
 
 The value must be exactly `1` — other values (`true`, `yes`, `2`, or empty string) are ignored and the gate remains active.
 
-**Bypass status is recorded in `RELEASE_MANIFEST.txt`** inside the produced USB package, so every artifact is traceable:
+**Bypass status is recorded in the gate status line**, which the package script writes to the release manifest of the produced USB package, so every artifact is traceable:
 
 ```
 Dependency audit: BYPASSED — reason: Emergency exception documented in SECURITY.md
@@ -98,13 +96,12 @@ Do **not** use `SKIP_AUDIT=1` to suppress unknown or uninvestigated advisories. 
 If this application is ever distributed publicly (via GitHub releases, app stores, or direct download):
 
 1. **Enable Platform Code Signing**:
-   - macOS: Obtain Apple Developer ID certificate, enable notarization (`notarize: true` in electron-builder config)
-   - Windows: Obtain code signing certificate, configure `win.certificateFile` and `win.certificatePassword`
+   - macOS: Obtain Apple Developer ID certificate and enable notarization in the Tauri bundle configuration
+   - Windows: Obtain a code signing certificate and configure it in the Tauri bundle configuration
    - Linux: Configure GPG signing for `.deb`/`.rpm` packages if applicable
 
-2. **Enable electron-builder Publish Configuration**:
-   - Configure `publish` targets in `electron-builder.json5`
-   - Enable automatic update channels
+2. **Enable a Release Update Channel**:
+   - Decide on a publish and update mechanism for the Tauri application
    - Implement release artifact checksums and signature verification
 
 3. **Regular Dependency Audits**:

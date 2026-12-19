@@ -14,7 +14,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: "./src/renderer/test/setup.ts",
-    exclude: ["**/node_modules/**", "**/dist/**", "**/dist-electron/**", "**/tests/e2e/**", "**/.claude/**", "**/worktrees/**"],
+    exclude: ["**/node_modules/**", "**/dist/**", "**/tests/e2e/**", "**/.claude/**", "**/worktrees/**"],
     typecheck: {
       tsconfig: "./tsconfig.vitest.json"
     }

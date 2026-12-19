@@ -1,26 +1,24 @@
 /**
- * Electron API contract tests
+ * HospitalDirectoryApi contract tests
  *
- * Validates three things:
- * 1. Handler registration coverage — every renderer-invokable channel (derived from the
- *    shared *_CHANNELS objects) has a registered ipcMain handler. Adding a channel to a
- *    *_CHANNELS object without a matching handler registration automatically fails this test.
+ * 1. Command registration — every Tauri command the renderer invokes
+ *    (TAURI_COMMANDS) is registered in the Rust `generate_handler!` list in
+ *    src-tauri/src/main.rs, and no two methods share a command. A method whose
+ *    command is renamed or dropped on the Rust side fails here instead of at
+ *    runtime in the packaged app.
  * 2. API method list completeness — API_METHOD_MAP is exhaustive at compile time
- *    (Record<keyof HospitalDirectoryApi, true>); runtime assertions confirm the derivation
- *    is meaningful (non-empty, each method has a registered handler for its channel).
- * 3. Renderer mock helper — a mock typed as HospitalDirectoryApi compiles and satisfies
- *    the interface (type-level; if HospitalDirectoryApi changes this block fails tsc).
- *
- * NOTE: The preload (src/preload/index.cts) is a CommonJS TypeScript module compiled for
- * Electron's sandboxed renderer process. It cannot be imported in Vitest's ESM/jsdom
- * environment. Its structural correctness is enforced by tsc (tsconfig.electron.json)
- * at build time: `const api: HospitalDirectoryApi = { ... }` in index.cts will fail to
- * compile if any method is missing or has the wrong signature.
+ *    (Record<keyof HospitalDirectoryApi, true>); the runtime assertions confirm
+ *    every invokable method has exactly one command.
+ * 3. Renderer mock helper — a mock typed as HospitalDirectoryApi compiles and
+ *    satisfies the interface (type-level; if HospitalDirectoryApi changes this
+ *    block fails tsc).
  */
 
-import { describe, it, expect, vi, beforeAll } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, it, expect, vi } from "vitest";
 import type { HospitalDirectoryApi } from "./api.js";
-import { CONTACTS_CHANNELS, SETTINGS_CHANNELS, BEEPERS_CHANNELS } from "./channels.js";
+import { TAURI_COMMANDS } from "../../renderer/services/tauri-api.js";
 
 // ---------------------------------------------------------------------------
 // Compile-time-exhaustive method map
@@ -75,100 +73,65 @@ const API_METHOD_MAP: Record<keyof HospitalDirectoryApi, true> = {
 const API_METHODS = Object.keys(API_METHOD_MAP) as Array<keyof HospitalDirectoryApi>;
 
 // ---------------------------------------------------------------------------
-// 1. Handler registration coverage
+// 1. Command registration
 //
-// REQUIRED_CHANNELS is derived directly from the shared channel objects so
-// adding a key to CONTACTS_CHANNELS / SETTINGS_CHANNELS / BEEPERS_CHANNELS
-// automatically lands in the coverage assertion — no manual list to maintain.
-//
-// PUSH_CHANNELS (app:auto-backup-failed) is excluded: it is a one-way push
-// registered with ipcMain.on() on the renderer side, not an ipcMain.handle().
+// Reads the command names out of the `generate_handler![...]` macro in the Rust
+// entry point. Source text, not a compiled artefact: it needs no Rust toolchain
+// and cannot go stale.
 // ---------------------------------------------------------------------------
 
-const REQUIRED_CHANNELS: ReadonlyArray<string> = [
-  ...Object.values(CONTACTS_CHANNELS),
-  ...Object.values(SETTINGS_CHANNELS),
-  ...Object.values(BEEPERS_CHANNELS)
-];
+const MAIN_RS = path.resolve(__dirname, "..", "..", "..", "src-tauri", "src", "main.rs");
 
-describe("Handler registration coverage — every renderer-invokable channel has an ipcMain handler", () => {
-  const registeredChannels = new Set<string>();
+const registeredCommands = (): Set<string> => {
+  const source = fs.readFileSync(MAIN_RS, "utf8");
+  const macro = /generate_handler!\s*\[([^\]]*)\]/.exec(source);
+  if (!macro?.[1]) {
+    throw new Error("generate_handler! list not found in src-tauri/src/main.rs");
+  }
+  return new Set(
+    macro[1]
+      .split(",")
+      .map((name) => name.trim())
+      .filter(Boolean)
+  );
+};
 
-  beforeAll(async () => {
-    vi.resetModules();
+const INVOKABLE_METHODS = API_METHODS.filter(
+  (method): method is Exclude<keyof HospitalDirectoryApi, "onAutoBackupFailure"> =>
+    method !== "onAutoBackupFailure"
+);
 
-    vi.doMock("electron", () => ({
-      ipcMain: {
-        // `handle` is the primary registration method; `on` is stubbed so a future
-        // ipcMain.on() call inside a register* function doesn't throw and produce
-        // misleading "channel not registered" failures.
-        handle: (channel: string) => {
-          registeredChannels.add(channel);
-        },
-        on: vi.fn()
-      },
-      BrowserWindow: { fromWebContents: vi.fn().mockReturnValue(null) },
-      dialog: {
-        showOpenDialog: vi.fn(),
-        showSaveDialog: vi.fn()
-      },
-      app: { getPath: vi.fn().mockReturnValue("/tmp") }
-    }));
-
-    const [{ registerContactsIpc }, { registerSettingsIpc }, { registerBeepersIpc }] =
-      await Promise.all([
-        import("../../main/ipc/contacts.ipc.js"),
-        import("../../main/ipc/settings.ipc.js"),
-        import("../../main/ipc/beeper.ipc.js")
-      ]);
-
-    // Minimal service stub: every property access returns a vi.fn() that resolves undefined
-    const serviceStub = new Proxy({} as never, {
-      get: () => vi.fn().mockResolvedValue(undefined)
-    });
-
-    const captureHandle = ((channel: string) => {
-      registeredChannels.add(channel);
-    }) as never;
-
-    registerContactsIpc(serviceStub, captureHandle);
-    registerSettingsIpc(serviceStub, captureHandle);
-    registerBeepersIpc(serviceStub, serviceStub, captureHandle);
+describe("Command registration — every renderer-invokable method has a registered Tauri command", () => {
+  it("INVOKABLE_METHODS is non-empty (not an accidentally empty derivation)", () => {
+    expect(INVOKABLE_METHODS.length).toBeGreaterThan(0);
   });
 
-  it("REQUIRED_CHANNELS is non-empty (derived from shared channel objects)", () => {
-    // Guards against an accidental empty derivation making all coverage tests vacuously pass.
-    expect(REQUIRED_CHANNELS.length).toBeGreaterThan(0);
+  it("the generate_handler! list is non-empty", () => {
+    expect(registeredCommands().size).toBeGreaterThan(0);
   });
 
-  it.each(REQUIRED_CHANNELS)("has a registered handler for channel: %s", (channel) => {
-    expect(registeredChannels.has(channel)).toBe(true);
+  it.each(INVOKABLE_METHODS)("%s maps to a command registered in main.rs", (method) => {
+    expect(registeredCommands().has(TAURI_COMMANDS[method])).toBe(true);
+  });
+
+  it("no two methods share a command", () => {
+    const commands = INVOKABLE_METHODS.map((method) => TAURI_COMMANDS[method]);
+    expect(new Set(commands).size).toBe(commands.length);
   });
 });
 
 // ---------------------------------------------------------------------------
 // 2. API method list completeness
-//
-// API_METHOD_MAP is exhaustive at compile time. The runtime assertions here
-// are meaningful: they confirm that (a) API_METHODS is non-empty (not an
-// accidentally empty derivation), and (b) the number of registered renderer-
-// invokable channels equals the number of invokable API methods — i.e. every
-// method has exactly one backing channel and no channels are orphaned.
-//
-// onAutoBackupFailure is excluded from the channel count: it is a push-event
-// subscription (no ipcMain.handle backing channel).
 // ---------------------------------------------------------------------------
 
-describe("API method completeness — API_METHODS is non-empty and channels match invokable methods", () => {
+describe("API method completeness", () => {
   it("API_METHODS is non-empty (not an accidentally empty derivation)", () => {
     expect(API_METHODS.length).toBeGreaterThan(0);
   });
 
-  it("renderer-invokable channel count equals API method count minus push-only methods", () => {
-    // onAutoBackupFailure is the only method backed by a push channel (no ipcMain.handle).
-    // Every other method has exactly one entry in REQUIRED_CHANNELS.
-    const PUSH_ONLY_METHODS = 1; // onAutoBackupFailure
-    expect(REQUIRED_CHANNELS.length).toBe(API_METHODS.length - PUSH_ONLY_METHODS);
+  it("every method but the push subscription has a command", () => {
+    // onAutoBackupFailure is the only method backed by an event, not a command.
+    expect(Object.keys(TAURI_COMMANDS).length).toBe(API_METHODS.length - 1);
   });
 });
 

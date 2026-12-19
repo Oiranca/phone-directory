@@ -1,5 +1,3 @@
-const IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+': Error: /u;
-
 const DIAGNOSTIC_SUFFIX_PATTERNS = [
   /\s+Ruta afectada:.*$/u,
   /\s+Ruta de origen:.*$/u,
@@ -14,7 +12,7 @@ export const toCompactToastMessage = (error: unknown, fallback: string) => {
 
   const sanitized = DIAGNOSTIC_SUFFIX_PATTERNS.reduce(
     (message, pattern) => message.replace(pattern, ""),
-    error.message.replace(IPC_ERROR_PREFIX, "")
+    error.message
   ).trim();
 
   return sanitized || fallback;

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# release-usb.audit.test.sh — isolated stubbed-pnpm tests for the audit gate
+# audit-gate.test.sh — isolated stubbed-pnpm tests for the audit gate
 #
 # Run standalone:
-#   bash scripts/release-usb.audit.test.sh
+#   bash scripts/audit-gate.test.sh
 #
 # All tests use a fake 'pnpm' on PATH that emits canned JSON/exit codes.
 # The real pnpm binary is never invoked.
@@ -129,170 +129,25 @@ run_gate_in_subshell() {
   "
 }
 
-# --- hermetic release-usb.sh sandbox helpers -----------------------------------
+# --- production-path helper -----------------------------------------------------
 #
-# Shared by BOTH the pre-commit wrapper smoke (run_smoke_suite, Smoke 7) and the
-# exhaustive end-to-end wrapper tests (Tests 89–93).  Defined here, above the
-# smoke subset, so the smoke path can reuse the exact same hermetic stub setup.
+# Every gate test injects AUDIT_GATE_TEST_MODE / AUDIT_ALLOWLIST so it can use a
+# fixture allowlist.  A real caller sets neither, so the gate reads the
+# repository's own scripts/audit-allowlist.json.  run_gate_production sources
+# the gate the way a release script does: test-only sentinels removed, only the
+# operator-facing SKIP_AUDIT / SKIP_AUDIT_REASON variables passed through.
 #
-# Build a self-contained sandbox repo under TEST_FIXTURE_ROOT and echo its path.
-# The sandbox mirrors only what release-usb.sh needs: scripts/ (release script +
-# gate lib + allowlist), usb-launchers/ (Linux fallback + README), and package.json.
-# release-usb.sh computes REPO_ROOT from its own location, so running the sandbox
-# copy keeps all output (dist-portable/) inside the sandbox — never touching the
-# real repo.
-build_sandbox_repo() {
-  local sandbox
-  sandbox="$(mktemp -d "$TEST_FIXTURE_ROOT/e2e-XXXXXX")"
-  mkdir -p "$sandbox/scripts/lib" "$sandbox/usb-launchers"
-  cp "$REPO_ROOT/scripts/release-usb.sh" "$sandbox/scripts/release-usb.sh"
-  cp "$REPO_ROOT/scripts/lib/audit-gate.sh" "$sandbox/scripts/lib/audit-gate.sh"
-  cp "$REPO_ROOT/scripts/lib/audit-gate-core.mjs" "$sandbox/scripts/lib/audit-gate-core.mjs"
-  cp "$REPO_ALLOWLIST" "$sandbox/scripts/audit-allowlist.json"
-  # Linux retains a FUSE-less fallback. Windows and macOS launch directly.
-  cp "$REPO_ROOT/usb-launchers/launch.sh" "$sandbox/usb-launchers/launch.sh"
-  cp "$REPO_ROOT/usb-launchers/README.txt" "$sandbox/usb-launchers/README.txt"
-  # Minimal package.json — release-usb.sh reads only .version via `node -p`.
-  printf '{"name":"sandbox","version":"9.9.9"}\n' > "$sandbox/package.json"
-  printf '%s' "$sandbox"
-}
-
-# Write a fake `pnpm`, `electron-builder`, and `git` into a bin dir for the
-# wrapper to use.  The fake pnpm:
-#   - `pnpm audit --json` → emits the supplied audit JSON + exit code
-#   - `pnpm exec electron-builder --<platform> ...` → fabricates the per-platform
-#     output dir(s) that release-usb.sh's copy step expects:
-#       linux → dist-portable/linux-unpacked
-#       win   → dist-portable/win-unpacked
-#       mac   → dist-portable/mac AND dist-portable/mac-arm64 (dual-arch)
-#   - everything else (typecheck, test, run build) → no-op success
-# write_sandbox_bin <bindir> <sandbox> <audit_json> [audit_exit] [platform]
-write_sandbox_bin() {
-  local bindir="$1"
-  local sandbox="$2"
-  local audit_json="$3"
-  local audit_exit="${4:-0}"
-  local platform="${5:-linux}"
-  cat > "$bindir/pnpm" <<STUB
-#!/usr/bin/env bash
-set -euo pipefail
-case "\${1:-}" in
-  audit)
-    printf '%s' '${audit_json}'
-    exit ${audit_exit}
-    ;;
-  exec)
-    # pnpm exec electron-builder --<platform> ... → fabricate build artifact(s).
-    # First VALIDATE the real argv release-usb.sh passed: it must invoke
-    # electron-builder with the EXPECTED platform flag (--<expected-platform>)
-    # and the expected target. If the wrapper used the wrong builder target,
-    # FAIL here (non-zero, diagnostic) BEFORE
-    # fabricating any artifacts so the e2e test goes red.  Without this, the stub
-    # would fabricate artifacts from the injected platform regardless of argv and
-    # mask a wrong/dropped builder target.
-    shift  # drop the leading "exec"
-    eb_argv="\$*"
-    if [[ "\${1:-}" != "electron-builder" ]]; then
-      printf 'FAKE-PNPM: expected "exec electron-builder ..." but got: exec %s\n' "\$eb_argv" >&2
-      exit 90
-    fi
-    if ! printf '%s' "\$eb_argv" | grep -qw -- '--${platform}'; then
-      printf 'FAKE-PNPM: electron-builder missing expected --${platform} flag (argv: %s)\n' "\$eb_argv" >&2
-      exit 91
-    fi
-    case "${platform}" in
-      win)
-        if ! printf '%s' "\$eb_argv" | grep -qw -- '--dir'; then
-          printf 'FAKE-PNPM: Windows electron-builder missing --dir target (argv: %s)\n' "\$eb_argv" >&2
-          exit 92
-        fi
-        mkdir -p '${sandbox}/dist-portable/win-unpacked/resources'
-        printf 'fake.exe\n' > '${sandbox}/dist-portable/win-unpacked/HospiAgenda.exe'
-        printf 'runtime\n' > '${sandbox}/dist-portable/win-unpacked/resources/app.asar'
-        ;;
-      mac)
-        if ! printf '%s' "\$eb_argv" | grep -qw -- '--dir'; then
-          printf 'FAKE-PNPM: macOS electron-builder missing --dir (argv: %s)\n' "\$eb_argv" >&2
-          exit 92
-        fi
-        mkdir -p '${sandbox}/dist-portable/mac/Phone Directory.app/Contents/MacOS'
-        printf 'fake binary\n' > '${sandbox}/dist-portable/mac/Phone Directory.app/Contents/MacOS/Phone Directory'
-        mkdir -p '${sandbox}/dist-portable/mac-arm64/Phone Directory.app/Contents/MacOS'
-        printf 'fake binary\n' > '${sandbox}/dist-portable/mac-arm64/Phone Directory.app/Contents/MacOS/Phone Directory'
-        ;;
-      *)
-        if ! printf '%s' "\$eb_argv" | grep -qw -- '--dir'; then
-          printf 'FAKE-PNPM: Linux electron-builder missing --dir (argv: %s)\n' "\$eb_argv" >&2
-          exit 92
-        fi
-        if ! printf '%s' "\$eb_argv" | grep -qw -- '--x64'; then
-          printf 'FAKE-PNPM: Linux electron-builder missing --x64 (argv: %s)\n' "\$eb_argv" >&2
-          exit 92
-        fi
-        mkdir -p '${sandbox}/dist-portable/linux-unpacked'
-        printf 'fake binary\n' > '${sandbox}/dist-portable/linux-unpacked/phone-directory'
-        ;;
-    esac
-    exit 0
-    ;;
-  run)
-    if [[ "\${2:-}" == "test:e2e:packaged" ]]; then
-      smoke_argv="\$*"
-      if ! printf '%s' "\$smoke_argv" | grep -qw -- '--skip-build'; then
-        printf 'FAKE-PNPM: packaged smoke missing --skip-build (argv: %s)\n' "\$smoke_argv" >&2
-        exit 93
-      fi
-      if ! printf '%s' "\$smoke_argv" | grep -qw -- '--platform=${platform}'; then
-        printf 'FAKE-PNPM: packaged smoke missing expected --platform=${platform} (argv: %s)\n' "\$smoke_argv" >&2
-        exit 94
-      fi
-      printf '%s\n' "\$smoke_argv" > '${sandbox}/packaged-smoke.marker'
-    fi
-    exit 0
-    ;;
-  *)
-    # typecheck / test / run build / anything else → succeed silently.
-    exit 0
-    ;;
-esac
-STUB
-  chmod +x "$bindir/pnpm"
-  # Stub git so `git rev-parse --short HEAD` returns a deterministic value
-  # without requiring the sandbox to be a real repo.
-  cat > "$bindir/git" <<'STUB'
-#!/usr/bin/env bash
-if [[ "${1:-}" == "rev-parse" ]]; then
-  printf 'deadbee\n'
-  exit 0
-fi
-exit 0
-STUB
-  chmod +x "$bindir/git"
-}
-
-host_platform() {
-  node -p "process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'mac' : process.platform === 'linux' ? 'linux' : process.platform"
-}
-
-assert_packaged_smoke_gate() {
-  local sandbox="$1"
-  local platform="$2"
-  local label="$3"
-  local marker="$sandbox/packaged-smoke.marker"
-
-  if [[ "$(host_platform)" == "$platform" ]]; then
-    if [[ -f "$marker" ]]; then
-      pass "$label: packaged startup smoke ran for host-matching $platform artifact"
-    else
-      fail "$label: packaged startup smoke marker missing for host-matching $platform artifact"
-    fi
-  else
-    if [[ ! -f "$marker" ]]; then
-      pass "$label: packaged startup smoke skipped for cross-host $platform artifact"
-    else
-      fail "$label: packaged startup smoke unexpectedly ran for cross-host $platform artifact"
-    fi
-  fi
+# run_gate_production <bindir> [extra env vars...]
+# Prints the status line the caller would record.
+run_gate_production() {
+  local bindir="$1"; shift
+  env -u AUDIT_GATE_TEST_MODE -u AUDIT_ALLOWLIST PATH="$bindir:$PATH" REPO_ROOT="$REPO_ROOT" "$@" bash -c "
+    set -euo pipefail
+    source '$GATE_SCRIPT'
+    AUDIT_STATUS_LINE=''
+    run_audit_gate
+    printf '%s\n' \"\$AUDIT_STATUS_LINE\"
+  "
 }
 
 # --- smoke subset (AUDIT_GATE_SMOKE=1) -----------------------------------------
@@ -311,7 +166,7 @@ assert_packaged_smoke_gate() {
 #   4. allowlisted-only advisories     → PASS
 #   5. malformed / empty-object JSON   → abort (no recognisable advisory container)
 #   6. SKIP_AUDIT=1 without reason     → abort (bypass requires a reason)
-#   7. release-usb.sh WRAPPER e2e      → PASS (gate hookup + manifest write)
+#   7. production-path gate call       → PASS (real allowlist, no test sentinels)
 run_smoke_suite() {
   printf '\nAudit gate SMOKE subset\n'
   printf '=======================\n\n'
@@ -398,25 +253,21 @@ run_smoke_suite() {
   fi
   rm -rf "$s6"
 
-  # 7. release WRAPPER end-to-end → manifest records PASSED
-  # Every smoke above sources audit-gate.sh directly; this one shells through
-  # scripts/release-usb.sh inside a hermetic sandbox (stubbed pnpm / electron-
-  # builder / git) so a regression in the WRAPPER's gate hookup, manifest write,
-  # or bypass propagation cannot pass pre-commit.  If release-usb.sh stops
-  # invoking the gate or writing the manifest, this smoke fails fast (~1-2s).
-  printf '\nSmoke 7: release-usb.sh wrapper end-to-end → manifest records PASSED\n'
-  local s7_sandbox s7_bin rc7=0
-  s7_sandbox="$(build_sandbox_repo)"
-  s7_bin="$(mktemp -d "$TEST_FIXTURE_ROOT/smoke7-bin-XXXXXX")"
-  write_sandbox_bin "$s7_bin" "$s7_sandbox" "$CLEAN_JSON" 0 linux
-  env PATH="$s7_bin:$PATH" bash "$s7_sandbox/scripts/release-usb.sh" linux >/dev/null 2>&1 || rc7=$?
-  local s7_manifest="$s7_sandbox/dist-portable/usb-package/RELEASE_MANIFEST.txt"
-  if [[ $rc7 -eq 0 ]] && [[ -f "$s7_manifest" ]] && grep -q 'Dependency audit: PASSED' "$s7_manifest"; then
-    pass "smoke: release-usb.sh wrapper runs the gate and writes 'Dependency audit: PASSED' to the manifest"
+  # 7. production-path call (no test sentinels) → status line records PASSED
+  # Every smoke above injects the test-only sentinels; this one sources the gate
+  # the way a real caller does and reads the repository allowlist, so a
+  # regression in that path cannot pass pre-commit.
+  printf '\nSmoke 7: production-path gate call → status line records PASSED\n'
+  local s7 out7 rc7=0
+  s7="$(setup_fake_pnpm)"
+  write_fake_pnpm "$s7" "$CLEAN_JSON" 0
+  out7="$(run_gate_production "$s7" 2>/dev/null)" || rc7=$?
+  if [[ $rc7 -eq 0 ]] && printf '%s' "$out7" | grep -q 'Dependency audit: PASSED'; then
+    pass "smoke: production-path gate call records 'Dependency audit: PASSED'"
   else
-    fail "smoke: release-usb.sh wrapper did not produce manifest with PASSED (rc=$rc7, manifest: $(cat "$s7_manifest" 2>/dev/null || echo MISSING))"
+    fail "smoke: production-path gate call did not record PASSED (rc=$rc7, out: $out7)"
   fi
-  rm -rf "$s7_sandbox" "$s7_bin"
+  rm -rf "$s7"
 }
 
 if [[ "${AUDIT_GATE_SMOKE:-0}" == "1" ]]; then
@@ -2215,9 +2066,9 @@ rm -rf "$TMP57" "$PERMISSIVE_ALLOWLIST_DIR"
 
 # Test 67: both AUDIT_GATE_TEST_MODE=1 AND AUDIT_ALLOWLIST=/tmp/evil.json set in
 # the inherited environment — the two-var attack must still be neutralized.
-# Defense-in-depth: release-usb.sh unsets both vars before sourcing; the gate's
+# Defense-in-depth: a caller may unset both vars before sourcing; the gate's
 # path-scope guard rejects /tmp/... paths even if the sentinels somehow survive.
-# This test exercises the gate's own path-scope guard (no release-usb.sh unset
+# This test exercises the gate's own path-scope guard (no caller-side unset
 # is involved here, because we source the gate directly — but the path outside
 # scripts/ is rejected by the belt-and-suspenders check in audit-gate.sh).
 printf '\nTest 67 (Fix 1 depth): AUDIT_GATE_TEST_MODE=1 + AUDIT_ALLOWLIST=/tmp/evil.json → still FAILS on live critical\n'
@@ -2424,16 +2275,16 @@ fi
 rm -f "$EVIL_ALLOWLIST_67b4"
 rm -rf "$TMP67b4_BIN" "$SYMLINK_DIR_67b4" "$TMP67b4_PNPM"
 
-# --- Commit 1: release-usb.sh preserves the documented SKIP_AUDIT bypass ------
+# --- Commit 1: the documented SKIP_AUDIT bypass stays reachable ----------------
 #
 # Contract: the operator-initiated bypass
-#   SKIP_AUDIT=1 SKIP_AUDIT_REASON="..." pnpm run release:usb
+#   SKIP_AUDIT=1 SKIP_AUDIT_REASON="..." <release command>
 # MUST remain reachable on the real release path (see SECURITY.md, scripts/README.md,
-# docs/USB_RELEASE_HANDOFF_CHECKLIST.md).  release-usb.sh therefore clears ONLY the
+# docs/USB_RELEASE_HANDOFF_CHECKLIST.md).  A caller therefore clears ONLY the
 # test-only sentinels (AUDIT_GATE_TEST_MODE, AUDIT_ALLOWLIST) before sourcing the
 # gate — it does NOT unset SKIP_AUDIT / SKIP_AUDIT_REASON.  The bypass stays safe
 # because it is fully traceable: the gate requires a validated non-empty reason and
-# records "BYPASSED — reason: <reason>" in RELEASE_MANIFEST.txt.
+# records "BYPASSED — reason: <reason>" in the release manifest.
 
 # Test 67c: inherited SKIP_AUDIT=1 WITH a valid SKIP_AUDIT_REASON → reachable
 # bypass that records a BYPASSED status line (the documented contract).
@@ -2483,7 +2334,7 @@ fi
 rm -rf "$TMP67d"
 
 # Test 67e: the real release path STILL clears the test-only sentinels.  Simulate
-# release-usb.sh's unset (AUDIT_GATE_TEST_MODE + AUDIT_ALLOWLIST only) and confirm
+# a caller's unset (AUDIT_GATE_TEST_MODE + AUDIT_ALLOWLIST only) and confirm
 # an injected permissive allowlist is NOT honoured — a live critical still fails.
 printf '\nTest 67e (Commit1): release-path unset clears AUDIT_GATE_TEST_MODE/AUDIT_ALLOWLIST → injected allowlist ignored\n'
 TMP67e="$(setup_fake_pnpm)"
@@ -2495,7 +2346,7 @@ rc_67e=0
 stderr_67e="$(env PATH="$TMP67e:$PATH" REPO_ROOT="$REPO_ROOT" \
   AUDIT_GATE_TEST_MODE=1 \
   AUDIT_ALLOWLIST="$PERMISSIVE_DIR_67e/allowlist.json" bash -c "
-  # Mirror release-usb.sh: clear ONLY the test-only sentinels.
+  # Mirror a production caller: clear ONLY the test-only sentinels.
   unset AUDIT_GATE_TEST_MODE AUDIT_ALLOWLIST
   source '$GATE_SCRIPT'
   AUDIT_STATUS_LINE=''
@@ -3796,390 +3647,58 @@ fi
 rm -f "$MARKER88"
 rm -rf "$TMP88"
 
-# --- Commit 2: end-to-end release-usb.sh wrapper smoke tests -------------------
+# --- Production-path gate calls ------------------------------------------------
 #
-# Every test above sources scripts/lib/audit-gate.sh directly; none shell through
-# scripts/release-usb.sh.  That is why a regression in the WRAPPER (e.g. unsetting
-# SKIP_AUDIT before sourcing the gate) could slip past the suite.  These tests
-# actually invoke scripts/release-usb.sh end-to-end inside a hermetic sandbox repo
-# with fake `pnpm`, `electron-builder`, and `git` on PATH, then assert the
-# Dependency-audit line written to the produced RELEASE_MANIFEST.txt.
-#
-# The sandbox helpers (build_sandbox_repo / write_sandbox_bin) are defined ABOVE
-# the smoke subset so the pre-commit wrapper smoke (run_smoke_suite, Smoke 7) can
-# reuse the exact same hermetic stub setup as these exhaustive e2e tests.
+# These tests call the gate the way a real caller does (see run_gate_production)
+# and assert the status line the caller records.
 
-# Test 89 (Commit2 e2e, audited PASS path): clean deps → manifest PASSED
-printf '\nTest 89 (Commit2 e2e): release-usb.sh with clean deps → RELEASE_MANIFEST.txt records PASSED\n'
-SANDBOX89="$(build_sandbox_repo)"
-BIN89="$(mktemp -d "$TEST_FIXTURE_ROOT/bin89-XXXXXX")"
-write_sandbox_bin "$BIN89" "$SANDBOX89" "$CLEAN_JSON" 0 linux
+# Test 89 (production path, audited PASS): clean deps + repository allowlist → PASSED
+printf '\nTest 89 (production path): clean deps with the repository allowlist → status line records PASSED\n'
+BIN89="$(setup_fake_pnpm)"
+write_fake_pnpm "$BIN89" "$CLEAN_JSON" 0
 rc_89=0
-env PATH="$BIN89:$PATH" bash "$SANDBOX89/scripts/release-usb.sh" linux >/dev/null 2>&1 || rc_89=$?
-MANIFEST89="$SANDBOX89/dist-portable/usb-package/RELEASE_MANIFEST.txt"
+out_89="$(run_gate_production "$BIN89" 2>/dev/null)" || rc_89=$?
 if [[ $rc_89 -eq 0 ]]; then
-  pass "Commit2 e2e audited: release-usb.sh completed (exit 0)"
+  pass "Production path audited: gate completed (exit 0)"
 else
-  fail "Commit2 e2e audited: release-usb.sh exited non-zero ($rc_89)"
+  fail "Production path audited: gate exited non-zero ($rc_89)"
 fi
-if [[ -f "$MANIFEST89" ]] && grep -q 'Dependency audit: PASSED' "$MANIFEST89"; then
-  pass "Commit2 e2e audited: RELEASE_MANIFEST.txt contains 'Dependency audit: PASSED'"
+if printf '%s' "$out_89" | grep -q 'Dependency audit: PASSED'; then
+  pass "Production path audited: status line contains 'Dependency audit: PASSED'"
 else
-  fail "Commit2 e2e audited: manifest missing PASSED line (got: $(cat "$MANIFEST89" 2>/dev/null || echo MISSING))"
+  fail "Production path audited: status line missing PASSED (got: $out_89)"
 fi
-if [[ -f "$MANIFEST89" ]] && grep -q 'Dependency audit: PASSED (allowlist 0 entries)' "$MANIFEST89"; then
-  pass "Commit2 e2e audited: production allowlist is empty"
+if printf '%s' "$out_89" | grep -q 'Dependency audit: PASSED (allowlist 0 entries)'; then
+  pass "Production path audited: production allowlist is empty"
 else
-  fail "Commit2 e2e audited: manifest does not record the empty production allowlist"
+  fail "Production path audited: status line does not record the empty production allowlist (got: $out_89)"
 fi
-assert_packaged_smoke_gate "$SANDBOX89" linux "Commit2 e2e audited"
-rm -rf "$SANDBOX89" "$BIN89"
+rm -rf "$BIN89"
 
-# Test 90 (Commit2 e2e, BYPASS path): SKIP_AUDIT=1 + reason → manifest BYPASSED
-# This is the regression guard for Commit 1: if release-usb.sh ever unsets
-# SKIP_AUDIT/SKIP_AUDIT_REASON again, this test fails because the manifest would
-# record PASSED (gate ran) instead of BYPASSED.
-printf '\nTest 90 (Commit2 e2e): SKIP_AUDIT=1 + reason → RELEASE_MANIFEST.txt records BYPASSED — reason\n'
-SANDBOX90="$(build_sandbox_repo)"
-BIN90="$(mktemp -d "$TEST_FIXTURE_ROOT/bin90-XXXXXX")"
-# Audit JSON here would FAIL the gate if it ran — proving the bypass actually
-# skipped the audit rather than passing it.
-write_sandbox_bin "$BIN90" "$SANDBOX90" "$NEW_CRITICAL_JSON" 1 linux
-# Use the EXACT reason string documented in SECURITY.md / scripts/README.md
-# (contains "§") so this e2e guards the real documented bypass contract.
+# Test 90 (production path, BYPASS): SKIP_AUDIT=1 + reason → status line BYPASSED
+# The audit JSON here would FAIL the gate if it ran — proving the bypass skipped
+# the audit rather than passing it.  If a caller (or the gate) ever drops
+# SKIP_AUDIT / SKIP_AUDIT_REASON, the gate runs, rejects the critical advisory
+# and this test fails.
+printf '\nTest 90 (production path): SKIP_AUDIT=1 + reason → status line records BYPASSED — reason\n'
+BIN90="$(setup_fake_pnpm)"
+write_fake_pnpm "$BIN90" "$NEW_CRITICAL_JSON" 1
+# The EXACT reason string documented in SECURITY.md / scripts/README.md (contains
+# "§") so this guards the real documented bypass contract.
 BYPASS_REASON90="GHSA-w7jw-789q-3m8p accepted per SECURITY.md §Accepted Risks"
 rc_90=0
-env PATH="$BIN90:$PATH" SKIP_AUDIT=1 SKIP_AUDIT_REASON="$BYPASS_REASON90" \
-  bash "$SANDBOX90/scripts/release-usb.sh" linux >/dev/null 2>&1 || rc_90=$?
-MANIFEST90="$SANDBOX90/dist-portable/usb-package/RELEASE_MANIFEST.txt"
+out_90="$(run_gate_production "$BIN90" SKIP_AUDIT=1 SKIP_AUDIT_REASON="$BYPASS_REASON90" 2>/dev/null)" || rc_90=$?
 if [[ $rc_90 -eq 0 ]]; then
-  pass "Commit2 e2e bypass: release-usb.sh completed with SKIP_AUDIT=1 (exit 0)"
+  pass "Production path bypass: gate completed with SKIP_AUDIT=1 (exit 0)"
 else
-  fail "Commit2 e2e bypass: release-usb.sh exited non-zero with SKIP_AUDIT=1 ($rc_90) — bypass unreachable?"
+  fail "Production path bypass: gate exited non-zero with SKIP_AUDIT=1 ($rc_90) — bypass unreachable?"
 fi
-if [[ -f "$MANIFEST90" ]] && grep -qF "Dependency audit: BYPASSED — reason: $BYPASS_REASON90" "$MANIFEST90"; then
-  pass "Commit2 e2e bypass: RELEASE_MANIFEST.txt contains 'BYPASSED — reason: <reason>'"
+if printf '%s' "$out_90" | grep -qF "Dependency audit: BYPASSED — reason: $BYPASS_REASON90"; then
+  pass "Production path bypass: status line contains 'BYPASSED — reason: <reason>'"
 else
-  fail "Commit2 e2e bypass: manifest missing BYPASSED line (got: $(cat "$MANIFEST90" 2>/dev/null || echo MISSING))"
+  fail "Production path bypass: status line missing BYPASSED line (got: $out_90)"
 fi
-rm -rf "$SANDBOX90" "$BIN90"
-
-# --- Commit 2 (win + mac coverage): per-platform wrapper e2e -------------------
-#
-# Tests 89/90 only exercised `release-usb.sh linux`, leaving the win and mac
-# direct-executable packaging branches hidden behind a green Linux-only suite.
-# Tests 91–93 invoke
-# release-usb.sh win and mac with the same hermetic stubs, asserting both the
-# Dependency-audit manifest line AND the platform-specific executable/bundle output
-# produced in the sandboxed usb-package staging dir.
-
-# Test 91 (Commit2 e2e, win audited PASS): clean deps → manifest PASSED + direct executable
-printf '\nTest 91 (Commit2 e2e win): release-usb.sh win → manifest PASSED + HospiAgenda.exe staged\n'
-SANDBOX91="$(build_sandbox_repo)"
-BIN91="$(mktemp -d "$TEST_FIXTURE_ROOT/bin91-XXXXXX")"
-write_sandbox_bin "$BIN91" "$SANDBOX91" "$CLEAN_JSON" 0 win
-rc_91=0
-env PATH="$BIN91:$PATH" bash "$SANDBOX91/scripts/release-usb.sh" win >/dev/null 2>&1 || rc_91=$?
-PKG91="$SANDBOX91/dist-portable/usb-package"
-MANIFEST91="$PKG91/RELEASE_MANIFEST.txt"
-if [[ $rc_91 -eq 0 ]]; then
-  pass "Commit2 e2e win: release-usb.sh win completed (exit 0)"
-else
-  fail "Commit2 e2e win: release-usb.sh win exited non-zero ($rc_91)"
-fi
-if [[ -f "$MANIFEST91" ]] && grep -q 'Dependency audit: PASSED' "$MANIFEST91"; then
-  pass "Commit2 e2e win: RELEASE_MANIFEST.txt contains 'Dependency audit: PASSED'"
-else
-  fail "Commit2 e2e win: manifest missing PASSED line (got: $(cat "$MANIFEST91" 2>/dev/null || echo MISSING))"
-fi
-if [[ -f "$MANIFEST91" ]] && grep -q '^Platform: win$' "$MANIFEST91"; then
-  pass "Commit2 e2e win: manifest records Platform: win"
-else
-  fail "Commit2 e2e win: manifest missing 'Platform: win'"
-fi
-if [[ -f "$PKG91/HospiAgenda.exe" ]]; then
-  pass "Commit2 e2e win: direct HospiAgenda.exe staged into usb-package"
-else
-  fail "Commit2 e2e win: HospiAgenda.exe missing from usb-package"
-fi
-if [[ -f "$PKG91/resources/app.asar" ]]; then
-  pass "Commit2 e2e win: required Electron runtime staged beside direct executable"
-else
-  fail "Commit2 e2e win: Electron runtime missing beside direct executable"
-fi
-if [[ ! -e "$PKG91/launch.bat" ]]; then
-  pass "Commit2 e2e win: obsolete launch.bat not staged"
-else
-  fail "Commit2 e2e win: obsolete launch.bat was staged"
-fi
-assert_packaged_smoke_gate "$SANDBOX91" win "Commit2 e2e win"
-rm -rf "$SANDBOX91" "$BIN91"
-
-# Test 92 (Commit2 e2e, mac audited PASS): clean deps → manifest PASSED + direct app bundles
-printf '\nTest 92 (Commit2 e2e mac): release-usb.sh mac → manifest PASSED + mac app bundles staged\n'
-SANDBOX92="$(build_sandbox_repo)"
-BIN92="$(mktemp -d "$TEST_FIXTURE_ROOT/bin92-XXXXXX")"
-write_sandbox_bin "$BIN92" "$SANDBOX92" "$CLEAN_JSON" 0 mac
-rc_92=0
-env PATH="$BIN92:$PATH" bash "$SANDBOX92/scripts/release-usb.sh" mac >/dev/null 2>&1 || rc_92=$?
-PKG92="$SANDBOX92/dist-portable/usb-package"
-MANIFEST92="$PKG92/RELEASE_MANIFEST.txt"
-if [[ $rc_92 -eq 0 ]]; then
-  pass "Commit2 e2e mac: release-usb.sh mac completed (exit 0)"
-else
-  fail "Commit2 e2e mac: release-usb.sh mac exited non-zero ($rc_92)"
-fi
-if [[ -f "$MANIFEST92" ]] && grep -q 'Dependency audit: PASSED' "$MANIFEST92"; then
-  pass "Commit2 e2e mac: RELEASE_MANIFEST.txt contains 'Dependency audit: PASSED'"
-else
-  fail "Commit2 e2e mac: manifest missing PASSED line (got: $(cat "$MANIFEST92" 2>/dev/null || echo MISSING))"
-fi
-if [[ -d "$PKG92/mac" ]]; then
-  pass "Commit2 e2e mac: mac/ bundle (x64) staged into usb-package"
-else
-  fail "Commit2 e2e mac: mac/ bundle missing from usb-package"
-fi
-if [[ -d "$PKG92/mac-arm64" ]]; then
-  pass "Commit2 e2e mac: mac-arm64/ bundle (arm64) staged into usb-package"
-else
-  fail "Commit2 e2e mac: mac-arm64/ bundle missing from usb-package"
-fi
-if [[ ! -e "$PKG92/launch.command" ]]; then
-  pass "Commit2 e2e mac: obsolete launch.command not staged"
-else
-  fail "Commit2 e2e mac: obsolete launch.command was staged"
-fi
-assert_packaged_smoke_gate "$SANDBOX92" mac "Commit2 e2e mac"
-rm -rf "$SANDBOX92" "$BIN92"
-
-# Test 93 (Commit2 e2e, win BYPASS path): SKIP_AUDIT=1 + reason → manifest BYPASSED on the win branch
-# Cheap per-platform BYPASS variant: proves the documented operator bypass also
-# survives the win branch (audit JSON would FAIL the gate if it ran).
-printf '\nTest 93 (Commit2 e2e win bypass): SKIP_AUDIT=1 + reason → win manifest records BYPASSED — reason\n'
-SANDBOX93="$(build_sandbox_repo)"
-BIN93="$(mktemp -d "$TEST_FIXTURE_ROOT/bin93-XXXXXX")"
-write_sandbox_bin "$BIN93" "$SANDBOX93" "$NEW_CRITICAL_JSON" 1 win
-# Exact documented reason (contains "§") — guards the documented bypass contract.
-BYPASS_REASON93="GHSA-w7jw-789q-3m8p accepted per SECURITY.md §Accepted Risks"
-rc_93=0
-env PATH="$BIN93:$PATH" SKIP_AUDIT=1 SKIP_AUDIT_REASON="$BYPASS_REASON93" \
-  bash "$SANDBOX93/scripts/release-usb.sh" win >/dev/null 2>&1 || rc_93=$?
-PKG93="$SANDBOX93/dist-portable/usb-package"
-MANIFEST93="$PKG93/RELEASE_MANIFEST.txt"
-if [[ $rc_93 -eq 0 ]]; then
-  pass "Commit2 e2e win bypass: release-usb.sh win completed with SKIP_AUDIT=1 (exit 0)"
-else
-  fail "Commit2 e2e win bypass: release-usb.sh win exited non-zero with SKIP_AUDIT=1 ($rc_93)"
-fi
-if [[ -f "$MANIFEST93" ]] && grep -qF "Dependency audit: BYPASSED — reason: $BYPASS_REASON93" "$MANIFEST93"; then
-  pass "Commit2 e2e win bypass: RELEASE_MANIFEST.txt contains 'BYPASSED — reason: <reason>'"
-else
-  fail "Commit2 e2e win bypass: manifest missing BYPASSED line (got: $(cat "$MANIFEST93" 2>/dev/null || echo MISSING))"
-fi
-if [[ -f "$PKG93/HospiAgenda.exe" ]]; then
-  pass "Commit2 e2e win bypass: direct HospiAgenda.exe staged"
-else
-  fail "Commit2 e2e win bypass: HospiAgenda.exe missing from usb-package"
-fi
-rm -rf "$SANDBOX93" "$BIN93"
-
-# --- SHA-256 checksum coverage (Tests 94–97) -----------------------------------
-#
-# These tests exercise the Phase 2 checksum block in release-usb.sh:
-#   - RELEASE_MANIFEST.txt.sha256 is created and non-empty
-#   - RELEASE_MANIFEST.txt contains the "SHA-256 Artifact Checksums" section
-#   - RELEASE_MANIFEST.txt itself is NOT listed inside the .sha256 set
-#   - RELEASE_MANIFEST.txt.sha256 is NOT listed inside the .sha256 set (circularity)
-#
-# Test 94: SHA-256 checksum file is created and non-empty after a successful run
-printf '\nTest 94 (sha256): RELEASE_MANIFEST.txt.sha256 created and non-empty\n'
-SANDBOX94="$(build_sandbox_repo)"
-BIN94="$(mktemp -d "$TEST_FIXTURE_ROOT/bin94-XXXXXX")"
-write_sandbox_bin "$BIN94" "$SANDBOX94" "$CLEAN_JSON" 0 linux
-rc_94=0
-env PATH="$BIN94:$PATH" bash "$SANDBOX94/scripts/release-usb.sh" linux >/dev/null 2>&1 || rc_94=$?
-PKG94="$SANDBOX94/dist-portable/usb-package"
-SHA256FILE94="$PKG94/RELEASE_MANIFEST.txt.sha256"
-if [[ $rc_94 -eq 0 ]]; then
-  pass "Test 94: release-usb.sh linux exited 0"
-else
-  fail "Test 94: release-usb.sh linux exited non-zero ($rc_94)"
-fi
-if [[ -f "$SHA256FILE94" && -s "$SHA256FILE94" ]]; then
-  pass "Test 94: RELEASE_MANIFEST.txt.sha256 exists and is non-empty"
-else
-  fail "Test 94: RELEASE_MANIFEST.txt.sha256 missing or empty (path: $SHA256FILE94)"
-fi
-rm -rf "$SANDBOX94" "$BIN94"
-
-# Test 95: RELEASE_MANIFEST.txt contains the SHA-256 section header
-printf '\nTest 95 (sha256): RELEASE_MANIFEST.txt contains SHA-256 Artifact Checksums section\n'
-SANDBOX95="$(build_sandbox_repo)"
-BIN95="$(mktemp -d "$TEST_FIXTURE_ROOT/bin95-XXXXXX")"
-write_sandbox_bin "$BIN95" "$SANDBOX95" "$CLEAN_JSON" 0 linux
-env PATH="$BIN95:$PATH" bash "$SANDBOX95/scripts/release-usb.sh" linux >/dev/null 2>&1 || true
-PKG95="$SANDBOX95/dist-portable/usb-package"
-MANIFEST95="$PKG95/RELEASE_MANIFEST.txt"
-if [[ -f "$MANIFEST95" ]] && grep -qF -- '--- SHA-256 Artifact Checksums ---' "$MANIFEST95"; then
-  pass "Test 95: RELEASE_MANIFEST.txt contains '--- SHA-256 Artifact Checksums ---' section"
-else
-  fail "Test 95: RELEASE_MANIFEST.txt missing SHA-256 section (got: $(tail -10 "$MANIFEST95" 2>/dev/null || echo MISSING))"
-fi
-rm -rf "$SANDBOX95" "$BIN95"
-
-# Test 96: RELEASE_MANIFEST.txt itself is NOT listed in the .sha256 file
-printf '\nTest 96 (sha256): RELEASE_MANIFEST.txt is excluded from .sha256 checksum set\n'
-SANDBOX96="$(build_sandbox_repo)"
-BIN96="$(mktemp -d "$TEST_FIXTURE_ROOT/bin96-XXXXXX")"
-write_sandbox_bin "$BIN96" "$SANDBOX96" "$CLEAN_JSON" 0 linux
-env PATH="$BIN96:$PATH" bash "$SANDBOX96/scripts/release-usb.sh" linux >/dev/null 2>&1 || true
-PKG96="$SANDBOX96/dist-portable/usb-package"
-SHA256FILE96="$PKG96/RELEASE_MANIFEST.txt.sha256"
-if [[ -f "$SHA256FILE96" ]] && ! grep -qF 'RELEASE_MANIFEST.txt' "$SHA256FILE96"; then
-  pass "Test 96: RELEASE_MANIFEST.txt is excluded from .sha256 checksum entries"
-else
-  if [[ ! -f "$SHA256FILE96" ]]; then
-    fail "Test 96: .sha256 file not found (cannot verify exclusion)"
-  else
-    fail "Test 96: RELEASE_MANIFEST.txt or .sha256 appears in the .sha256 file (circularity violation)"
-  fi
-fi
-rm -rf "$SANDBOX96" "$BIN96"
-
-# Test 97: SHA-256 section is also appended inside RELEASE_MANIFEST.txt (not just .sha256 sidecar)
-printf '\nTest 97 (sha256): RELEASE_MANIFEST.txt.sha256 content echoed inside RELEASE_MANIFEST.txt\n'
-SANDBOX97="$(build_sandbox_repo)"
-BIN97="$(mktemp -d "$TEST_FIXTURE_ROOT/bin97-XXXXXX")"
-write_sandbox_bin "$BIN97" "$SANDBOX97" "$CLEAN_JSON" 0 linux
-env PATH="$BIN97:$PATH" bash "$SANDBOX97/scripts/release-usb.sh" linux >/dev/null 2>&1 || true
-PKG97="$SANDBOX97/dist-portable/usb-package"
-MANIFEST97="$PKG97/RELEASE_MANIFEST.txt"
-SHA256FILE97="$PKG97/RELEASE_MANIFEST.txt.sha256"
-# The manifest must contain at least one checksum line (hash + filename pattern)
-if [[ -f "$MANIFEST97" ]] && grep -qE '^[0-9a-f]{64}' "$MANIFEST97"; then
-  pass "Test 97: RELEASE_MANIFEST.txt contains embedded checksum line(s)"
-elif [[ -f "$MANIFEST97" ]] && grep -qE '^[0-9a-f]{40}' "$MANIFEST97"; then
-  # shasum -a 256 on some systems uses 40-char SHA-1 style layout — accept both
-  pass "Test 97: RELEASE_MANIFEST.txt contains embedded checksum line(s) (sha1sum format)"
-else
-  fail "Test 97: RELEASE_MANIFEST.txt has no embedded checksum lines after SHA-256 section (manifest tail: $(tail -5 "$MANIFEST97" 2>/dev/null || echo MISSING))"
-fi
-rm -rf "$SANDBOX97" "$BIN97"
-
-# --- Initialized portable-data coverage (Tests 98-102) ------------------------
-
-# Test 98: an explicit managed data directory stages only supported files,
-# records the initialized state without leaking the source path, and includes
-# the staged data in the checksum set.
-printf '\nTest 98 (initialized data): --data-dir stages managed files and records them safely\n'
-SANDBOX98="$(build_sandbox_repo)"
-BIN98="$(mktemp -d "$TEST_FIXTURE_ROOT/bin98-XXXXXX")"
-DATA98="$(mktemp -d "$TEST_FIXTURE_ROOT/data98-XXXXXX")"
-write_sandbox_bin "$BIN98" "$SANDBOX98" "$CLEAN_JSON" 0 win
-printf '{"version":"1.0.0","records":[]}\n' > "$DATA98/contacts.json"
-printf '{"version":"1.0.0","records":[],"importedRecords":[]}\n' > "$DATA98/beepers.json"
-printf '{"editorName":"","dataFilePath":"/managed/contacts.json","backupDirectoryPath":"/managed/backups","managedPaths":{"dataFilePath":true,"backupDirectoryPath":true},"ui":{"showInactiveByDefault":false}}\n' > "$DATA98/settings.json"
-printf 'must not be packaged\n' > "$DATA98/crash-log.jsonl"
-rc_98=0
-env PATH="$BIN98:$PATH" bash "$SANDBOX98/scripts/release-usb.sh" win --data-dir "$DATA98" >/dev/null 2>&1 || rc_98=$?
-PKG98="$SANDBOX98/dist-portable/usb-package"
-MANIFEST98="$PKG98/RELEASE_MANIFEST.txt"
-SHA256FILE98="$PKG98/RELEASE_MANIFEST.txt.sha256"
-if [[ $rc_98 -eq 0 ]]; then
-  pass "Test 98: initialized release completed"
-else
-  fail "Test 98: initialized release exited non-zero ($rc_98)"
-fi
-if [[ -f "$PKG98/portable-data/data/contacts.json" && -f "$PKG98/portable-data/data/beepers.json" && -f "$PKG98/portable-data/data/settings.json" ]]; then
-  pass "Test 98: contacts, beepers, and settings staged"
-else
-  fail "Test 98: one or more managed data files missing"
-fi
-if [[ ! -e "$PKG98/portable-data/data/crash-log.jsonl" ]]; then
-  pass "Test 98: unsupported source files excluded"
-else
-  fail "Test 98: unsupported crash log was packaged"
-fi
-if [[ -f "$MANIFEST98" ]] && grep -qF 'Initial data: INCLUDED (contacts.json, beepers.json, settings.json)' "$MANIFEST98" && ! grep -qF "$DATA98" "$MANIFEST98"; then
-  pass "Test 98: manifest records data file names without source path"
-else
-  fail "Test 98: manifest data status missing or leaks source path"
-fi
-if [[ -f "$SHA256FILE98" ]] && grep -qF 'portable-data/data/beepers.json' "$SHA256FILE98"; then
-  pass "Test 98: staged beepers included in checksum manifest"
-else
-  fail "Test 98: beepers missing from checksum manifest"
-fi
-rm -rf "$SANDBOX98" "$BIN98" "$DATA98"
-
-# Test 99: default releases remain blank and state that explicitly, preventing
-# accidental packaging of the developer profile.
-printf '\nTest 99 (blank data): release without --data-dir stays empty\n'
-SANDBOX99="$(build_sandbox_repo)"
-BIN99="$(mktemp -d "$TEST_FIXTURE_ROOT/bin99-XXXXXX")"
-write_sandbox_bin "$BIN99" "$SANDBOX99" "$CLEAN_JSON" 0 win
-env PATH="$BIN99:$PATH" bash "$SANDBOX99/scripts/release-usb.sh" win >/dev/null 2>&1 || true
-PKG99="$SANDBOX99/dist-portable/usb-package"
-MANIFEST99="$PKG99/RELEASE_MANIFEST.txt"
-if [[ ! -e "$PKG99/portable-data" ]] && [[ -f "$MANIFEST99" ]] && grep -qF 'Initial data: EMPTY (created on first launch)' "$MANIFEST99"; then
-  pass "Test 99: default release contains no data and manifest says EMPTY"
-else
-  fail "Test 99: default release data state is not safely empty"
-fi
-rm -rf "$SANDBOX99" "$BIN99"
-
-# Test 100: contacts and beepers are an atomic initialized dataset contract;
-# omitting either file aborts instead of producing a partially initialized USB.
-printf '\nTest 100 (incomplete data): --data-dir without beepers.json aborts\n'
-SANDBOX100="$(build_sandbox_repo)"
-BIN100="$(mktemp -d "$TEST_FIXTURE_ROOT/bin100-XXXXXX")"
-DATA100="$(mktemp -d "$TEST_FIXTURE_ROOT/data100-XXXXXX")"
-write_sandbox_bin "$BIN100" "$SANDBOX100" "$CLEAN_JSON" 0 win
-printf '{"version":"1.0.0","records":[]}\n' > "$DATA100/contacts.json"
-rc_100=0
-env PATH="$BIN100:$PATH" bash "$SANDBOX100/scripts/release-usb.sh" win --data-dir "$DATA100" >/dev/null 2>&1 || rc_100=$?
-if [[ $rc_100 -ne 0 ]]; then
-  pass "Test 100: incomplete initialized dataset rejected"
-else
-  fail "Test 100: incomplete initialized dataset unexpectedly accepted"
-fi
-rm -rf "$SANDBOX100" "$BIN100" "$DATA100"
-
-# Test 101: malformed JSON aborts before a release can be handed off.
-printf '\nTest 101 (invalid data): malformed managed JSON aborts\n'
-SANDBOX101="$(build_sandbox_repo)"
-BIN101="$(mktemp -d "$TEST_FIXTURE_ROOT/bin101-XXXXXX")"
-DATA101="$(mktemp -d "$TEST_FIXTURE_ROOT/data101-XXXXXX")"
-write_sandbox_bin "$BIN101" "$SANDBOX101" "$CLEAN_JSON" 0 win
-printf '{not-json}\n' > "$DATA101/contacts.json"
-printf '{"version":"1.0.0","records":[],"importedRecords":[]}\n' > "$DATA101/beepers.json"
-rc_101=0
-env PATH="$BIN101:$PATH" bash "$SANDBOX101/scripts/release-usb.sh" win --data-dir "$DATA101" >/dev/null 2>&1 || rc_101=$?
-if [[ $rc_101 -ne 0 ]]; then
-  pass "Test 101: malformed initialized dataset rejected"
-else
-  fail "Test 101: malformed initialized dataset unexpectedly accepted"
-fi
-rm -rf "$SANDBOX101" "$BIN101" "$DATA101"
-
-# Test 102: settings with machine-specific paths must never cross into a
-# portable release. Both managed-path flags are required when settings exists.
-printf '\nTest 102 (unsafe settings): machine-specific settings paths abort\n'
-SANDBOX102="$(build_sandbox_repo)"
-BIN102="$(mktemp -d "$TEST_FIXTURE_ROOT/bin102-XXXXXX")"
-DATA102="$(mktemp -d "$TEST_FIXTURE_ROOT/data102-XXXXXX")"
-write_sandbox_bin "$BIN102" "$SANDBOX102" "$CLEAN_JSON" 0 win
-printf '{"version":"1.0.0","records":[]}\n' > "$DATA102/contacts.json"
-printf '{"version":"1.0.0","records":[],"importedRecords":[]}\n' > "$DATA102/beepers.json"
-printf '{"editorName":"","dataFilePath":"/Users/operator/contacts.json","backupDirectoryPath":"/Users/operator/backups","managedPaths":{"dataFilePath":false,"backupDirectoryPath":false},"ui":{"showInactiveByDefault":false}}\n' > "$DATA102/settings.json"
-rc_102=0
-env PATH="$BIN102:$PATH" bash "$SANDBOX102/scripts/release-usb.sh" win --data-dir "$DATA102" >/dev/null 2>&1 || rc_102=$?
-if [[ $rc_102 -ne 0 ]]; then
-  pass "Test 102: machine-specific settings rejected"
-else
-  fail "Test 102: machine-specific settings unexpectedly accepted"
-fi
-rm -rf "$SANDBOX102" "$BIN102" "$DATA102"
+rm -rf "$BIN90"
 
 # --- summary -------------------------------------------------------------------
 

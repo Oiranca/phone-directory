@@ -938,8 +938,8 @@ describe("RecordFormPage", () => {
       window.dispatchEvent(event);
 
       // Dirty form: preventDefault() must be called and returnValue set to a
-      // string, which together trigger the native confirm dialog in real
-      // browsers/Electron on window close, reload, or unload.
+      // string, which together trigger the native confirm dialog in the
+      // webview on window close, reload, or unload.
       expect(event.defaultPrevented).toBe(true);
       expect(returnValueSetter).toHaveBeenCalledWith("");
     });

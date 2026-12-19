@@ -5,7 +5,6 @@ export default tseslint.config(
   {
     ignores: [
       "dist/**",
-      "dist-electron/**",
       "dist-portable/**",
       ".claude/**",
       "node_modules/**",

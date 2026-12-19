@@ -473,9 +473,7 @@ describe("BeepersPage", () => {
       addBeeper: vi
         .fn()
         .mockRejectedValue(
-          new Error(
-            "Error invoking remote method 'beepers:add': Error: El número de busca ya existe."
-          )
+          new Error("El número de busca ya existe.")
         )
     });
     renderPage("/beeper/new");
@@ -492,8 +490,6 @@ describe("BeepersPage", () => {
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("El número de busca ya existe.");
     });
-    // The raw Electron IPC boilerplate must never reach the user
-    expect(screen.queryByText(/Error invoking remote method/)).not.toBeInTheDocument();
   });
 
   it("opens edit form pre-populated with record data", async () => {

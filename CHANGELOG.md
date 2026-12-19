@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.16.0] - 2026-12-19
+
+### Removed
+
+- Remove Electron completely: the main and preload processes, electron-builder packaging and its USB script, the headless Electron end-to-end suite and its visual baseline, the Electron-only dependencies (`electron`, `electron-builder`, `agent-browser`, `concurrently`, `wait-on`, `follow-redirects`, `joi`, `papaparse`, `xlsx`) and the overrides that only served them. Tauri is the only runtime.
+
+### Changed
+
+- Point the Tauri before-build command at the existing renderer build script and test that every script it calls exists.
+- Rewrite the dependency audit gate tests to exercise the gate directly instead of through the Electron USB script.
+- Describe Tauri as the only runtime in the README, SECURITY.md, docs and project instructions.
+
 ## [0.15.0] - 2026-12-19
 
 ### Changed

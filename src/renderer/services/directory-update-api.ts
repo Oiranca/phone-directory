@@ -21,7 +21,6 @@ export type DirectoryUpdateResult = Extract<JsonFileImportResult, { kind: "conta
   recordFailed?: true;
 };
 
-// Tauri-only: directory updates have no Electron counterpart.
 export const checkDirectoryUpdate = (): Promise<DirectoryUpdateCheck> =>
   invoke<DirectoryUpdateCheck>("check_directory_update");
 
