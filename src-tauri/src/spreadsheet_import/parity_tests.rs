@@ -70,8 +70,9 @@ fn ods_and_xls_variants_match_the_electron_output() {
 #[test]
 fn typed_cell_workbooks_match_the_electron_output() {
     // An XLS sheet declares its own range and SheetJS kept the blank columns
-    // inside it; the XLS reader used here reports valued cells only, so a
-    // sheet that opens with a blank column starts one column later.
+    // inside it; the XLS reader used here reports valued cells only and hides
+    // the declared range, so a sheet that opens with a blank column would shift
+    // left. It is refused instead (`an_xls_sheet_whose_first_used_column...`).
     assert_directory_matches("cells", 24, &["offset-range.xls"]);
 }
 
@@ -101,9 +102,10 @@ const PREVIEW_FIELDS: [&str; 17] = [
     "incomingBeeperRecordCount",
 ];
 
-/// Records and preview built from a workbook, without the audit stamps.
-fn tauri_preview(source_name: &str, bytes: &[u8]) -> Value {
-    let parsed = super::parse_spreadsheet(bytes, source_name, PREVIEW_EDITOR).expect("fixture imports");
+/// Records and preview built from a workbook, without the audit stamps; the
+/// refusal when the workbook is not imported.
+fn tauri_preview(source_name: &str, bytes: &[u8]) -> Result<Value, String> {
+    let parsed = super::parse_spreadsheet(bytes, source_name, PREVIEW_EDITOR)?;
     let records: Vec<Value> = parsed
         .records
         .into_iter()
@@ -114,7 +116,7 @@ fn tauri_preview(source_name: &str, bytes: &[u8]) -> Value {
         .collect();
     let preview: serde_json::Map<String, Value> = PREVIEW_FIELDS.iter().map(|field| ((*field).to_owned(), parsed.preview[*field].clone())).collect();
 
-    json!({ "records": records, "preview": preview })
+    Ok(json!({ "records": records, "preview": preview }))
 }
 
 /// Fixtures of `directory` whose records or preview differ from Electron's.
@@ -134,7 +136,7 @@ fn mismatched_previews(directory: &str) -> (usize, Vec<String>) {
             let golden: Value = serde_json::from_slice(&fs::read(format!("{workbook}.golden.json")).expect("golden file exists")).expect("golden file is JSON");
             let source_name = golden["sourceName"].as_str().expect("golden names its source file");
 
-            tauri_preview(source_name, &fs::read(workbook).expect("fixture is readable")) != expected
+            tauri_preview(source_name, &fs::read(workbook).expect("fixture is readable")) != Ok(expected)
         })
         .map(|workbook| PathBuf::from(workbook).file_name().expect("fixture has a name").to_string_lossy().into_owned())
         .collect();

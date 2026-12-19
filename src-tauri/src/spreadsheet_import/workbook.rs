@@ -21,6 +21,8 @@ const CFB_SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 const XLSX_WORKBOOK_ENTRY: &str = "xl/workbook.xml";
 const ODS_CONTENT_ENTRY: &str = "content.xml";
 const ODS_STYLES_ENTRY: &str = "styles.xml";
+const XLS_STARTS_AFTER_FIRST_COLUMN: &str =
+    "No se pudo leer la hoja de cálculo seleccionada. Una hoja XLS empieza en una columna distinta de la A y no se puede importar con seguridad. Guarda el archivo como XLSX u ODS.";
 
 /// Name and rows of one sheet, before it is given a slug.
 pub type NamedRows = (String, Vec<Vec<String>>);
@@ -130,6 +132,14 @@ fn read_xls_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRow
     for name in names {
         let range = workbook.worksheet_range(&name).map_err(read_error)?;
         let (top, left) = range.start().unwrap_or_default();
+
+        // calamine does not expose the range a sheet declares. A sheet whose
+        // first columns are blank may declare them (Electron kept them), so a
+        // sheet that starts after column A cannot be told from a shifted one.
+        if left > 0 {
+            return Err(XLS_STARTS_AFTER_FIRST_COLUMN.to_owned());
+        }
+
         let mut cells = Vec::new();
 
         for (row, column, value) in range.used_cells() {
@@ -240,6 +250,16 @@ mod tests {
         let workbook = fs::read(path).expect("fixture exists");
 
         assert_eq!(read_xls_sheets(&workbook, &mut expired_budget()).map(|_| ()), Err(timed_out()));
+    }
+
+    #[test]
+    fn an_xls_sheet_whose_first_used_column_is_not_the_first_is_refused() {
+        // The sheet declares a range this reader cannot see: Electron kept the
+        // blank columns inside it, so the cells here may have shifted left.
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/spreadsheet-parity/cells/offset-range.xls");
+        let workbook = fs::read(path).expect("fixture exists");
+
+        assert_eq!(read_xls_sheets(&workbook, &mut CellBudget::default()).map(|_| ()), Err(XLS_STARTS_AFTER_FIRST_COLUMN.to_owned()));
     }
 
     #[test]
