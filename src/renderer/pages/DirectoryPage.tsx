@@ -423,6 +423,7 @@ export const DirectoryPage = () => {
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Buscar contacto o servicio"
                 type="search"
+                aria-label={`Buscar en ${directoryTitle}`}
                 title={`Buscar en ${directoryTitle} — pulsa / para enfocar`}
                 className="h-12 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 text-sm outline-hidden ring-scs-blue transition focus-visible:border-scs-blue focus-visible:bg-white focus-visible:ring-2"
               />

@@ -228,6 +228,12 @@ describe("BeepersPage", () => {
     await waitFor(() => expect(search).toHaveFocus());
   });
 
+  it("names the search field after the Buscas view", async () => {
+    renderPage();
+
+    expect(await screen.findByRole("searchbox", { name: "Buscar en Buscas" })).toBeInTheDocument();
+  });
+
   it("does not move focus to a search field on the create route, which has none", async () => {
     renderPage("/beeper/new");
 

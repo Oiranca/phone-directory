@@ -113,6 +113,20 @@ describe("DirectoryPage", () => {
       await waitFor(() => expect(screen.getByLabelText("Buscar")).toHaveFocus());
     });
 
+    it("names the search field after the view it searches", async () => {
+      window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue(bootstrapData());
+      renderPageAt("/centers/hsrg");
+
+      expect(await screen.findByRole("searchbox", { name: "Buscar en Hospital San Roque de Guía" })).toBeInTheDocument();
+    });
+
+    it("names the Agenda search field after Agenda", async () => {
+      window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue(bootstrapData());
+      renderPageAt("/");
+
+      expect(await screen.findByRole("searchbox", { name: "Buscar en Agenda" })).toBeInTheDocument();
+    });
+
     it("focuses the search field again when switching to another center", async () => {
       window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue(bootstrapData());
       render(

@@ -4,7 +4,7 @@ The app supports a small global shortcut set for fixed-workstation use.
 
 | Shortcut | Action |
 | --- | --- |
-| `/` | Focus the search field of the current view; on a view without one, go to Agenda (its search is focused on open) |
+| `/` | Focus the search field of the current view; does nothing on a view without one |
 | `Ctrl+K` / `Cmd+K` | Same as `/`, and also works while another text field has focus |
 | `Ctrl+N` / `Cmd+N` | Open the new record form |
 | `Ctrl+S` / `Cmd+S` | Save the active record form |
@@ -14,7 +14,7 @@ The app supports a small global shortcut set for fixed-workstation use.
 | `Alt+3` | Go to Settings |
 | `Alt+4` | Go to Buscas |
 
-Shortcuts that use plain printable keys are ignored while focus is inside text inputs, textareas, selects, or editable content so native typing and editing behavior is preserved. The search shortcuts are also ignored while a modal dialog is open or an input method is composing text, and they never leave a page with an open form. They match `event.key`, so they follow the active keyboard layout.
+Shortcuts that use plain printable keys are ignored while focus is inside text inputs, textareas, selects, or editable content so native typing and editing behavior is preserved. The search shortcuts are also ignored while a modal dialog is open or an input method is composing text, and they never navigate, so unsaved work is never lost. They match `event.key`, so they follow the active keyboard layout.
 
 The search field of Agenda, the centre views and Buscas is focused automatically when the view opens.
 

@@ -237,61 +237,23 @@ describe("AppShell — default mode", () => {
     expect(screen.getByLabelText("Buscar contactos")).toHaveFocus();
   });
 
-  it("goes to Agenda when the current page has no search", () => {
+  it.each([
+    ["slash", { key: "/" }],
+    ["Ctrl+K", { key: "k", ctrlKey: true }]
+  ])("does nothing on a page without a search when %s is pressed, so no unsaved work is lost", (_label, init) => {
     render(
       <MemoryRouter initialEntries={["/settings"]} future={future}>
         <AppShell>
           <LocationProbe />
+          <button type="button">Guardar</button>
         </AppShell>
       </MemoryRouter>
     );
 
-    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-
-    expect(screen.getByTestId("location")).toHaveTextContent(/^\/$/);
-  });
-
-  it("goes to Agenda with slash when the current page has no search", () => {
-    render(
-      <MemoryRouter initialEntries={["/settings"]} future={future}>
-        <AppShell>
-          <LocationProbe />
-        </AppShell>
-      </MemoryRouter>
-    );
-
-    fireEvent.keyDown(window, { key: "/" });
-
-    expect(screen.getByTestId("location")).toHaveTextContent(/^\/$/);
-  });
-
-  it("does not leave a page with an open form when it has no search", () => {
-    render(
-      <MemoryRouter initialEntries={["/contacts/new"]} future={future}>
-        <AppShell>
-          <LocationProbe />
-          <button type="button" data-keyboard-cancel>Cancelar</button>
-        </AppShell>
-      </MemoryRouter>
-    );
-
-    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-
-    expect(screen.getByTestId("location")).toHaveTextContent("/contacts/new");
-  });
-
-  it("does not leave the page while navigation is disabled", () => {
-    render(
-      <MemoryRouter initialEntries={["/settings"]} future={future}>
-        <AppShell navigationDisabled>
-          <LocationProbe />
-        </AppShell>
-      </MemoryRouter>
-    );
-
-    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const notPrevented = fireEvent.keyDown(window, init);
 
     expect(screen.getByTestId("location")).toHaveTextContent("/settings");
+    expect(notPrevented).toBe(true);
   });
 
   it.each([

@@ -176,23 +176,17 @@ export const AppShell = ({ children, isRecoveryMode = false, navigationDisabled 
       const isSlashSearch = event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey && !isTextEntryElement(event.target);
       const isModifierSearch = isModifierShortcut && !event.altKey && key === "k";
       if ((isSlashSearch || isModifierSearch) && !event.isComposing && !document.querySelector("dialog[open]")) {
-        event.preventDefault();
         // Focus the search input of the CURRENT page (T9): use data-page-search attribute first,
-        // then fall back to known page-specific IDs.
+        // then fall back to known page-specific IDs. A page without a search ignores the
+        // shortcut: navigating away could discard unsaved work (dirty settings, a staged import).
         const searchInput =
           (document.querySelector<HTMLInputElement>("[data-page-search]")) ??
           (document.getElementById("directory-search") as HTMLInputElement | null) ??
           (document.getElementById("beeper-search") as HTMLInputElement | null);
         if (searchInput) {
+          event.preventDefault();
           searchInput.focus();
-          return;
         }
-        // This page has no search: go to Agenda, whose search autofocuses on open.
-        // Same guard as Ctrl/Cmd+N so an open form's unsaved work is not discarded.
-        if (navigationDisabled || document.querySelector("[data-keyboard-cancel]")) {
-          return;
-        }
-        navigate("/");
         return;
       }
 
