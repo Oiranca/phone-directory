@@ -7,7 +7,6 @@ import { LoadingStatus } from "../components/feedback/LoadingStatus";
 import { StatePanel } from "../components/feedback/StatePanel";
 import { StatusBanner } from "../components/feedback/StatusBanner";
 import { useToast } from "../components/feedback/ToastRegion";
-import { SEARCH_ARIA_KEYSHORTCUTS, SearchShortcutHint } from "../components/inputs/SearchShortcutHint";
 import { SelectField } from "../components/inputs/SelectField";
 import { useBackdropClose } from "../hooks/useBackdropClose";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
@@ -593,21 +592,17 @@ export const BeepersPage = () => {
               <label htmlFor="beeper-search" className="sr-only">
                 Buscar buscas
               </label>
-              <div className="relative">
-                <input
-                  ref={searchRef}
-                  id="beeper-search"
-                  data-page-search
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Número, titular, departamento o rol…"
-                  type="search"
-                  aria-keyshortcuts={SEARCH_ARIA_KEYSHORTCUTS}
-                  title="Buscar buscas — pulsa / para enfocar"
-                  className="w-full rounded-2xl border border-slate-200 bg-slate-50 py-3 pl-4 pr-32 text-sm outline-hidden ring-scs-blue transition focus-visible:border-scs-blue focus-visible:bg-white focus-visible:ring-2"
-                />
-                {!query && <SearchShortcutHint />}
-              </div>
+              <input
+                ref={searchRef}
+                id="beeper-search"
+                data-page-search
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Número, titular, departamento o rol…"
+                type="search"
+                title="Buscar buscas — pulsa / para enfocar"
+                className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-hidden ring-scs-blue transition focus-visible:border-scs-blue focus-visible:bg-white focus-visible:ring-2"
+              />
             </div>
           </div>
           <div>

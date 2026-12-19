@@ -9,7 +9,6 @@ import { LoadingStatus } from "../components/feedback/LoadingStatus";
 import { StatePanel } from "../components/feedback/StatePanel";
 import { normalizeDisplayName } from "../../shared/utils/matching";
 import { formatLocationFloor, formatLocationRoom } from "../../shared/utils/contacts";
-import { SEARCH_ARIA_KEYSHORTCUTS, SearchShortcutHint } from "../components/inputs/SearchShortcutHint";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { useRovingTabIndex } from "../hooks/useRovingTabIndex";
 import { DirectoryHighlightCard } from "../components/directory/DirectoryHighlightCard";
@@ -416,21 +415,17 @@ export const DirectoryPage = () => {
               <label htmlFor="directory-search" className="mb-2 block text-sm font-semibold text-slate-700">
                 Buscar
               </label>
-              <div className="relative">
-                <input
-                  ref={searchRef}
-                  id="directory-search"
-                  data-page-search
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Buscar contacto o servicio"
-                  type="search"
-                  aria-keyshortcuts={SEARCH_ARIA_KEYSHORTCUTS}
-                  title={`Buscar en ${directoryTitle} — pulsa / para enfocar`}
-                  className="h-12 w-full rounded-2xl border border-slate-200 bg-slate-50 pl-4 pr-32 text-sm outline-hidden ring-scs-blue transition focus-visible:border-scs-blue focus-visible:bg-white focus-visible:ring-2"
-                />
-                {!query && <SearchShortcutHint />}
-              </div>
+              <input
+                ref={searchRef}
+                id="directory-search"
+                data-page-search
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Buscar contacto o servicio"
+                type="search"
+                title={`Buscar en ${directoryTitle} — pulsa / para enfocar`}
+                className="h-12 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 text-sm outline-hidden ring-scs-blue transition focus-visible:border-scs-blue focus-visible:bg-white focus-visible:ring-2"
+              />
             </div>
           {(centerDestination.id === "health-centers" || centerDestination.id === "local-clinics") && (
               <div className="md:w-72">
