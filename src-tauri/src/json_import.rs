@@ -460,6 +460,20 @@ fn apply_beepers(paths: &ManagedPaths, dataset: &Value) -> Result<Value, String>
 }
 
 fn apply_combined(paths: &ManagedPaths, envelope: &Value, file_name: &str, audit_log: &Mutex<AuditLog>) -> Result<Value, String> {
+    apply_combined_with(paths, envelope, file_name, audit_log, |dataset| beepers::write_dataset(paths, dataset))
+}
+
+/// `write_beepers` is a seam so tests can make the rollback write fail.
+fn apply_combined_with<W>(
+    paths: &ManagedPaths,
+    envelope: &Value,
+    file_name: &str,
+    audit_log: &Mutex<AuditLog>,
+    mut write_beepers: W,
+) -> Result<Value, String>
+where
+    W: FnMut(&Value) -> Result<(), String>,
+{
     let beepers_dataset = beepers::validated_dataset(&envelope["beepers"]).map_err(|_| INVALID_STRUCTURE.to_owned())?;
     beepers_over_limit(&beepers_dataset)?;
     let contacts = deduplicate_phone_methods(&envelope["contacts"]);
@@ -468,9 +482,9 @@ fn apply_combined(paths: &ManagedPaths, envelope: &Value, file_name: &str, audit
 
     back_up_beepers(paths, &current_beepers)?;
     backups::create_backup(paths).map_err(|error| error.to_string())?;
-    beepers::write_dataset(paths, &beepers_dataset)?;
+    write_beepers(&beepers_dataset)?;
     if let Err(import_error) = crate::write_configured_contacts(paths, &contacts) {
-        return Err(match beepers::write_dataset(paths, &current_beepers) {
+        return Err(match write_beepers(&current_beepers) {
             Ok(()) => import_error,
             Err(rollback_error) => format!(
                 "No se pudo importar el archivo combinado ni restaurar los buscas anteriores. Importación: {import_error}. Restauración: {rollback_error}."
@@ -513,7 +527,7 @@ mod tests {
     use super::*;
     use crate::{
         audit_log::AuditLog,
-        contacts_settings::{default_contacts, default_settings, read_settings, write_contacts, write_settings},
+        contacts_settings::{default_contacts, default_settings, read_settings, write_contacts, write_settings, MAX_DATASET_RECORDS},
         data_paths::managed_paths,
     };
 
@@ -562,6 +576,20 @@ mod tests {
             fs::read_dir(&self.paths.backup_directory).unwrap().filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().starts_with(prefix)).count()
         }
 
+        fn backup_contents(&self, prefix: &str) -> Vec<Vec<u8>> {
+            let mut files = fs::read_dir(&self.paths.backup_directory)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with(prefix))
+                .collect::<Vec<_>>();
+            files.sort();
+            files.into_iter().map(|path| fs::read(path).unwrap()).collect()
+        }
+
+        fn audit_entries(&self) -> Vec<Value> {
+            self.audit_log.lock().unwrap().read_entries(&self.paths).unwrap()
+        }
+
         fn stored_contacts(&self) -> Value {
             serde_json::from_slice(&fs::read(&self.paths.contacts_file_path).unwrap()).unwrap()
         }
@@ -579,6 +607,13 @@ mod tests {
         contacts
     }
 
+    fn combined_envelope() -> Value {
+        json!({
+            "format": "hospiagenda-data", "version": "1.0.0", "exportedAt": "2026-01-01T00:00:00.000Z",
+            "contacts": contacts_with_one_record(), "beepers": beepers_dataset()
+        })
+    }
+
     fn beepers_dataset() -> Value {
         json!({
             "version": "1.0.0",
@@ -591,10 +626,7 @@ mod tests {
 
     fn imessage_export() -> Value {
         json!({ "datos": {
-            "usuarios": [
-                { "id": "user-1", "displayId": "7001", "department": "Rayos", "firstName": "Ana", "surName": "Díaz", "position": "Técnica", "textEnabled": true, "extra": "kept" },
-                { "id": "user-2", "displayId": "7002", "department": "UCI", "firstName": "Inactiva", "textEnabled": false }
-            ],
+            "usuarios": [{ "id": "user-1", "displayId": "7001", "department": "Rayos", "firstName": "Ana", "textEnabled": true }],
             "equipos": [{ "id": "team-1", "displayId": "9001", "name": "Equipo UCI" }],
             "teamMemberships": [{ "teamId": "team-1", "userId": "user-1" }]
         }})
@@ -659,19 +691,23 @@ mod tests {
     }
 
     #[test]
-    fn an_invalid_file_never_becomes_pending_and_leaves_data_unchanged() {
+    fn an_invalid_file_leaves_data_unchanged_and_keeps_the_earlier_pending_preview() {
         let workspace = workspace();
         let before = fs::read(&workspace.paths.contacts_file_path).unwrap();
-        let source = workspace.source("bad.json", &json!({ "records": "nope" }));
+        let valid = workspace.source("agenda.json", &contacts_with_one_record());
+        let invalid = workspace.source("bad.json", &json!({ "records": "nope" }));
+        let token = token(&workspace.preview(&valid).unwrap());
 
-        assert_eq!(workspace.preview(&source).unwrap_err(), INVALID_STRUCTURE);
-        assert_eq!(workspace.confirm("anything").unwrap_err(), STALE_IMPORT);
+        assert_eq!(workspace.preview(&invalid).unwrap_err(), INVALID_STRUCTURE);
+
         assert_eq!(fs::read(&workspace.paths.contacts_file_path).unwrap(), before);
+        assert_eq!(workspace.confirm(&token).unwrap()["kind"], "contacts-import");
     }
 
     #[test]
     fn confirming_contacts_replaces_the_dataset_after_a_backup_and_records_the_import() {
         let workspace = workspace();
+        let before = fs::read(&workspace.paths.contacts_file_path).unwrap();
         let source = workspace.source("agenda.json", &contacts_with_one_record());
         let token = token(&workspace.preview(&source).unwrap());
 
@@ -679,13 +715,17 @@ mod tests {
 
         assert_eq!(result["kind"], "contacts-import");
         assert_eq!(result["result"]["recordCount"], 1);
+        assert_eq!(result["result"]["contacts"], workspace.stored_contacts());
         assert_eq!(workspace.stored_contacts()["records"].as_array().unwrap().len(), 1);
-        assert_eq!(workspace.backups_with_prefix("contacts-"), 1);
-        assert!(read_settings(&workspace.paths.settings_file_path).unwrap().get("lastImportedAt").is_some());
-        assert!(result["result"]["settings"].get("lastImportedAt").is_some());
-        let entries = workspace.audit_log.lock().unwrap().read_entries(&workspace.paths).unwrap();
+        assert_eq!(workspace.backup_contents("contacts-"), vec![before]);
+        let watermark = read_settings(&workspace.paths.settings_file_path).unwrap()["lastImportedAt"].clone();
+        assert!(watermark.is_string());
+        assert_eq!(result["result"]["settings"]["lastImportedAt"], watermark);
+        let entries = workspace.audit_entries();
         assert_eq!(entries.last().unwrap()["action"], "dataset-replace");
         assert_eq!(entries.last().unwrap()["importSource"], "agenda.json");
+        assert_eq!(entries.last().unwrap()["recordsAffected"], 1);
+        assert_eq!(entries.last().unwrap()["timestamp"], watermark);
     }
 
     #[test]
@@ -785,17 +825,22 @@ mod tests {
     #[test]
     fn confirming_beepers_replaces_them_after_backing_up_the_current_ones() {
         let workspace = workspace();
-        beepers::write_dataset(&workspace.paths, &json!({ "version": "1.0.0", "records": [], "importedRecords": [], "teams": [], "teamMemberships": [] })).unwrap();
+        let seeded = json!({ "version": "1.0.0", "records": [{ "id": "bsc_0000000b", "deviceNumber": "9999", "assignedTo": "Luis", "department": "RX", "role": "JEFE", "shift": "tarde" }], "importedRecords": [], "teams": [], "teamMemberships": [] });
+        beepers::write_dataset(&workspace.paths, &seeded).unwrap();
+        let before = beepers::read_dataset(&workspace.paths).unwrap();
         let source = workspace.source("buscas.json", &beepers_dataset());
         let preview = workspace.preview(&source).unwrap();
         assert_eq!(preview["preview"]["detectedType"], "beepers");
-        assert_eq!(preview["preview"]["currentBeeperRecordCount"], 0);
+        assert_eq!(preview["preview"]["currentBeeperRecordCount"], 1);
 
         let result = workspace.confirm(&token(&preview)).unwrap();
 
         assert_eq!(result, json!({ "kind": "beepers-import", "recordCount": 1, "importedRecordCount": 0 }));
-        assert_eq!(beepers::read_dataset(&workspace.paths).unwrap()["records"].as_array().unwrap().len(), 1);
-        assert_eq!(workspace.backups_with_prefix(BEEPERS_BACKUP_PREFIX), 1);
+        let after = beepers::read_dataset(&workspace.paths).unwrap();
+        assert_eq!(after["records"][0]["deviceNumber"], "1234");
+        let backups = workspace.backup_contents(BEEPERS_BACKUP_PREFIX);
+        assert_eq!(backups.len(), 1);
+        assert_eq!(serde_json::from_slice::<Value>(&backups[0]).unwrap(), before);
     }
 
     #[test]
@@ -816,8 +861,10 @@ mod tests {
     fn confirming_settings_keeps_managed_paths_and_the_import_watermark() {
         let workspace = workspace();
         let mut current = read_settings(&workspace.paths.settings_file_path).unwrap();
+        current["editorName"] = "Antes".into();
         current["lastImportedAt"] = "2026-01-01T00:00:00.000Z".into();
         write_settings(&workspace.paths.settings_file_path, &current).unwrap();
+        let before = read_settings(&workspace.paths.settings_file_path).unwrap();
         let source = workspace.source("config.json", &settings_import());
 
         let preview = workspace.preview(&source).unwrap();
@@ -830,17 +877,20 @@ mod tests {
         assert_eq!(stored["ui"]["showInactiveByDefault"], true);
         assert_eq!(stored["dataFilePath"], workspace.paths.contacts_file_path.to_string_lossy().as_ref());
         assert_eq!(stored["lastImportedAt"], "2026-01-01T00:00:00.000Z");
-        assert_eq!(workspace.backups_with_prefix(SETTINGS_BACKUP_PREFIX), 1);
+        let backups = workspace.backup_contents(SETTINGS_BACKUP_PREFIX);
+        assert_eq!(backups.len(), 1);
+        let backed_up = serde_json::from_slice::<Value>(&backups[0]).unwrap();
+        assert_eq!(backed_up, before);
+        assert_eq!(backed_up["editorName"], "Antes");
     }
 
     #[test]
     fn confirming_a_combined_file_replaces_contacts_and_beepers() {
         let workspace = workspace();
-        let combined = json!({
-            "format": "hospiagenda-data", "version": "1.0.0", "exportedAt": "2026-01-01T00:00:00.000Z",
-            "contacts": contacts_with_one_record(), "beepers": beepers_dataset()
-        });
-        let source = workspace.source("todo.json", &combined);
+        beepers::write_dataset(&workspace.paths, &json!({ "version": "1.0.0", "records": [], "importedRecords": [], "teams": [], "teamMemberships": [] })).unwrap();
+        let contacts_before = fs::read(&workspace.paths.contacts_file_path).unwrap();
+        let beepers_before = beepers::read_dataset(&workspace.paths).unwrap();
+        let source = workspace.source("todo.json", &combined_envelope());
         let preview = workspace.preview(&source).unwrap();
         assert_eq!(preview["preview"]["detectedType"], "combined");
         assert_eq!(preview["preview"]["beeperRecordCount"], 1);
@@ -853,8 +903,16 @@ mod tests {
         assert_eq!(result["result"]["importedBeeperRecordCount"], 0);
         assert_eq!(workspace.stored_contacts()["records"].as_array().unwrap().len(), 1);
         assert_eq!(beepers::read_dataset(&workspace.paths).unwrap()["records"].as_array().unwrap().len(), 1);
-        assert_eq!(workspace.backups_with_prefix(BEEPERS_BACKUP_PREFIX), 1);
-        assert_eq!(workspace.backups_with_prefix("contacts-"), 1);
+        assert_eq!(workspace.backup_contents("contacts-"), vec![contacts_before]);
+        let beeper_backups = workspace.backup_contents(BEEPERS_BACKUP_PREFIX);
+        assert_eq!(beeper_backups.len(), 1);
+        assert_eq!(serde_json::from_slice::<Value>(&beeper_backups[0]).unwrap(), beepers_before);
+        let watermark = read_settings(&workspace.paths.settings_file_path).unwrap()["lastImportedAt"].clone();
+        assert!(watermark.is_string());
+        let entries = workspace.audit_entries();
+        assert_eq!(entries.last().unwrap()["action"], "dataset-replace");
+        assert_eq!(entries.last().unwrap()["importSource"], "todo.json");
+        assert_eq!(entries.last().unwrap()["timestamp"], watermark);
     }
 
     #[test]
@@ -874,12 +932,168 @@ mod tests {
         assert!(!workspace.paths.contacts_file_path.exists());
     }
 
-    #[test]
-    fn rejects_beeper_imports_above_the_row_limit() {
-        let mut dataset = beepers_dataset();
-        let template = json!({ "id": "ibsc_00000001", "deviceNumber": "1", "department": "UCI", "sourceSheet": "s", "sourceRow": 1 });
-        dataset["importedRecords"] = Value::Array(vec![template; MAX_BEEPER_IMPORT_ROWS]);
+    fn beepers_with_imported_rows(count: usize) -> Value {
+        let imported = (0..count)
+            .map(|index| json!({ "id": format!("ibsc_{index:08x}"), "deviceNumber": index.to_string(), "department": "UCI", "sourceSheet": "s", "sourceRow": index }))
+            .collect::<Vec<_>>();
+        json!({ "version": "1.0.0", "records": [], "importedRecords": imported, "teams": [], "teamMemberships": [] })
+    }
 
-        assert!(beepers_over_limit(&dataset).is_err());
+    #[test]
+    fn rejects_beeper_imports_above_the_row_limit_and_accepts_exactly_the_limit() {
+        let workspace = workspace();
+        beepers::write_dataset(&workspace.paths, &beepers_dataset()).unwrap();
+        let before = fs::read(&workspace.paths.beepers_file_path).unwrap();
+
+        let too_many = workspace.source("many.json", &beepers_with_imported_rows(MAX_BEEPER_IMPORT_ROWS + 1));
+        let error = workspace.confirm(&token(&workspace.preview(&too_many).unwrap())).unwrap_err();
+        assert!(error.contains("límite máximo de 5000 buscas"));
+        assert_eq!(fs::read(&workspace.paths.beepers_file_path).unwrap(), before);
+
+        let exact = workspace.source("exact.json", &beepers_with_imported_rows(MAX_BEEPER_IMPORT_ROWS));
+        let result = workspace.confirm(&token(&workspace.preview(&exact).unwrap())).unwrap();
+        assert_eq!(result["importedRecordCount"], MAX_BEEPER_IMPORT_ROWS);
+    }
+
+    #[test]
+    fn rejects_files_with_too_many_items_or_fields_and_nesting_beyond_the_parser_limit() {
+        let items = serde_json::to_vec(&vec![0; MAX_DATASET_RECORDS + 1]).unwrap();
+        assert_eq!(parse_json_import(&items).unwrap_err(), TOO_MANY_FIELDS);
+
+        let fields = (0..101).map(|index| (format!("field{index}"), Value::from(index))).collect::<Map<_, _>>();
+        assert_eq!(parse_json_import(&serde_json::to_vec(&fields).unwrap()).unwrap_err(), TOO_MANY_FIELDS);
+
+        let nested = format!("{}1{}", "[".repeat(200), "]".repeat(200));
+        assert_eq!(parse_json_import(nested.as_bytes()).unwrap_err(), too_deep());
+    }
+
+    #[test]
+    fn only_json_files_are_previewed_and_other_extensions_are_reported() {
+        let workspace = workspace();
+        let csv = workspace.directory.join("agenda.CSV");
+        fs::write(&csv, "a,b").unwrap();
+
+        let answer = preview_selected_file(&workspace.paths, &workspace.pending, &csv).unwrap();
+
+        assert_eq!(answer, json!({ "kind": "unsupported-extension", "extension": "csv" }));
+        assert_eq!(workspace.confirm("anything").unwrap_err(), STALE_IMPORT);
+    }
+
+    #[test]
+    fn a_directory_is_not_a_readable_source() {
+        let workspace = workspace();
+
+        assert_eq!(workspace.preview(&workspace.directory).unwrap_err(), SOURCE_ACCESS);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn follows_symlinks_to_the_file_the_user_picked() {
+        let workspace = workspace();
+        let real = workspace.directory.join("real");
+        fs::create_dir(&real).unwrap();
+        fs::write(real.join("agenda.json"), serde_json::to_vec(&contacts_with_one_record()).unwrap()).unwrap();
+        std::os::unix::fs::symlink(&real, workspace.directory.join("linked")).unwrap();
+
+        let preview = workspace.preview(&workspace.directory.join("linked").join("agenda.json")).unwrap();
+
+        assert_eq!(preview["preview"]["detectedType"], "contacts");
+        assert_eq!(workspace.confirm(&token(&preview)).unwrap()["kind"], "contacts-import");
+    }
+
+    /// Contacts live in a directory outside the data directory, so the test can
+    /// make only that directory read-only: the pre-import backup can still read
+    /// the file, but the atomic replacement cannot create its temporary file.
+    #[cfg(unix)]
+    struct ReadOnlyContacts {
+        workspace: Workspace,
+        contacts_directory: PathBuf,
+        contacts_before: Vec<u8>,
+        beepers_before: Vec<u8>,
+        token: String,
+    }
+
+    #[cfg(unix)]
+    impl ReadOnlyContacts {
+        fn new() -> Self {
+            use std::os::unix::fs::PermissionsExt;
+
+            let workspace = workspace();
+            let contacts_directory = workspace.directory.join("external");
+            fs::create_dir_all(&contacts_directory).unwrap();
+            let contacts_path = contacts_directory.join("contacts.json");
+            write_contacts(&contacts_path, &default_contacts()).unwrap();
+            let mut settings = default_settings(&workspace.paths);
+            settings["dataFilePath"] = contacts_path.to_string_lossy().as_ref().into();
+            settings["managedPaths"]["dataFilePath"] = false.into();
+            write_settings(&workspace.paths.settings_file_path, &settings).unwrap();
+            let seeded = json!({ "version": "1.0.0", "records": [{ "id": "bsc_0000000b", "deviceNumber": "9999", "assignedTo": "Luis", "department": "RX", "role": "JEFE", "shift": "tarde" }], "importedRecords": [], "teams": [], "teamMemberships": [] });
+            beepers::write_dataset(&workspace.paths, &seeded).unwrap();
+            let source = workspace.source("todo.json", &combined_envelope());
+            let token = token(&workspace.preview(&source).unwrap());
+            fs::set_permissions(&contacts_directory, fs::Permissions::from_mode(0o500)).unwrap();
+            Self {
+                contacts_before: fs::read(&contacts_path).unwrap(),
+                beepers_before: fs::read(&workspace.paths.beepers_file_path).unwrap(),
+                contacts_directory,
+                workspace,
+                token,
+            }
+        }
+
+        /// Directories made read-only block deletion of the workspace, and a
+        /// process running as root ignores the mode entirely.
+        fn is_enforced(&self) -> bool {
+            fs::File::create(self.contacts_directory.join(".probe")).is_err()
+        }
+
+        fn assert_nothing_changed(&self) {
+            assert_eq!(fs::read(self.contacts_directory.join("contacts.json")).unwrap(), self.contacts_before);
+            assert_eq!(fs::read(&self.workspace.paths.beepers_file_path).unwrap(), self.beepers_before);
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for ReadOnlyContacts {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.contacts_directory, fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_combined_import_restores_beepers_when_replacing_contacts_fails() {
+        let fixture = ReadOnlyContacts::new();
+        if !fixture.is_enforced() {
+            return;
+        }
+
+        let error = fixture.workspace.confirm(&fixture.token).unwrap_err();
+
+        assert!(!error.contains("ni restaurar los buscas anteriores"), "{error}");
+        fixture.assert_nothing_changed();
+        assert_eq!(fixture.workspace.backup_contents(BEEPERS_BACKUP_PREFIX).len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_combined_import_reports_both_failures_when_the_rollback_also_fails() {
+        let fixture = ReadOnlyContacts::new();
+        if !fixture.is_enforced() {
+            return;
+        }
+        let envelope = &fixture.workspace.pending.0.lock().unwrap().as_ref().unwrap().parsed.data.clone();
+        let mut writes = 0;
+
+        let error = apply_combined_with(&fixture.workspace.paths, envelope, "todo.json", &fixture.workspace.audit_log, |dataset| {
+            writes += 1;
+            if writes == 1 { beepers::write_dataset(&fixture.workspace.paths, dataset) } else { Err("disk unavailable".to_owned()) }
+        })
+        .unwrap_err();
+
+        assert!(error.contains("ni restaurar los buscas anteriores"), "{error}");
+        assert!(error.contains("Restauración: disk unavailable"), "{error}");
+        assert_eq!(fs::read(fixture.contacts_directory.join("contacts.json")).unwrap(), fixture.contacts_before);
     }
 }
