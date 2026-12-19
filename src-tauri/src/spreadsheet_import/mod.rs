@@ -344,6 +344,18 @@ mod tests {
     }
 
     #[test]
+    fn refuses_two_workbooks_laid_end_to_end_that_a_reader_could_open_differently() {
+        let first = xlsx(&format!("<sheetData><row r=\"1\">{}</row></sheetData>", inline_cell("A1", "FROM_FIRST")));
+        let mut second = xlsx(&format!("<sheetData><row r=\"1\">{}</row></sheetData>", inline_cell("A1", "FROM_SECOND")));
+        // The second end record claims a comment the file does not hold.
+        let length_field = second.len() - 2;
+        second[length_field] = 5;
+        let polyglot = [first, second].concat();
+
+        assert_eq!(error_of(normalize_workbook("listado.xlsx", &polyglot)), zip_preflight::INVALID_ZIP);
+    }
+
+    #[test]
     fn refuses_a_workbook_entry_that_inflates_past_its_declared_size() {
         let lying = EntrySpec { declared_uncompressed_size: Some(64), ..EntrySpec::deflated("xl/worksheets/sheet1.xml", &vec![b' '; 3000]) };
         let archive = build_zip(&[stored("xl/workbook.xml", "<workbook/>"), lying]);

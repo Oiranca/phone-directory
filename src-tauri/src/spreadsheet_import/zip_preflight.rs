@@ -1,13 +1,15 @@
 //! Validates the ZIP container of an XLSX or ODS file before any parser sees it.
 //!
-//! The declared sizes are checked against the import limits first, then every
-//! entry is inflated once under those declared sizes. A workbook that passes
-//! cannot expand past the limits when the spreadsheet reader opens it, whatever
-//! its headers claim.
+//! The container must be one unambiguous archive: it starts at byte 0, ends in
+//! the single end record that closes the file, and names no entry twice. The
+//! declared sizes are checked against the import limits, then every entry is
+//! inflated once under its declared size. The importer parses the validated
+//! entries, not the original bytes (`rebuild_stored_zip`), so a reader that
+//! would have interpreted the container differently never sees it.
 
-use std::io::Read;
+use std::{collections::HashSet, io::Read};
 
-use flate2::read::DeflateDecoder;
+use flate2::{read::DeflateDecoder, Crc};
 
 use super::MAX_SHEETS;
 
@@ -29,7 +31,8 @@ const METHOD_DEFLATED: u16 = 8;
 
 pub const READ_ERROR: &str = "No se pudo leer la hoja de cálculo seleccionada.";
 pub const UNSUPPORTED_FORMAT: &str = "No se pudo leer la hoja de cálculo seleccionada. El formato del archivo no es compatible.";
-const INVALID_ZIP: &str = "No se pudo validar la hoja de cálculo seleccionada. El archivo ZIP no es válido.";
+pub const INVALID_ZIP: &str = "No se pudo validar la hoja de cálculo seleccionada. El archivo ZIP no es válido.";
+const DUPLICATE_ENTRY: &str = "No se pudo validar la hoja de cálculo seleccionada. El ZIP contiene nombres internos repetidos.";
 const INVALID_DIRECTORY: &str = "No se pudo validar la hoja de cálculo seleccionada. El directorio ZIP no es válido.";
 const INVALID_HEADER: &str = "No se pudo validar la hoja de cálculo seleccionada. El encabezado ZIP no es válido.";
 const NAME_MISMATCH: &str = "No se pudo validar la hoja de cálculo seleccionada. Los nombres internos del ZIP no coinciden.";
@@ -80,15 +83,27 @@ fn size_at(bytes: &[u8], offset: usize) -> Result<u64, String> {
     }
 }
 
+/// The end record that closes the file: the one whose comment runs exactly to
+/// the last byte. Any other end record is not the one a reader would use.
 fn find_end_of_central_directory(bytes: &[u8]) -> Option<usize> {
     let last = bytes.len().checked_sub(END_OF_CENTRAL_DIRECTORY_SIZE)?;
     let first = last.saturating_sub(MAX_ZIP_COMMENT_SIZE);
 
-    (first..=last).rev().find(|offset| u32_at(bytes, *offset) == Ok(END_OF_CENTRAL_DIRECTORY))
+    (first..=last).rev().find(|offset| {
+        u32_at(bytes, *offset) == Ok(END_OF_CENTRAL_DIRECTORY)
+            && u16_at(bytes, offset + 20).is_ok_and(|comment| offset + END_OF_CENTRAL_DIRECTORY_SIZE + usize::from(comment) == bytes.len())
+    })
 }
 
+/// A file that starts like an archive is judged as one, so a broken container
+/// is refused as such rather than mistaken for something else.
 pub fn is_zip(bytes: &[u8]) -> bool {
-    find_end_of_central_directory(bytes).is_some()
+    bytes.starts_with(&LOCAL_FILE_HEADER.to_le_bytes()) || find_end_of_central_directory(bytes).is_some()
+}
+
+/// Two end records mean two archives could be read from one file.
+fn has_one_end_record(bytes: &[u8]) -> bool {
+    bytes.windows(4).filter(|window| *window == END_OF_CENTRAL_DIRECTORY.to_le_bytes()).count() == 1
 }
 
 fn file_name_at(bytes: &[u8], start: usize, end: usize) -> String {
@@ -168,23 +183,22 @@ fn check_local_header(bytes: &[u8], entry: &mut ZipEntry, boundary: i64) -> Resu
 /// Reads the central directory and checks every local header against it.
 fn read_central_directory(bytes: &[u8]) -> Result<Vec<ZipEntry>, String> {
     let invalid_directory = || INVALID_DIRECTORY.to_owned();
-    let end_offset = find_end_of_central_directory(bytes).ok_or_else(|| INVALID_ZIP.to_owned())?;
+    let end_offset = find_end_of_central_directory(bytes).filter(|_| has_one_end_record(bytes)).ok_or_else(|| INVALID_ZIP.to_owned())?;
     let entry_count = match u16_at(bytes, end_offset + 10)? {
         0xffff => return Err(READ_ERROR.to_owned()),
         count => usize::from(count),
     };
     let directory_size = size_at(bytes, end_offset + 12)? as i64;
     let directory_offset = size_at(bytes, end_offset + 16)? as i64;
-    // Non-zero when the archive is prefixed by other data.
-    let base_offset = end_offset as i64 - directory_size - directory_offset;
-    let directory_start = directory_offset + base_offset;
-    let directory_end = directory_start + directory_size;
 
-    if base_offset < 0 || directory_start < 0 || directory_end > bytes.len() as i64 || directory_end > end_offset as i64 {
+    // The archive starts at byte 0 and its directory ends where the end record
+    // begins: data before or between them is data a reader may interpret differently.
+    if directory_offset + directory_size != end_offset as i64 {
         return Err(invalid_directory());
     }
 
-    let directory_end = directory_end as usize;
+    let directory_start = directory_offset;
+    let directory_end = end_offset;
     let mut entries = Vec::with_capacity(entry_count.min(1024));
     let mut offset = directory_start as usize;
 
@@ -195,7 +209,7 @@ fn read_central_directory(bytes: &[u8]) -> Result<Vec<ZipEntry>, String> {
 
         let compressed_size = size_at(bytes, offset + 20)?;
         let uncompressed_size = size_at(bytes, offset + 24)?;
-        let local_header_offset = size_at(bytes, offset + 42)? as i64 + base_offset;
+        let local_header_offset = size_at(bytes, offset + 42)? as i64;
         let file_name_start = offset + 46;
         let file_name_end = file_name_start + usize::from(u16_at(bytes, offset + 28)?);
         let next_offset = file_name_end + usize::from(u16_at(bytes, offset + 30)?) + usize::from(u16_at(bytes, offset + 32)?);
@@ -215,6 +229,11 @@ fn read_central_directory(bytes: &[u8]) -> Result<Vec<ZipEntry>, String> {
             data_start: 0,
         });
         offset = next_offset;
+    }
+
+    let mut names = HashSet::new();
+    if !entries.iter().all(|entry| names.insert(entry.file_name.as_str())) {
+        return Err(DUPLICATE_ENTRY.to_owned());
     }
 
     let mut by_local_offset: Vec<usize> = (0..entries.len()).collect();
@@ -291,9 +310,66 @@ pub fn inflate_entry(bytes: &[u8], entry: &ZipEntry) -> Result<Vec<u8>, String> 
     }
 }
 
-/// Proves that no entry expands past the size its header declares.
-pub fn check_inflated_sizes(bytes: &[u8], entries: &[ZipEntry]) -> Result<(), String> {
-    entries.iter().try_for_each(|entry| inflate_entry(bytes, entry).map(|_| ()))
+/// An entry's name and its content, inflated and proven to match its header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InflatedEntry {
+    pub file_name: String,
+    pub content: Vec<u8>,
+}
+
+/// Inflates every entry once, proving that none expands past the size its
+/// header declares.
+pub fn inflate_entries(bytes: &[u8], entries: &[ZipEntry]) -> Result<Vec<InflatedEntry>, String> {
+    entries
+        .iter()
+        .map(|entry| Ok(InflatedEntry { file_name: entry.file_name.clone(), content: inflate_entry(bytes, entry)? }))
+        .collect()
+}
+
+/// A new archive holding `entries` uncompressed. A reader opening it sees exactly
+/// the content that was validated, whatever the original container looked like.
+pub fn rebuild_stored_zip(entries: &[InflatedEntry]) -> Vec<u8> {
+    let mut archive = Vec::new();
+    let mut directory = Vec::new();
+
+    for entry in entries {
+        let mut checksum = Crc::new();
+        checksum.update(&entry.content);
+        let (crc32, size) = (checksum.sum(), entry.content.len() as u32);
+        let name_length = (entry.file_name.len() as u16).to_le_bytes();
+        let local_offset = archive.len() as u32;
+
+        archive.extend(LOCAL_FILE_HEADER.to_le_bytes());
+        archive.extend([20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        archive.extend(crc32.to_le_bytes());
+        archive.extend(size.to_le_bytes());
+        archive.extend(size.to_le_bytes());
+        archive.extend(name_length);
+        archive.extend([0, 0]);
+        archive.extend(entry.file_name.as_bytes());
+        archive.extend(&entry.content);
+
+        directory.extend(CENTRAL_FILE_HEADER.to_le_bytes());
+        directory.extend([20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        directory.extend(crc32.to_le_bytes());
+        directory.extend(size.to_le_bytes());
+        directory.extend(size.to_le_bytes());
+        directory.extend(name_length);
+        directory.extend([0; 12]);
+        directory.extend(local_offset.to_le_bytes());
+        directory.extend(entry.file_name.as_bytes());
+    }
+
+    let directory_offset = archive.len() as u32;
+    archive.extend(&directory);
+    archive.extend(END_OF_CENTRAL_DIRECTORY.to_le_bytes());
+    archive.extend([0; 4]);
+    archive.extend((entries.len() as u16).to_le_bytes());
+    archive.extend((entries.len() as u16).to_le_bytes());
+    archive.extend((directory.len() as u32).to_le_bytes());
+    archive.extend(directory_offset.to_le_bytes());
+    archive.extend([0, 0]);
+    archive
 }
 
 #[cfg(test)]
@@ -417,7 +493,7 @@ mod tests {
         let entries = check_zip_structure(&archive).expect("consistent archive");
 
         assert_eq!(entries.iter().map(|entry| entry.file_name.as_str()).collect::<Vec<_>>(), ["xl/worksheets/sheet1.xml", "mimetype"]);
-        assert_eq!(check_inflated_sizes(&archive, &entries), Ok(()));
+        assert!(inflate_entries(&archive, &entries).is_ok());
     }
 
     #[test]
@@ -516,7 +592,7 @@ mod tests {
         let archive = build_zip(&[EntrySpec { declared_uncompressed_size: Some(100), ..sheet(&vec![b'a'; 5_000]) }]);
         let entries = check_zip_structure(&archive).expect("declared sizes are within limits");
 
-        assert_eq!(check_inflated_sizes(&archive, &entries), Err(SIZE_MISMATCH.to_owned()));
+        assert_eq!(inflate_entries(&archive, &entries), Err(SIZE_MISMATCH.to_owned()));
     }
 
     #[test]
@@ -524,7 +600,7 @@ mod tests {
         let archive = build_zip(&[EntrySpec { declared_uncompressed_size: Some(200), ..sheet(&[b'a'; 100]) }]);
         let entries = check_zip_structure(&archive).expect("declared sizes are within limits");
 
-        assert_eq!(check_inflated_sizes(&archive, &entries), Err(SIZE_MISMATCH.to_owned()));
+        assert_eq!(inflate_entries(&archive, &entries), Err(SIZE_MISMATCH.to_owned()));
     }
 
     #[test]
@@ -537,6 +613,65 @@ mod tests {
         assert_eq!(inflate_entry(&archive, &unsupported), Err(UNSUPPORTED_FORMAT.to_owned()));
     }
 
+    /// Appends `comment` after the end record and declares its length.
+    fn with_comment(mut archive: Vec<u8>, declared_length: u16, comment: &[u8]) -> Vec<u8> {
+        let length_field = archive.len() - 2;
+        archive[length_field..].copy_from_slice(&declared_length.to_le_bytes());
+        archive.extend(comment);
+        archive
+    }
+
+    #[test]
+    fn rejects_an_end_record_that_declares_a_comment_the_file_does_not_hold() {
+        let archive = with_comment(build_zip(&[sheet(b"<worksheet/>")]), 5, b"");
+
+        assert_eq!(check_zip_structure(&archive), Err(INVALID_ZIP.to_owned()));
+    }
+
+    #[test]
+    fn accepts_an_end_record_followed_by_exactly_its_comment() {
+        let archive = with_comment(build_zip(&[sheet(b"<worksheet/>")]), 5, b"hello");
+
+        assert!(check_zip_structure(&archive).is_ok());
+    }
+
+    #[test]
+    fn rejects_a_second_end_record_hidden_in_the_comment() {
+        let mut comment = END_OF_CENTRAL_DIRECTORY.to_le_bytes().to_vec();
+        comment.extend([0u8; 18]);
+        let archive = with_comment(build_zip(&[sheet(b"<worksheet/>")]), comment.len() as u16, &comment);
+
+        assert_eq!(check_zip_structure(&archive), Err(INVALID_ZIP.to_owned()));
+    }
+
+    #[test]
+    fn rejects_an_archive_prefixed_by_other_data() {
+        let mut archive = b"prefixed".to_vec();
+        archive.extend(build_zip(&[sheet(b"<worksheet/>")]));
+
+        assert_eq!(check_zip_structure(&archive), Err(INVALID_DIRECTORY.to_owned()));
+    }
+
+    #[test]
+    fn rejects_two_entries_with_the_same_name() {
+        let archive = build_zip(&[sheet(b"<worksheet/>"), sheet(b"<other/>")]);
+
+        assert_eq!(check_zip_structure(&archive), Err(DUPLICATE_ENTRY.to_owned()));
+    }
+
+    #[test]
+    fn a_rebuilt_archive_holds_the_inflated_entries_and_nothing_else() {
+        let archive = build_zip(&[sheet(b"<worksheet/>"), EntrySpec { deflate: false, ..EntrySpec::deflated("mimetype", b"application") }]);
+        let entries = check_zip_structure(&archive).expect("consistent archive");
+        let inflated = inflate_entries(&archive, &entries).expect("entries inflate");
+
+        let rebuilt = rebuild_stored_zip(&inflated);
+        let rebuilt_entries = check_zip_structure(&rebuilt).expect("rebuilt archive is consistent");
+
+        assert_eq!(inflate_entries(&rebuilt, &rebuilt_entries), Ok(inflated));
+        assert!(rebuilt_entries.iter().all(|entry| entry.method == METHOD_STORED));
+    }
+
     #[test]
     fn rejects_stream_data_that_is_not_deflate() {
         let mut archive = build_zip(&[sheet(b"<worksheet/>")]);
@@ -545,6 +680,6 @@ mod tests {
         archive[data_start] = 0xff;
         archive[data_start + 1] = 0xff;
 
-        assert!(check_inflated_sizes(&archive, &entries).is_err());
+        assert!(inflate_entries(&archive, &entries).is_err());
     }
 }

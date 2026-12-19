@@ -13,7 +13,7 @@ use super::{
     grid::{bounding_box, sheet_rows, too_many_cells, Bounds, CellBudget, PositionedCell},
     ods::{read_ods_sheets, short_date},
     text::normalize_ascii,
-    zip_preflight::{check_inflated_sizes, check_zip_structure, inflate_entry, is_zip, too_many_sheets, ZipEntry, READ_ERROR, UNSUPPORTED_FORMAT},
+    zip_preflight::{check_zip_structure, inflate_entries, is_zip, rebuild_stored_zip, too_many_sheets, READ_ERROR, UNSUPPORTED_FORMAT},
     MAX_CELLS, MAX_SHEETS,
 };
 
@@ -137,17 +137,17 @@ fn read_xls_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRow
     Ok(sheets)
 }
 
+/// Every entry is inflated and checked first, and an XLSX is opened from a
+/// rebuilt archive of those entries: what was validated is what is parsed.
 fn read_zip_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRows>, String> {
     let entries = check_zip_structure(bytes)?;
-    check_inflated_sizes(bytes, &entries)?;
-    let entry = |name: &str| entries.iter().find(|entry| entry.file_name == name);
-    let inflate = |entry: &ZipEntry| inflate_entry(bytes, entry);
+    let inflated = inflate_entries(bytes, &entries)?;
+    let content = |name: &str| inflated.iter().find(|entry| entry.file_name == name).map(|entry| entry.content.as_slice());
 
-    if entry(XLSX_WORKBOOK_ENTRY).is_some() {
-        read_xlsx_sheets(bytes, budget)
-    } else if let Some(content) = entry(ODS_CONTENT_ENTRY) {
-        let styles = entry(ODS_STYLES_ENTRY).map(inflate).transpose()?;
-        read_ods_sheets(styles.as_deref(), &inflate(content)?, budget)
+    if content(XLSX_WORKBOOK_ENTRY).is_some() {
+        read_xlsx_sheets(&rebuild_stored_zip(&inflated), budget)
+    } else if let Some(sheet_content) = content(ODS_CONTENT_ENTRY) {
+        read_ods_sheets(content(ODS_STYLES_ENTRY), sheet_content, budget)
     } else {
         Err(UNSUPPORTED_FORMAT.to_owned())
     }

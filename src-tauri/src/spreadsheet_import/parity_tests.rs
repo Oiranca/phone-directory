@@ -55,7 +55,11 @@ fn assert_directory_matches(directory: &str, expected_fixture_count: usize, know
 
 #[test]
 fn electron_test_workbooks_match_the_electron_output() {
-    assert_directory_matches("electron", 103, &[]);
+    // `prefixed.xls` is an archive behind five bytes of junk. Electron read it
+    // and refused it for its compression ratio; the Tauri importer refuses any
+    // prefixed archive up front, since a reader may disagree on where it starts.
+    // Both refuse; only the message differs.
+    assert_directory_matches("electron", 103, &["6da611dc998d9028.xls"]);
 }
 
 #[test]
