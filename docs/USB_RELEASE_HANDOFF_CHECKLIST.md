@@ -245,7 +245,10 @@ Do not hand off the USB if any checksum fails.
 `tmp` is forced to `0.2.7`, and other high-risk build transitive dependencies are forced to patched versions with `pnpm.overrides`.
 `brace-expansion` remains an accepted build-tooling-only risk because legacy `minimatch` consumers still require 1.x/2.x APIs, and forcing `5.0.8` globally breaks `minimatch@3`.
 
+Caveat: `tar` is forced to 8.x past `electron-builder`/`node-gyp`'s declared `^7.5`. `node-gyp`'s streaming `tar.extract` is incompatible with `tar` 8 (`extract()` without `file` returns a Promise). This is safe only while no native dependencies are rebuilt. The override is dropped when Electron packaging is removed or `electron-builder`/`node-gyp` ship `tar` 8.
+
 Monitor:
+- `cross-spawn` and `tar` upstream bumps in `electron-builder`/`app-builder-lib`/`node-gyp` that make the local overrides unnecessary.
 - `electron-builder` changelog for upstream dependency bumps that remove local overrides.
 - `@electron/asar`, `@electron/universal`, `electron-winstaller`, `filelist`, and legacy `glob`/`rimraf` chains for migration away from `minimatch@3`/`5`.
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.1] - 2026-12-19
+
+### Security
+
+- Update `vite`, `vitest` and `react-router`, and pin patched versions of `tar`, `ws`, `cross-spawn` and `fast-uri`, so the release dependency audit reports no high or critical advisories.
+
 ## [0.13.0] - 2026-12-19
 
 ### Added
