@@ -13,9 +13,12 @@ COMO EJECUTARLA
 
 REQUISITOS
 ----------
-- Microsoft Edge WebView2 Runtime. Viene instalado en Windows 11 y en
+- Microsoft Edge WebView2 Runtime. Viene incluido en Windows 11 y en
   Windows 10 actualizado. Si la aplicacion no abre, pida a Informatica que
-  instale "WebView2 Runtime (Evergreen)" desde Microsoft.
+  lo instale. En equipos sin conexion a Internet hace falta el instalador
+  "Standalone" de WebView2 Runtime, que se descarga de Microsoft en otro
+  equipo con conexion. Si el instalador Evergreen funciona sin conexion
+  depende de la politica del hospital y no esta comprobado.
 - El ejecutable no esta firmado. Windows SmartScreen o el antivirus pueden
   mostrar un aviso la primera vez: elija "Mas informacion" y despues
   "Ejecutar de todos modos", o pida a Informatica que lo autorice.
@@ -41,7 +44,14 @@ sustituya portable-data por esa copia.
 
 VERIFICAR LA INTEGRIDAD
 -----------------------
-RELEASE_MANIFEST.txt.sha256 lista el SHA-256 de cada archivo. Se puede
-comprobar en Windows con PowerShell, por ejemplo:
+RELEASE_MANIFEST.txt.sha256 lista el SHA-256 de cada archivo excepto
+RELEASE_MANIFEST.txt. En Windows no existe shasum: abra PowerShell en esta
+carpeta y ejecute (las rutas del archivo empiezan por ./):
 
-  Get-FileHash .\HospiAgenda.exe -Algorithm SHA256
+  Get-Content .\RELEASE_MANIFEST.txt.sha256 | ForEach-Object {
+    $hash, $ruta = $_ -split '\s+', 2
+    $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $ruta.Trim()).Hash
+    if ($actual -eq $hash.ToUpper()) { "OK       $ruta" } else { "DIFIERE  $ruta" }
+  }
+
+Cada linea debe decir OK. Si alguna dice DIFIERE, vuelva a copiar la carpeta.

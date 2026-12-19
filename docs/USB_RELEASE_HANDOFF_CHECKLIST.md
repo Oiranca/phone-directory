@@ -21,8 +21,10 @@ rustup target add x86_64-pc-windows-gnu
 ```
 
 The script checks them first and prints what is missing. It then runs the same
-steps as the Electron release: typecheck, the dependency audit gate
-(`scripts/lib/audit-gate.sh`, including the documented `SKIP_AUDIT` bypass),
+steps as the Electron release: typecheck, the npm dependency audit gate
+(`scripts/lib/audit-gate.sh`, including the documented `SKIP_AUDIT` bypass;
+`pnpm audit` covers npm dependencies only, so the manifest records
+`Rust crates (Cargo.lock): NOT AUDITED`),
 `pnpm test` and `cargo test`, then `pnpm tauri build --no-bundle --target
 x86_64-pc-windows-gnu`. It does not run the agent-browser E2E, which drives
 Electron. The build must go through the Tauri CLI: a plain `cargo build
@@ -39,13 +41,20 @@ Output in `dist-portable/usb-package/`:
 HospiAgenda.exe              Tauri executable, frontend embedded
 WebView2Loader.dll           required beside the exe (loaded at startup)
 README.txt                   Spanish operator instructions
-RELEASE_MANIFEST.txt         version, commit, audit status, signing status
+RELEASE_MANIFEST.txt         package and executable versions, commit, audit status, signing status
 RELEASE_MANIFEST.txt.sha256  SHA-256 of every other file
 portable-data/               empty, or data/{contacts,beepers,settings}.json
 ```
 
 A release executable resolves its data to `portable-data/` beside the exe (a
 release build counts as packaged; debug builds use the OS app-data location).
+
+### Known drift: executable version
+
+The executable's embedded version comes from `src-tauri/tauri.conf.json`
+(`0.6.0` today), not from `package.json`. The manifest prints both
+(`Version:` and `Executable version:`) and adds a note when they differ.
+Aligning them is a separate task.
 
 ### Not verified (no Windows machine at build time)
 
@@ -54,7 +63,8 @@ the result in #553/#554:
 
 - [ ] `HospiAgenda.exe` launches by double-click from the USB (not only from
       the local disk), with `WebView2Loader.dll` beside it.
-- [ ] Launch on a machine without Edge WebView2 Runtime: note what the user
+- [ ] Launch on a machine without Edge WebView2 Runtime (offline: Standalone
+      installer; whether Evergreen works offline is hospital policy, #553): note what the user
       sees. The runtime ships with Windows 11 and updated Windows 10.
 - [ ] Windows SmartScreen / Defender behavior for the unsigned exe from a USB.
 - [ ] Data is written to `portable-data\data\` on the USB (create a contact,
@@ -63,8 +73,6 @@ the result in #553/#554:
 - [ ] `shasum -a 256 -c RELEASE_MANIFEST.txt.sha256` equivalent: compare
       `Get-FileHash` of the exe with the manifest.
 - [ ] Windows 7/8 are not supported (the build imports `api-ms-win-crt-*`).
-- [ ] The embedded product version is `0.6.0` (`src-tauri/Cargo.toml` and
-      `tauri.conf.json`), not the package version in the manifest.
 
 ## Tauri package status
 

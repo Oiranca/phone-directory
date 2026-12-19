@@ -58,7 +58,7 @@ pnpm run release:usb:tauri -- win [--data-dir <managed-data-directory>]
 It writes `dist-portable/usb-package/` with `HospiAgenda.exe`,
 `WebView2Loader.dll`, a Spanish `README.txt`, the manifest with SHA-256
 checksums, and `portable-data/` (empty, or seeded from `--data-dir`). It runs
-the same dependency audit gate as the Electron release. It has been built but
+the same dependency audit gate as the Electron release; that audit covers npm dependencies only, and the manifest records the Rust crates as not audited. It has been built but
 not launched on Windows; the verification checklist is in
 [USB_RELEASE_HANDOFF_CHECKLIST.md](./docs/USB_RELEASE_HANDOFF_CHECKLIST.md#not-verified-no-windows-machine-at-build-time).
 
