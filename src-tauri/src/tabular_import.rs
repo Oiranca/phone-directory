@@ -21,14 +21,17 @@ use crate::{
     import_merge::{detect_conflicts, merge_imported_records, overwrite_all, parse_policy_selections, resolve_policies, MergeOutcome, PolicySelection},
     import_rows::ParsedRows,
     json_import::{self, new_token, read_source_up_to, sha256_hex, source_name, PendingJsonImports},
+    spreadsheet_import,
 };
 
 const PENDING_IMPORT_TTL: Duration = Duration::from_secs(5 * 60);
-const STALE_IMPORT: &str = "La importación CSV ya no es válida. Vuelve a seleccionar el archivo.";
+const STALE_IMPORT: &str = "La importación ya no es válida. Vuelve a seleccionar el archivo.";
 const SOURCE_CHANGED: &str = "El archivo seleccionado cambió después de la vista previa. Vuelve a seleccionarlo.";
 const NOTHING_TO_IMPORT: &str = "El archivo no contiene filas válidas para importar.";
 const IMPORT_APPLIED_NOT_RECORDED: &str = "La importación se aplicó, pero no se pudo registrar por completo. Recarga los datos para ver el resultado.";
 const STATE_UNAVAILABLE: &str = "pending import state is unavailable";
+const BEEPERS_NOT_SAVED: &str = "No se pudieron guardar los buscas importados.";
+const MAX_IMPORTED_BEEPER_CELLS: u64 = 5000;
 
 struct PendingTabularImport {
     token: String,
@@ -109,28 +112,50 @@ fn preview_value(paths: &ManagedPaths, parsed: &ParsedRows, token: &str) -> Resu
     Ok(preview)
 }
 
-/// Previews a picked file by extension: CSV here, everything else through the JSON import.
+fn is_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension().is_some_and(|extension| extensions.iter().any(|candidate| extension.eq_ignore_ascii_case(candidate)))
+}
+
+fn is_spreadsheet(path: &Path) -> bool {
+    is_extension(path, &["ods", "xls", "xlsx"])
+}
+
+/// Reads a picked CSV or spreadsheet within the size limit of its format.
+fn read_tabular_source(path: &Path) -> Result<Vec<u8>, String> {
+    if is_spreadsheet(path) {
+        read_source_up_to(path, spreadsheet_import::MAX_IMPORT_SIZE_BYTES, spreadsheet_import::too_large)
+    } else {
+        read_source_up_to(path, csv_import::MAX_CSV_FILE_SIZE_BYTES, csv_import::too_large)
+    }
+}
+
+/// Previews a picked file by extension: CSV and spreadsheets here, everything
+/// else through the JSON import.
 pub fn preview_selected_file(
     paths: &ManagedPaths,
     pending_json: &PendingJsonImports,
     pending_tabular: &PendingTabularImports,
     source_path: &Path,
 ) -> Result<Value, String> {
-    let is_csv = source_path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("csv"));
-    if is_csv {
+    if is_extension(source_path, &["csv"]) || is_spreadsheet(source_path) {
         return Ok(json!({ "kind": "csv-preview", "preview": preview_csv_file(paths, pending_tabular, source_path)? }));
     }
     json_import::preview_selected_file(paths, pending_json, source_path)
 }
 
-/// Parses and validates a picked CSV and holds it until it is confirmed or
-/// cancelled. Nothing is written; a file that cannot be read as a whole leaves
+/// Parses and validates a picked CSV or spreadsheet and holds it until it is
+/// confirmed or cancelled. Nothing is written; a file that cannot be read as a whole leaves
 /// any earlier pending preview in place.
 pub fn preview_csv_file(paths: &ManagedPaths, pending: &PendingTabularImports, source_path: &Path) -> Result<Value, String> {
-    let contents = read_source_up_to(source_path, csv_import::MAX_CSV_FILE_SIZE_BYTES, csv_import::too_large)?;
+    let contents = read_tabular_source(source_path)?;
     let settings = contacts_settings::read_managed_settings(paths).map_err(|error| error.to_string())?;
     let file_name = source_name(source_path);
-    let parsed = csv_import::parse_csv(&contents, &file_name, crate::editor_name(&settings))?;
+    let editor = crate::editor_name(&settings);
+    let parsed = if is_spreadsheet(source_path) {
+        spreadsheet_import::parse_spreadsheet(&contents, &file_name, editor)?
+    } else {
+        csv_import::parse_csv(&contents, &file_name, editor)?
+    };
     let token = new_token();
     let preview = preview_value(paths, &parsed, &token)?;
     let mut slot = pending.0.lock().map_err(|_| STATE_UNAVAILABLE.to_owned())?;
@@ -186,14 +211,33 @@ pub fn confirm_import(
         let selections = parse_policy_selections(policies)?;
         (slot.take().ok_or_else(|| STALE_IMPORT.to_owned())?, selections)
     };
-    let contents = read_source_up_to(&import.source_path, csv_import::MAX_CSV_FILE_SIZE_BYTES, csv_import::too_large)?;
+    let contents = read_tabular_source(&import.source_path)?;
     if sha256_hex(&contents) != import.fingerprint {
         return Err(SOURCE_CHANGED.to_owned().into());
     }
     apply_import(paths, &import.parsed, &import.file_name, &selections, audit_log)
 }
 
-fn record_import(paths: &ManagedPaths, plan: &ImportPlan, file_name: &str, audit_log: &Mutex<AuditLog>) -> Result<Value, String> {
+/// Stores the pagers of a workbook's pager sheets. The contacts are already
+/// written at this point, so a failure is reported on the result, not raised.
+fn persist_beepers(paths: &ManagedPaths, parsed: &ParsedRows) -> Value {
+    let parsed_cell_count = count_at(&parsed.preview, "parsedBeepersCellCount");
+    if parsed_cell_count == 0 {
+        return json!({ "status": "not-applicable", "parsedCellCount": 0 });
+    }
+    // Past the cap nothing is stored, exactly as when storing fails.
+    let imported_record_count = if parsed_cell_count > MAX_IMPORTED_BEEPER_CELLS {
+        None
+    } else {
+        beepers::import_sheet_records(paths, &parsed.beepers, json_import::BEEPERS_BACKUP_PREFIX).ok()
+    };
+    match imported_record_count {
+        Some(imported_record_count) => json!({ "status": "success", "parsedCellCount": parsed_cell_count, "importedRecordCount": imported_record_count }),
+        None => json!({ "status": "partial-failure", "parsedCellCount": parsed_cell_count, "message": BEEPERS_NOT_SAVED }),
+    }
+}
+
+fn record_import(paths: &ManagedPaths, plan: &ImportPlan, file_name: &str, beeper_status: &Value, audit_log: &Mutex<AuditLog>) -> Result<Value, String> {
     let now = backups::format_rfc3339(SystemTime::now());
     let merged = &plan.merged;
     if let Ok(mut audit_log) = audit_log.lock() {
@@ -209,8 +253,8 @@ fn record_import(paths: &ManagedPaths, plan: &ImportPlan, file_name: &str, audit
                 "unchangedCount": { "new": merged.unchanged_count },
                 "conflictCount": { "new": plan.conflicts.len() },
                 "conflictPolicyCounts": { "new": merged.policy_counts },
-                "beeperImportStatus": { "new": "not-applicable" },
-                "beeperParsedCellCount": { "new": 0 },
+                "beeperImportStatus": { "new": beeper_status["status"] },
+                "beeperParsedCellCount": { "new": beeper_status["parsedCellCount"] },
             },
         }));
     }
@@ -233,7 +277,8 @@ fn apply_import(paths: &ManagedPaths, parsed: &ParsedRows, file_name: &str, sele
     let stored = contacts_settings::read_configured_contacts(paths).map_err(|error| error.to_string()).map_err(applied_but_unrecorded)?;
     // Like the directory update, a failed record is reported on the result so the
     // renderer reloads the replaced data and warns, instead of failing the import.
-    let (settings, record_failed) = match record_import(paths, &plan, file_name, audit_log) {
+    let beeper_status = persist_beepers(paths, parsed);
+    let (settings, record_failed) = match record_import(paths, &plan, file_name, &beeper_status, audit_log) {
         Ok(settings) => (settings, false),
         Err(_) => (plan.settings.clone(), true),
     };
@@ -245,7 +290,7 @@ fn apply_import(paths: &ManagedPaths, parsed: &ParsedRows, file_name: &str, sele
     result["updatedCount"] = plan.merged.updated_count.into();
     result["conflictCount"] = plan.conflicts.len().into();
     result["conflictPolicyCounts"] = Value::Object(plan.merged.policy_counts);
-    result["beeperImportStatus"] = json!({ "status": "not-applicable", "parsedCellCount": 0 });
+    result["beeperImportStatus"] = beeper_status;
     result["rowIssues"] = parsed.preview["rowIssues"].clone();
     if record_failed {
         result["recordFailed"] = Value::Bool(true);
@@ -406,16 +451,264 @@ mod tests {
         let csv = workspace.source("AGENDA.CSV", &[NEW_ROW]);
         let json = workspace.directory.join("agenda.json");
         fs::write(&json, serde_json::to_vec(&default_contacts()).unwrap()).unwrap();
-        let sheet = workspace.directory.join("agenda.ods");
-        fs::write(&sheet, "x").unwrap();
+        let text = workspace.directory.join("agenda.txt");
+        fs::write(&text, "x").unwrap();
         let route = |path: &Path| preview_selected_file(&workspace.paths, &workspace.pending_json, &workspace.pending, path).unwrap();
 
         let csv_answer = route(&csv);
         assert_eq!(csv_answer["kind"], "csv-preview");
         assert_eq!(csv_answer["preview"]["createdCount"], 1);
         assert_eq!(route(&json)["kind"], "json-preview");
-        assert_eq!(route(&sheet), json!({ "kind": "unsupported-extension", "extension": "ods" }));
+        assert_eq!(route(&text), json!({ "kind": "unsupported-extension", "extension": "txt" }));
         assert!(workspace.confirm(&token(&csv_answer["preview"]), &json!([])).is_ok());
+    }
+
+    /// A workbook with an Agenda sheet of five contacts and a pager sheet of
+    /// three pagers, as LibreOffice writes it.
+    const AGENDA_WORKBOOK: &str = "handmade/libreoffice-style.ods";
+    /// A workbook with pager sheets only.
+    const PAGERS_WORKBOOK: &str = "cells/typed-buscas.xlsx";
+
+    impl Workspace {
+        fn workbook(&self, fixture: &str, name: &str) -> PathBuf {
+            let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/spreadsheet-parity").join(fixture);
+            let path = self.directory.join(name);
+            fs::copy(source, &path).unwrap();
+            path
+        }
+
+        fn imported_beepers(&self) -> Vec<Value> {
+            beepers::read_dataset(&self.paths).unwrap()["importedRecords"].as_array().unwrap().clone()
+        }
+
+        fn beeper_backups(&self) -> usize {
+            fs::read_dir(&self.paths.backup_directory)
+                .unwrap()
+                .filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().starts_with(json_import::BEEPERS_BACKUP_PREFIX))
+                .count()
+        }
+
+        fn import_workbook(&self, fixture: &str, name: &str) -> Value {
+            let preview = self.preview(&self.workbook(fixture, name)).unwrap();
+            self.confirm(&token(&preview), &json!([])).unwrap()
+        }
+    }
+
+    fn device_numbers(records: &[Value]) -> Vec<&str> {
+        records.iter().map(|record| record["deviceNumber"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn the_picker_previews_a_spreadsheet_with_its_contacts_and_pagers() {
+        let workspace = workspace();
+        let before = workspace.contacts_bytes();
+        let sheet = workspace.workbook(AGENDA_WORKBOOK, "Agenda.ODS");
+
+        let answer = preview_selected_file(&workspace.paths, &workspace.pending_json, &workspace.pending, &sheet).unwrap();
+
+        assert_eq!(answer["kind"], "csv-preview");
+        let preview = &answer["preview"];
+        assert_eq!(preview["fileName"], "Agenda.ODS");
+        assert_eq!(preview["validRowCount"], 5);
+        assert_eq!(preview["createdCount"], 5);
+        assert_eq!(preview["detectedFormat"], "exportación cruda de agenda tabular");
+        assert_eq!(preview["detectionConfidence"], "high");
+        assert_eq!(preview["parsedBeepersCellCount"], 3);
+        assert_eq!(preview["incomingBeeperRecordCount"], 3);
+        assert_eq!(preview["currentBeeperRecordCount"], 0);
+        workspace.assert_untouched(&before);
+        assert!(workspace.imported_beepers().is_empty());
+    }
+
+    #[test]
+    fn confirming_a_spreadsheet_stores_its_contacts_with_every_phone_of_a_row() {
+        let workspace = workspace();
+
+        workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+
+        let records = workspace.stored_records();
+        assert_eq!(records.len(), 6);
+        let phones_of = |name: &str| records.iter().find(|record| record["displayName"] == name).unwrap()["contactMethods"]["phones"].as_array().unwrap().clone();
+        // Five phone columns, two of them holding the same number.
+        assert_eq!(phones_of("Almac&én <central>").len(), 4);
+        assert!(phones_of("Ana Prueba García").iter().all(|phone| phone["confidential"] == true && phone["noPatientSharing"] == true));
+        assert!(phones_of("Archivo").iter().all(|phone| phone["confidential"] == false));
+    }
+
+    #[test]
+    fn confirming_a_spreadsheet_stores_its_pagers_after_backing_up_the_previous_ones() {
+        let workspace = workspace();
+
+        let result = workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+
+        assert_eq!(result["beeperImportStatus"], json!({ "status": "success", "parsedCellCount": 3, "importedRecordCount": 3 }));
+        let stored = workspace.imported_beepers();
+        assert_eq!(device_numbers(&stored), ["7101", "7102", "7104"]);
+        assert_eq!(stored[0]["department"], "ANESTESIA");
+        assert_eq!(stored[0]["name"], "Persona Uno");
+        assert!(stored.iter().all(|record| record["id"].as_str().unwrap().starts_with("ibsc_") && record["sourceFingerprint"].as_str().unwrap().len() == 64));
+        assert_eq!(workspace.beeper_backups(), 1);
+        let entry = &workspace.audit_entries()[0];
+        assert_eq!(entry["changes"]["beeperImportStatus"]["new"], "success");
+        assert_eq!(entry["changes"]["beeperParsedCellCount"]["new"], 3);
+    }
+
+    #[test]
+    fn importing_the_same_pagers_again_keeps_their_ids_and_manual_corrections() {
+        let workspace = workspace();
+        workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+        let first = workspace.imported_beepers();
+        let corrected_id = first[2]["id"].as_str().unwrap();
+        beepers::update_imported(&workspace.paths, corrected_id, &json!({ "deviceNumber": "7104", "department": "Cardiología", "assignedTo": "Persona Tres" })).unwrap();
+
+        workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+
+        let second = workspace.imported_beepers();
+        let ids = |records: &[Value]| records.iter().map(|record| record["id"].clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&second), ids(&first));
+        assert_eq!(second[2]["name"], "Persona Tres");
+        assert_eq!(second[2]["manuallyEdited"], true);
+    }
+
+    #[test]
+    fn a_pager_whose_number_was_corrected_by_hand_is_found_again_by_its_source() {
+        let workspace = workspace();
+        workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+        let first = workspace.imported_beepers();
+        let corrected_id = first[0]["id"].as_str().unwrap();
+        beepers::update_imported(&workspace.paths, corrected_id, &json!({ "deviceNumber": "9999", "department": "Anestesia", "assignedTo": "Persona Uno" })).unwrap();
+
+        workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+
+        let second = workspace.imported_beepers();
+        assert_eq!(second.len(), 3, "the corrected pager is not imported a second time");
+        assert_eq!(second[0]["id"], corrected_id);
+        assert_eq!(second[0]["deviceNumber"], "9999");
+        assert_eq!(second[0]["manuallyEdited"], true);
+    }
+
+    #[test]
+    fn a_stored_pager_with_no_name_takes_the_name_the_sheet_gives_it() {
+        let workspace = workspace();
+        workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+        let first = workspace.imported_beepers();
+        let id = first[0]["id"].as_str().unwrap();
+        beepers::update_imported(&workspace.paths, id, &json!({ "deviceNumber": "7101", "department": "Anestesia", "assignedTo": "" })).unwrap();
+        assert!(workspace.imported_beepers()[0].get("name").is_none(), "the name was cleared by hand");
+
+        workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+
+        let second = workspace.imported_beepers();
+        assert_eq!(second[0]["id"], id);
+        assert_eq!(second[0]["name"], "Persona Uno");
+    }
+
+    #[test]
+    fn a_team_membership_of_a_pager_the_workbook_no_longer_has_is_removed() {
+        let workspace = workspace();
+        workspace.import_workbook(PAGERS_WORKBOOK, "buscas.xlsx");
+        let stored = workspace.imported_beepers();
+        let id_of = |device_number: &str| stored.iter().find(|record| record["deviceNumber"] == device_number).unwrap()["id"].as_str().unwrap().to_owned();
+        let (kept, removed) = (id_of("7101"), id_of("7203"));
+        let team = beepers::add_team(&workspace.paths, &json!({ "name": "Equipo", "displayId": "9001" })).unwrap();
+        beepers::set_team_members(&workspace.paths, team["id"].as_str().unwrap(), &[kept.clone(), removed]).unwrap();
+
+        // The agenda workbook holds 7101 but not 7203.
+        workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+
+        assert_eq!(beepers::read_dataset(&workspace.paths).unwrap()["teamMemberships"], json!([{ "teamId": team["id"], "beeperId": kept }]));
+    }
+
+    fn persist_pagers_counted_as(workspace: &Workspace, parsed_cell_count: u64) -> Value {
+        let contents = fs::read(workspace.workbook(AGENDA_WORKBOOK, "agenda.ods")).unwrap();
+        let mut parsed = spreadsheet_import::parse_spreadsheet(&contents, "agenda.ods", "Marta").unwrap();
+        parsed.preview["parsedBeepersCellCount"] = parsed_cell_count.into();
+        persist_beepers(&workspace.paths, &parsed)
+    }
+
+    #[test]
+    fn a_workbook_with_more_pager_cells_than_the_limit_is_reported_and_stores_nothing() {
+        let workspace = workspace();
+        workspace.import_workbook(PAGERS_WORKBOOK, "buscas.xlsx");
+        let stored = fs::read(&workspace.paths.beepers_file_path).unwrap();
+        let backups = workspace.beeper_backups();
+
+        let status = persist_pagers_counted_as(&workspace, 5001);
+
+        assert_eq!(status, json!({ "status": "partial-failure", "parsedCellCount": 5001, "message": BEEPERS_NOT_SAVED }));
+        assert_eq!(fs::read(&workspace.paths.beepers_file_path).unwrap(), stored);
+        assert_eq!(workspace.beeper_backups(), backups);
+    }
+
+    #[test]
+    fn a_workbook_with_exactly_the_pager_cell_limit_is_stored() {
+        let workspace = workspace();
+
+        let status = persist_pagers_counted_as(&workspace, 5000);
+
+        assert_eq!(status["status"], "success");
+        assert_eq!(workspace.imported_beepers().len(), 3);
+    }
+
+    #[test]
+    fn a_workbook_of_pager_sheets_alone_imports_its_pagers_and_leaves_the_contacts() {
+        let workspace = workspace();
+
+        let result = workspace.import_workbook(PAGERS_WORKBOOK, "buscas.xlsx");
+
+        assert_eq!(result["createdCount"], 0);
+        assert_eq!(workspace.stored_records().len(), 1);
+        assert_eq!(result["beeperImportStatus"]["status"], "success");
+        assert_eq!(workspace.imported_beepers().len(), result["beeperImportStatus"]["importedRecordCount"].as_u64().unwrap() as usize);
+        assert!(!workspace.imported_beepers().is_empty());
+    }
+
+    #[test]
+    fn pagers_that_cannot_be_stored_are_reported_and_the_contacts_stay_imported() {
+        let workspace = workspace();
+        let preview = workspace.preview(&workspace.workbook(AGENDA_WORKBOOK, "agenda.ods")).unwrap();
+        fs::write(&workspace.paths.beepers_file_path, "not json").unwrap();
+
+        let result = workspace.confirm(&token(&preview), &json!([])).unwrap();
+
+        assert_eq!(result["beeperImportStatus"], json!({ "status": "partial-failure", "parsedCellCount": 3, "message": "No se pudieron guardar los buscas importados." }));
+        assert_eq!(workspace.stored_records().len(), 6);
+        assert_eq!(fs::read(&workspace.paths.beepers_file_path).unwrap(), b"not json");
+        assert_eq!(workspace.beeper_backups(), 0);
+        assert_eq!(workspace.audit_entries()[0]["changes"]["beeperImportStatus"]["new"], "partial-failure");
+    }
+
+    #[test]
+    fn a_template_csv_reports_that_pagers_do_not_apply() {
+        let workspace = workspace();
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+
+        let result = workspace.confirm(&token(&preview), &json!([])).unwrap();
+
+        assert_eq!(result["beeperImportStatus"], json!({ "status": "not-applicable", "parsedCellCount": 0 }));
+        assert_eq!(workspace.beeper_backups(), 0);
+    }
+
+    #[test]
+    fn a_spreadsheet_over_the_size_limit_is_refused_with_the_spreadsheet_message() {
+        let workspace = workspace();
+        let sheet = workspace.directory.join("agenda.xlsx");
+        fs::write(&sheet, vec![0u8; spreadsheet_import::MAX_IMPORT_SIZE_BYTES + 1]).unwrap();
+
+        assert_eq!(workspace.preview(&sheet).unwrap_err(), "El archivo supera el tamaño máximo permitido de 5 MB. Divide el archivo antes de importarlo.");
+    }
+
+    #[test]
+    fn a_spreadsheet_changed_after_its_preview_is_not_imported() {
+        let workspace = workspace();
+        let before = workspace.contacts_bytes();
+        let sheet = workspace.workbook(AGENDA_WORKBOOK, "agenda.ods");
+        let preview = workspace.preview(&sheet).unwrap();
+        fs::copy(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/spreadsheet-parity").join(PAGERS_WORKBOOK), &sheet).unwrap();
+
+        assert_eq!(workspace.confirm(&token(&preview), &json!([])).unwrap_err(), SOURCE_CHANGED);
+        workspace.assert_untouched(&before);
+        assert!(workspace.imported_beepers().is_empty());
     }
 
     #[test]
@@ -585,8 +878,9 @@ mod tests {
         let workspace = workspace();
         let (_, preview) = workspace.previewed(&[NEW_ROW]);
 
-        assert_eq!(workspace.confirm("not-the-token", &json!([])).unwrap_err(), STALE_IMPORT);
-        assert_eq!(workspace.counts("not-the-token", &json!([])).unwrap_err(), STALE_IMPORT);
+        let message = "La importación ya no es válida. Vuelve a seleccionar el archivo.";
+        assert_eq!(workspace.confirm("not-the-token", &json!([])).unwrap_err(), message);
+        assert_eq!(workspace.counts("not-the-token", &json!([])).unwrap_err(), message);
         cancel_import(&workspace.pending, "not-the-token");
 
         assert!(workspace.confirm(&token(&preview), &json!([])).is_ok());

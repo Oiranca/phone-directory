@@ -1,8 +1,10 @@
 //! Turns normalized import rows (one map of template column to cell per row)
 //! into validated contact records and the row-level part of the import preview.
 //!
-//! Any tabular source reduces to these rows. Rows carry the flat template
-//! columns only; structured phone and beeper lists are not read here.
+//! Any tabular source reduces to these rows. Besides the template columns, a
+//! row from a spreadsheet may carry its full phone list, its pager codes and
+//! the ids of the rows merged into it as JSON text in the `phones`, `beepers`
+//! and `mergedSourceIds` columns.
 
 use std::collections::{HashMap, HashSet};
 
@@ -20,6 +22,9 @@ pub(crate) type ImportRow = HashMap<String, String>;
 pub(crate) struct ParsedRows {
     pub records: Vec<Value>,
     pub preview: Value,
+    /// Pager records the file carries beside its contacts; only workbooks with
+    /// pager sheets have any.
+    pub beepers: Vec<Value>,
 }
 
 pub(crate) const RECORD_TYPES: [&str; 8] = ["person", "service", "department", "control", "supervision", "room", "external-center", "other"];
@@ -92,7 +97,38 @@ impl RowReader<'_> {
         self.warn(warning.to_owned());
     }
 
-    fn phones(&mut self) -> Vec<Value> {
+    /// Phones of the structured `phones` column: every valid entry, however
+    /// many. `None` when the row has no such list and uses the two phone slots.
+    fn listed_phones(&self) -> Option<Vec<Value>> {
+        let listed: Value = serde_json::from_str(&self.cell("phones")?).ok()?;
+        let phones: Vec<Value> = listed
+            .as_array()?
+            .iter()
+            .filter(|entry| is_listed_phone(entry))
+            .enumerate()
+            .map(|(index, entry)| {
+                let kind = entry["kind"].as_str().filter(|kind| PHONE_KINDS.contains(kind)).unwrap_or("internal");
+                let mut phone = json!({
+                    "id": format!("ph_{}_{}", self.row_number, index + 1),
+                    "number": entry["number"],
+                    "kind": kind,
+                    "isPrimary": entry["isPrimary"],
+                    "confidential": entry["confidential"],
+                    "noPatientSharing": entry["noPatientSharing"],
+                });
+                for field in ["label", "extension", "notes"] {
+                    set_optional(&mut phone, field, entry[field].as_str().filter(|value| !value.is_empty()).map(str::to_owned));
+                }
+                if let Some(external_numbers) = entry.get("externalNumbers") {
+                    phone["externalNumbers"] = external_numbers.clone();
+                }
+                phone
+            })
+            .collect();
+        (!phones.is_empty()).then_some(phones)
+    }
+
+    fn slot_phones(&mut self) -> Vec<Value> {
         let mut phones = Vec::new();
         for prefix in ["phone1", "phone2"] {
             let Some(number) = self.cell(&format!("{prefix}Number")) else { continue };
@@ -115,10 +151,46 @@ impl RowReader<'_> {
             }
             phones.push(phone);
         }
+        phones
+    }
+
+    fn phones(&mut self) -> Vec<Value> {
+        let phones = match self.listed_phones() {
+            Some(phones) => phones,
+            None => self.slot_phones(),
+        };
         let mut phones = dedupe_phones(phones);
         label_phones_sequentially(&mut phones);
         self.keep_single_primary(&mut phones, "Se marcaron varios teléfonos como principales. Solo el primero se conservará como principal.");
         phones
+    }
+
+    /// Pager codes of the structured `beepers` column.
+    fn beepers(&mut self) -> Vec<Value> {
+        let Some(text) = self.cell("beepers") else { return Vec::new() };
+        let Ok(listed) = serde_json::from_str::<Value>(&text) else {
+            self.warn("El campo de buscas no se pudo interpretar y se omitió.".to_owned());
+            return Vec::new();
+        };
+        let Some(entries) = listed.as_array() else { return Vec::new() };
+        let valid: Vec<&Value> = entries.iter().filter(|entry| is_listed_beeper(entry)).collect();
+        if valid.len() != entries.len() {
+            self.warn("Se descartaron uno o más buscas con formato inválido.".to_owned());
+        }
+        valid
+            .into_iter()
+            .map(|entry| {
+                let mut beeper = json!({ "number": entry["number"] });
+                set_optional(&mut beeper, "label", entry["label"].as_str().filter(|label| !label.is_empty()).map(str::to_owned));
+                beeper
+            })
+            .collect()
+    }
+
+    /// Ids of the rows merged into this one, from the `mergedSourceIds` column.
+    fn merged_source_ids(&self) -> Vec<Value> {
+        let listed = self.row.get("mergedSourceIds").and_then(|text| serde_json::from_str::<Value>(text).ok());
+        listed.as_ref().and_then(Value::as_array).map(|ids| ids.iter().filter(|id| id.is_string()).cloned().collect()).unwrap_or_default()
     }
 
     fn emails(&mut self) -> Vec<Value> {
@@ -170,6 +242,25 @@ impl RowReader<'_> {
     fn fields(&self, columns: &[(&str, &str)]) -> Map<String, Value> {
         columns.iter().filter_map(|(field, column)| self.cell(column).map(|value| ((*field).to_owned(), Value::String(value)))).collect()
     }
+}
+
+fn is_optional_string(value: &Value) -> bool {
+    value.is_null() || value.is_string()
+}
+
+/// A phone entry of the `phones` column with every field of the right type.
+fn is_listed_phone(entry: &Value) -> bool {
+    let is_external_number = |number: &Value| number["number"].is_string() && number["confidential"].is_boolean() && number["noPatientSharing"].is_boolean();
+
+    entry.is_object()
+        && ["number", "label", "kind"].iter().all(|field| entry[*field].is_string())
+        && ["isPrimary", "confidential", "noPatientSharing"].iter().all(|field| entry[*field].is_boolean())
+        && is_optional_string(&entry["extension"])
+        && (entry["externalNumbers"].is_null() || entry["externalNumbers"].as_array().is_some_and(|numbers| numbers.iter().all(is_external_number)))
+}
+
+fn is_listed_beeper(entry: &Value) -> bool {
+    entry.is_object() && entry["number"].is_string() && is_optional_string(&entry["label"])
 }
 
 fn set_optional(target: &mut Value, field: &str, value: Option<String>) {
@@ -260,6 +351,7 @@ fn read_row(reader: &mut RowReader<'_>, record_number: usize, editor: &str, time
     let tags = reader.list("tags", "Las etiquetas duplicadas se consolidaron.");
     let aliases = reader.list("aliases", "Los alias duplicados se consolidaron.");
     let phones = reader.phones();
+    let beepers = reader.beepers();
     let emails = reader.emails();
     let socials = reader.socials();
     let location = reader.fields(&[
@@ -271,7 +363,7 @@ fn read_row(reader: &mut RowReader<'_>, record_number: usize, editor: &str, time
         ("sector", "sector"),
         ("section", "section"),
     ]);
-    if phones.is_empty() && emails.is_empty() && socials.is_empty() && location.is_empty() {
+    if phones.is_empty() && beepers.is_empty() && emails.is_empty() && socials.is_empty() && location.is_empty() {
         issues.push("Cada fila necesita al menos un teléfono, un busca, un correo, una red social o un dato de ubicación.".to_owned());
     }
     let raw_status = reader.lowered("status");
@@ -288,13 +380,13 @@ fn read_row(reader: &mut RowReader<'_>, record_number: usize, editor: &str, time
     }
     let mut record = json!({
         "id": format!("cnt_csv_{record_number:04}"),
-        "mergedSourceIds": [],
+        "mergedSourceIds": reader.merged_source_ids(),
         "type": record_type,
         "displayName": reader.display_name,
         "person": reader.fields(&[("firstName", "firstName"), ("lastName", "lastName")]),
         "organization": organization,
         "contactMethods": { "phones": phones, "emails": emails, "socials": socials },
-        "beepers": [],
+        "beepers": beepers,
         "aliases": aliases,
         "tags": tags,
         "status": raw_status.unwrap_or_else(|| "active".to_owned()),
@@ -366,7 +458,7 @@ pub(crate) fn build_rows_preview(rows: &[ImportRow], file_name: &str, editor: &s
         "warnings": warnings,
         "previewRows": preview_rows,
     });
-    ParsedRows { records, preview }
+    ParsedRows { records, preview, beepers: Vec::new() }
 }
 
 #[cfg(test)]
@@ -387,6 +479,72 @@ mod tests {
 
     fn messages(values: &Value) -> Vec<String> {
         values.as_array().unwrap().iter().map(|value| value["message"].as_str().unwrap().to_owned()).collect()
+    }
+
+    const LISTED_PHONE: &str = r#"{"number":"1000","label":"Urgencias","kind":"fax","isPrimary":false,"confidential":true,"noPatientSharing":false}"#;
+
+    fn phones_of(parsed: &ParsedRows) -> Vec<Value> {
+        parsed.records[0]["contactMethods"]["phones"].as_array().unwrap().clone()
+    }
+
+    #[test]
+    fn reads_every_phone_of_the_structured_phone_list_instead_of_the_two_slots() {
+        let listed = format!(r#"[{LISTED_PHONE},{{"number":"1001","label":"","kind":"desconocido","isPrimary":false,"confidential":false,"noPatientSharing":true}},{{"number":"1002","label":"x","kind":"internal","isPrimary":false,"confidential":false,"noPatientSharing":false}}]"#);
+
+        let parsed = parse_one(&[("type", "other"), ("displayName", "Urgencias"), ("phones", &listed), ("phone1Number", "9999")]);
+
+        let phones = phones_of(&parsed);
+        assert_eq!(phones.iter().map(|phone| phone["number"].as_str().unwrap()).collect::<Vec<_>>(), ["1000", "1001", "1002"]);
+        assert_eq!(phones[0], json!({ "id": "ph_2_1", "label": "Número 1", "number": "1000", "kind": "fax", "isPrimary": false, "confidential": true, "noPatientSharing": false }));
+        assert_eq!(phones[1]["kind"], "internal");
+        assert_eq!(phones[1]["noPatientSharing"], true);
+        assert_eq!(parsed.preview["warningCount"], 0);
+    }
+
+    #[test]
+    fn drops_listed_phones_with_fields_of_the_wrong_type() {
+        let listed = format!(r#"[{{"number":null,"label":"a","kind":"fax","isPrimary":false,"confidential":false,"noPatientSharing":false}},{LISTED_PHONE},"texto"]"#);
+
+        let parsed = parse_one(&[("type", "other"), ("displayName", "Urgencias"), ("phones", &listed)]);
+
+        assert_eq!(phones_of(&parsed).len(), 1);
+    }
+
+    #[test]
+    fn falls_back_to_the_phone_slots_when_the_phone_list_holds_no_valid_phone() {
+        for listed in ["[]", "no es json", r#"[{"number":1}]"#, r#"{"number":"1"}"#] {
+            let parsed = parse_one(&[("type", "other"), ("displayName", "Urgencias"), ("phones", listed), ("phone1Number", "9999")]);
+
+            assert_eq!(phones_of(&parsed)[0]["number"], "9999", "{listed}");
+        }
+    }
+
+    #[test]
+    fn stores_the_pager_codes_of_a_row_and_accepts_a_row_that_has_nothing_else() {
+        let parsed = parse_one(&[("type", "other"), ("displayName", "Guardia"), ("beepers", r#"[{"number":"7001"},{"number":"7002","label":"Noche"}]"#)]);
+
+        assert_eq!(parsed.records[0]["beepers"], json!([{ "number": "7001" }, { "number": "7002", "label": "Noche" }]));
+        assert_eq!(parsed.preview["invalidRowCount"], 0);
+    }
+
+    #[test]
+    fn warns_about_pager_codes_that_cannot_be_read() {
+        let malformed = parse_one(&[("type", "other"), ("displayName", "Guardia"), ("phone1Number", "1"), ("beepers", "no es json")]);
+        let invalid = parse_one(&[("type", "other"), ("displayName", "Guardia"), ("phone1Number", "1"), ("beepers", r#"[{"number":7001},{"number":"7002"}]"#)]);
+
+        assert_eq!(messages(&malformed.preview["warnings"]), ["El campo de buscas no se pudo interpretar y se omitió."]);
+        assert_eq!(malformed.records[0]["beepers"], json!([]));
+        assert_eq!(messages(&invalid.preview["warnings"]), ["Se descartaron uno o más buscas con formato inválido."]);
+        assert_eq!(invalid.records[0]["beepers"], json!([{ "number": "7002" }]));
+    }
+
+    #[test]
+    fn keeps_the_ids_of_the_rows_merged_into_a_row() {
+        let merged = parse_one(&[("type", "other"), ("displayName", "Urgencias"), ("phone1Number", "1"), ("mergedSourceIds", r#"["urgencias-a","rayos-b",3]"#)]);
+        let plain = parse_one(&[("type", "other"), ("displayName", "Urgencias"), ("phone1Number", "1"), ("mergedSourceIds", "no es json")]);
+
+        assert_eq!(merged.records[0]["mergedSourceIds"], json!(["urgencias-a", "rayos-b"]));
+        assert_eq!(plain.records[0]["mergedSourceIds"], json!([]));
     }
 
     #[test]

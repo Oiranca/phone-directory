@@ -1,0 +1,6 @@
+{
+ "sourceName": "descriptor-mismatch.xlsx",
+ "outcome": {
+  "error": "No se pudo validar la hoja de cálculo seleccionada. El descriptor de datos del ZIP no coincide."
+ }
+}

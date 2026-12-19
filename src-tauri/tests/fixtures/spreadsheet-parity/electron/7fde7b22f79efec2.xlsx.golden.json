@@ -1,0 +1,6 @@
+{
+ "sourceName": "name-mismatch.xlsx",
+ "outcome": {
+  "error": "No se pudo validar la hoja de cálculo seleccionada. Los nombres internos del ZIP no coinciden."
+ }
+}

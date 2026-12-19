@@ -4,6 +4,7 @@
 use crate::{
     csv_reader::{CsvError, CsvText},
     import_rows::{build_rows_preview, ImportRow, ParsedRows},
+    spreadsheet_import,
 };
 
 pub(crate) const MAX_CSV_FILE_SIZE_BYTES: usize = 5 * 1024 * 1024;
@@ -19,7 +20,6 @@ const TEMPLATE_COLUMNS: [&str; 54] = [
     "social2Platform", "social2Handle", "social2Url", "social2Label", "social2IsPrimary",
     "tags", "aliases", "notes", "status",
 ];
-pub(crate) const NOT_TEMPLATE: &str = "El CSV no usa la plantilla normalizada de HospiAgenda (columnas type y displayName). La importación de CSV exportados directamente de una hoja de cálculo todavía no está disponible.";
 
 pub(crate) fn too_large() -> String {
     format!("El CSV supera el tamaño máximo permitido de {} MB. Divide el archivo antes de importarlo.", MAX_CSV_FILE_SIZE_BYTES / (1024 * 1024))
@@ -61,7 +61,8 @@ pub(crate) fn parse_csv(contents: &[u8], file_name: &str, editor: &str) -> Resul
     let csv = CsvText::new(&source);
     let (header, reading_error) = csv.header();
     if !is_normalized_template(&header) {
-        return Err(NOT_TEMPLATE.to_owned());
+        let rows = csv.sheet_rows().map_err(|error| format!("No se pudo leer el CSV: {error}."))?;
+        return spreadsheet_import::parse_sheet_csv(rows, file_name, editor);
     }
     validate_header(&header, reading_error)?;
     let records = csv.records().map_err(|error| format!("No se pudo leer el CSV: {error}."))?;
@@ -137,13 +138,36 @@ mod tests {
         assert!(parsed.records.is_empty());
     }
 
+    const NO_SUPPORTED_SHEETS: &str =
+        "No se encontraron hojas soportadas para importar. Usa Admisión Central, Urgencias, Rayos, Secretarías, Hospitales de día, UMI o Centros de salud.";
+
     #[test]
-    fn rejects_a_csv_that_is_not_the_template() {
-        assert_eq!(error("displayName,phone1Number\nAna,1\n"), NOT_TEMPLATE);
-        assert_eq!(error("status,legacyDesk,name\nactive,desk-1,Mostrador\n"), NOT_TEMPLATE);
-        assert_eq!(error("type,displayName,\nperson,Ana,\n"), NOT_TEMPLATE);
-        assert_eq!(error("\ntype,displayName\nperson,Ana\n"), NOT_TEMPLATE);
-        assert_eq!(error(""), NOT_TEMPLATE);
+    fn reads_a_csv_that_is_not_the_template_as_a_sheet_of_contacts() {
+        let parsed = parse_csv("Servicio;Número\nMantenimiento;76003\nSeguridad;76004 / 05;turno de noche\nLimpieza;76006\n".as_bytes(), "listado.csv", "Marta").unwrap();
+
+        let names: Vec<&str> = parsed.records.iter().map(|record| record["displayName"].as_str().unwrap()).collect();
+        assert_eq!(names, ["Mantenimiento", "Seguridad", "Limpieza"]);
+        assert_eq!(parsed.records[1]["contactMethods"]["phones"].as_array().unwrap().len(), 2);
+        assert_eq!(parsed.records[1]["notes"], "turno de noche");
+        // An unnamed sheet takes its department from its first label.
+        assert_eq!(parsed.records[0]["organization"]["department"], "Mantenimiento");
+        assert_eq!(parsed.preview["detectedFormat"], "exportación cruda de hoja de servicios");
+        assert_eq!(parsed.preview["detectionConfidence"], "low");
+    }
+
+    #[test]
+    fn rejects_a_csv_that_is_neither_the_template_nor_a_sheet_of_contacts() {
+        assert_eq!(error("displayName,phone1Number\nAna,1\n"), NO_SUPPORTED_SHEETS);
+        assert_eq!(error("status,legacyDesk,name\nactive,desk-1,Mostrador\n"), NO_SUPPORTED_SHEETS);
+        assert_eq!(error("type,displayName,\nperson,Ana,\n"), NO_SUPPORTED_SHEETS);
+        assert_eq!(error("\ntype,displayName\nperson,Ana\n"), NO_SUPPORTED_SHEETS);
+    }
+
+    #[test]
+    fn rejects_more_sheet_rows_than_the_row_limit() {
+        let rows: String = (0..=5000).map(|index| format!("Servicio de prueba {index},7{index:04}\n")).collect();
+
+        assert_eq!(error(&rows), "El archivo supera el límite máximo de 5000 filas. Divide el archivo e importa en lotes.");
     }
 
     #[test]

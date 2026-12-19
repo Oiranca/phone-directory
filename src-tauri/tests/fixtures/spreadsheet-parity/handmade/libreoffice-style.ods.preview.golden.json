@@ -1,0 +1,285 @@
+{
+ "records": [
+  {
+   "id": "cnt_csv_0001",
+   "externalId": "agenda-1-ana-prueba-garcia-alergia",
+   "mergedSourceIds": [],
+   "type": "person",
+   "displayName": "Ana Prueba García",
+   "person": {},
+   "organization": {
+    "service": "Alergia",
+    "role": "Enfermero/a",
+    "schedule": "8:00-15:00"
+   },
+   "location": {
+    "building": "Anexo",
+    "floor": "4"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_2_1",
+      "label": "Número 1",
+      "number": "1000",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": true,
+      "noPatientSharing": true
+     },
+     {
+      "id": "ph_2_2",
+      "label": "Número 2",
+      "number": "101",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": true,
+      "noPatientSharing": true
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "Primera línea No dar a la calle",
+   "status": "active",
+   "source": {
+    "externalId": "agenda-1-ana-prueba-garcia-alergia",
+    "sheetSlug": "agenda-1-ana-prueba-garcia",
+    "sheetRow": "alergia"
+   }
+  },
+  {
+   "id": "cnt_csv_0002",
+   "externalId": "agenda-2-almac-en-central-almac-en-central",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Almac&én <central>",
+   "person": {},
+   "organization": {
+    "service": "Almac&én <central>"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_3_1",
+      "label": "Número 1",
+      "number": "2000",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_3_3",
+      "label": "Número 2",
+      "number": "600000002",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_3_4",
+      "label": "Número 3",
+      "number": "34611",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_3_5",
+      "label": "Número 4",
+      "number": "100125",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "agenda-2-almac-en-central-almac-en-central",
+    "sheetSlug": "agenda-2-almac-en-central-almac-en",
+    "sheetRow": "central"
+   }
+  },
+  {
+   "id": "cnt_csv_0003",
+   "externalId": "agenda-3-archivo-archivo",
+   "mergedSourceIds": [
+    "agenda-3-archivo-archivo",
+    "agenda-4-archivo-archivo"
+   ],
+   "type": "other",
+   "displayName": "Archivo",
+   "person": {},
+   "organization": {
+    "service": "Archivo"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_4_1",
+      "label": "Número 1",
+      "number": "3000",
+      "externalNumbers": [],
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "agenda-3-archivo-archivo",
+    "sheetSlug": "agenda-3-archivo",
+    "sheetRow": "archivo"
+   }
+  },
+  {
+   "id": "cnt_csv_0004",
+   "externalId": "agenda-5-facultativo-a-analisis",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Facultativo/a",
+   "person": {},
+   "organization": {
+    "service": "Análisis"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_5_1",
+      "label": "Número 1",
+      "number": "1002",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "agenda-5-facultativo-a-analisis",
+    "sheetSlug": "agenda-5-facultativo-a",
+    "sheetRow": "analisis"
+   }
+  },
+  {
+   "id": "cnt_csv_0005",
+   "externalId": "agenda-6-unidad-combinada-sheet",
+   "mergedSourceIds": [],
+   "type": "supervision",
+   "displayName": "Unidad combinada",
+   "person": {},
+   "organization": {
+    "role": "Jefe/a"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_6_1",
+      "label": "Número 1",
+      "number": "1003",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "agenda-6-unidad-combinada-sheet",
+    "sheetSlug": "agenda-6-unidad-combinada",
+    "sheetRow": "sheet"
+   }
+  }
+ ],
+ "preview": {
+  "fileName": "libreoffice-style.ods",
+  "totalRowCount": 5,
+  "validRowCount": 5,
+  "invalidRowCount": 0,
+  "warningCount": 0,
+  "recordCount": 5,
+  "typeCounts": {
+   "person": 1,
+   "other": 3,
+   "supervision": 1
+  },
+  "areaCounts": {},
+  "rowIssues": [],
+  "warnings": [],
+  "previewRows": [
+   {
+    "rowNumber": 2,
+    "status": "accepted",
+    "displayName": "Ana Prueba García",
+    "type": "person",
+    "phone1Number": "1000"
+   },
+   {
+    "rowNumber": 3,
+    "status": "accepted",
+    "displayName": "Almac&én <central>",
+    "type": "other",
+    "phone1Number": "2000"
+   },
+   {
+    "rowNumber": 4,
+    "status": "accepted",
+    "displayName": "Archivo",
+    "type": "other",
+    "phone1Number": "3000"
+   },
+   {
+    "rowNumber": 5,
+    "status": "accepted",
+    "displayName": "Facultativo/a",
+    "type": "other",
+    "phone1Number": "1002"
+   },
+   {
+    "rowNumber": 6,
+    "status": "accepted",
+    "displayName": "Unidad combinada",
+    "type": "supervision",
+    "phone1Number": "1003"
+   }
+  ],
+  "detectedFormat": "exportación cruda de agenda tabular",
+  "detectionConfidence": "high",
+  "beepersSkippedRowCount": 0,
+  "socialHandleSkippedRowCount": 0,
+  "parsedBeepersCellCount": 3,
+  "incomingBeeperRecordCount": 3
+ }
+}

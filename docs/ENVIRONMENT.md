@@ -161,3 +161,24 @@ Electron profile. Requires `E2E_MASTER_IMPORT_USER_DATA_PATH` and `E2E_MASTER_IM
 - **Default:** unset
 - **Set by:** explicit agent-browser import command — do not set in `.env`
 - **Example:** `E2E_ALLOW_PERSISTENT_MASTER_IMPORT=1`
+
+### SPREADSHEET_PARITY_CAPTURE_DIR
+
+Directory where the Electron spreadsheet importer's test workbooks are copied, so the Tauri
+importer can be checked against the same bytes. Read only by `scripts/tauri-spreadsheet-parity`.
+
+- **Type:** absolute directory path
+- **Default:** unset (no workbooks are captured)
+- **Set by:** the parity capture command — do not set in `.env`
+- **Example:** `SPREADSHEET_PARITY_CAPTURE_DIR="$(mktemp -d)"`
+
+### UPDATE_SPREADSHEET_PARITY
+
+Makes the spreadsheet parity run rewrite the golden files under
+`src-tauri/tests/fixtures/spreadsheet-parity` instead of comparing against them. Requires
+`SPREADSHEET_PARITY_CAPTURE_DIR`.
+
+- **Type:** boolean flag — only `1` enables the update
+- **Default:** unset
+- **Set by:** the parity capture command — do not set in `.env`
+- **Example:** `UPDATE_SPREADSHEET_PARITY=1`

@@ -1,0 +1,6 @@
+{
+ "sourceName": "bad.xlsx",
+ "outcome": {
+  "error": "No se encontraron hojas soportadas para importar. Usa Admisión Central, Urgencias, Rayos, Secretarías, Hospitales de día, UMI o Centros de salud."
+ }
+}

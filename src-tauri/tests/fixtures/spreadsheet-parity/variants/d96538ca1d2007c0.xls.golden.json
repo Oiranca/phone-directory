@@ -1,0 +1,83 @@
+{
+ "sourceName": "all-beepers.xls",
+ "outcome": {
+  "ok": {
+   "rows": [
+    {
+     "externalId": "urgencias-urgencias-triaje-12345-sheet",
+     "type": "other",
+     "displayName": "Triaje",
+     "firstName": "",
+     "lastName": "",
+     "area": "sanitaria-asistencial",
+     "department": "Urgencias",
+     "service": "Triaje",
+     "specialty": "",
+     "role": "",
+     "schedule": "",
+     "building": "",
+     "floor": "",
+     "room": "",
+     "locationCenter": "",
+     "locationText": "",
+     "sector": "",
+     "section": "",
+     "phone1Label": "Principal",
+     "phone1Number": "12345",
+     "phone1Extension": "",
+     "phone1Kind": "internal",
+     "phone1IsPrimary": "false",
+     "phone1Confidential": "false",
+     "phone1NoPatientSharing": "false",
+     "phone1Notes": "",
+     "phone2Label": "",
+     "phone2Number": "",
+     "phone2Extension": "",
+     "phone2Kind": "",
+     "phone2IsPrimary": "",
+     "phone2Confidential": "",
+     "phone2NoPatientSharing": "",
+     "phone2Notes": "",
+     "email1": "",
+     "email1Label": "",
+     "email1IsPrimary": "",
+     "email2": "",
+     "email2Label": "",
+     "email2IsPrimary": "",
+     "social1Platform": "",
+     "social1Handle": "",
+     "social1Url": "",
+     "social1Label": "",
+     "social1IsPrimary": "",
+     "social2Platform": "",
+     "social2Handle": "",
+     "social2Url": "",
+     "social2Label": "",
+     "social2IsPrimary": "",
+     "tags": "",
+     "aliases": "",
+     "notes": "",
+     "status": "active",
+     "phones": "[{\"number\":\"12345\",\"label\":\"urgencias\",\"kind\":\"internal\",\"isPrimary\":false,\"confidential\":false,\"noPatientSharing\":false}]"
+    }
+   ],
+   "detectedFormat": "exportación cruda de hoja de servicios",
+   "detectionConfidence": "medium",
+   "beepersParseResult": {
+    "records": [
+     {
+      "deviceNumber": "7000",
+      "department": "Algún Servicio Beeper",
+      "holderType": "Principal",
+      "sourceSheet": "Buscas_Facultativos",
+      "sourceRow": 0
+     }
+    ],
+    "parsedCellCount": 4,
+    "skippedRowCount": 0
+   },
+   "beepersSkippedRowCount": 0,
+   "socialHandleSkippedRowCount": 0
+  }
+ }
+}

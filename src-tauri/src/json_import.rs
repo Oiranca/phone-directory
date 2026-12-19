@@ -29,7 +29,7 @@ use crate::{
 
 const MAX_BEEPER_IMPORT_ROWS: usize = 5000;
 const PENDING_IMPORT_TTL: Duration = Duration::from_secs(5 * 60);
-const BEEPERS_BACKUP_PREFIX: &str = "beepers-before-import-";
+pub(crate) const BEEPERS_BACKUP_PREFIX: &str = "beepers-before-import-";
 const SETTINGS_BACKUP_PREFIX: &str = "settings-before-import-";
 const COMBINED_FORMAT: &str = "hospiagenda-data";
 const COMBINED_VERSION: &str = "1.0.0";

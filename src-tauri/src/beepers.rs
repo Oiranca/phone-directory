@@ -195,6 +195,74 @@ pub fn set_team_members(
     Ok(Value::Array(members))
 }
 
+/// Identity of a pager across imports: spacing and case never tell two apart.
+fn device_key(record: &Value) -> String {
+    record["deviceNumber"].as_str().unwrap_or_default().chars().filter(|c| !crate::contacts_settings::is_ecmascript_whitespace(*c)).collect::<String>().to_lowercase()
+}
+
+fn is_blank_text(value: Option<&Value>) -> bool {
+    value.and_then(Value::as_str).is_none_or(|text| text.trim().is_empty())
+}
+
+/// The stored record completed with what the sheet adds. Nothing the stored
+/// record already says is replaced, so manual corrections survive a re-import.
+fn merge_sheet_record(stored: &Map<String, Value>, incoming: &Map<String, Value>, fingerprint: String) -> Map<String, Value> {
+    let mut merged = stored.clone();
+    for field in ["department", "holderType", "name", "category", "service", "sourceSheet"] {
+        if is_blank_text(merged.get(field)) {
+            match incoming.get(field).filter(|value| !is_blank_text(Some(value))) {
+                Some(value) => merged.insert(field.to_owned(), value.clone()),
+                None => merged.remove(field),
+            };
+        }
+    }
+    merged.entry("sourceFingerprint").or_insert(Value::String(fingerprint));
+    merged
+}
+
+/// Replaces the imported pagers with the ones read from a workbook's pager
+/// sheets and returns how many are stored. A pager already stored keeps its id
+/// and its values; the previous file is backed up under `backup_prefix` first.
+pub(crate) fn import_sheet_records(paths: &ManagedPaths, incoming: &[Value], backup_prefix: &str) -> Result<usize, String> {
+    let mut dataset = read_dataset(paths)?;
+    let stored = array(&dataset, "importedRecords")?.clone();
+    let mut known: Vec<Value> = array(&dataset, "records")?.iter().chain(&stored).cloned().collect();
+    let mut imported = Vec::with_capacity(incoming.len());
+
+    for raw in incoming {
+        let raw = raw.as_object().ok_or_else(|| "invalid imported beeper record".to_owned())?;
+        let fingerprint = imported_source_fingerprint(raw)?;
+        let key = device_key(&Value::Object(raw.clone()));
+        // By pager number first; a manually corrected number is found by its source.
+        let matching = stored
+            .iter()
+            .find(|record| device_key(record) == key)
+            .or_else(|| stored.iter().find(|record| record["manuallyEdited"] == Value::Bool(true) && record["sourceFingerprint"] == fingerprint.as_str()));
+        let record = match matching.and_then(Value::as_object) {
+            Some(existing) => merge_sheet_record(existing, raw, fingerprint),
+            None => {
+                let mut created = raw.clone();
+                created.insert("id".to_owned(), Value::String(next_id("ibsc", &known)?));
+                created.insert("sourceFingerprint".to_owned(), Value::String(fingerprint));
+                known.push(Value::Object(created.clone()));
+                created
+            }
+        };
+        imported.push(Value::Object(record));
+    }
+
+    let previous = serde_json::to_vec_pretty(&dataset).map_err(|_| "cannot serialize beepers JSON".to_owned())?;
+    let count = imported.len();
+    let available: std::collections::HashSet<String> =
+        array(&dataset, "records")?.iter().chain(&imported).filter_map(|record| record["id"].as_str().map(str::to_owned)).collect();
+    dataset["importedRecords"] = Value::Array(imported);
+    array_mut(&mut dataset, "teamMemberships")?.retain(|membership| membership["beeperId"].as_str().is_some_and(|id| available.contains(id)));
+    let dataset = validated_dataset(&dataset)?;
+    crate::backups::create_prefixed_backup(paths, backup_prefix, &previous).map_err(|error| error.to_string())?;
+    write_dataset(paths, &dataset)?;
+    Ok(count)
+}
+
 pub fn read_dataset(paths: &ManagedPaths) -> Result<Value, String> {
     match read_dataset_file(&paths.beepers_file_path) {
         Ok(dataset) => Ok(dataset),

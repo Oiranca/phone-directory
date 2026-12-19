@@ -1,0 +1,428 @@
+{
+ "records": [
+  {
+   "id": "cnt_csv_0001",
+   "externalId": "urgencias-urgencias-control-de-enfermeria-71001-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Control de enfermería",
+   "person": {},
+   "organization": {
+    "department": "Urgencias",
+    "service": "Control de enfermería",
+    "area": "sanitaria-asistencial"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_3_1",
+      "label": "Número 1",
+      "number": "71001",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": true
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "No dar a la calle",
+   "status": "active",
+   "source": {
+    "externalId": "urgencias-urgencias-control-de-enfermeria-71001-sheet",
+    "sheetSlug": "urgencias-urgencias-control-de-enfermeria-71001",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0002",
+   "externalId": "urgencias-urgencias-sala-de-espera-71004-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Sala de espera",
+   "person": {},
+   "organization": {
+    "department": "Urgencias",
+    "service": "Sala de espera",
+    "area": "sanitaria-asistencial"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_4_1",
+      "label": "Número 1",
+      "number": "71004",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "TRUE",
+   "status": "active",
+   "source": {
+    "externalId": "urgencias-urgencias-sala-de-espera-71004-sheet",
+    "sheetSlug": "urgencias-urgencias-sala-de-espera-71004",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0003",
+   "externalId": "urgencias-urgencias-mostrador-caja-071005-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Mostrador & caja",
+   "person": {},
+   "organization": {
+    "department": "Urgencias",
+    "service": "Mostrador & caja",
+    "area": "sanitaria-asistencial"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_5_1",
+      "label": "Número 1",
+      "number": "071005",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "urgencias-urgencias-mostrador-caja-071005-sheet",
+    "sheetSlug": "urgencias-urgencias-mostrador-caja-071005",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0004",
+   "externalId": "urgencias-urgencias-celadores-71006-12345711",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Celadores",
+   "person": {},
+   "organization": {
+    "department": "Urgencias",
+    "service": "Celadores",
+    "area": "sanitaria-asistencial"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_6_1",
+      "label": "Número 1",
+      "number": "71006",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_6_2",
+      "label": "Número 2",
+      "number": "12345711",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "Línea uno Línea dos | 1.23457E+11",
+   "status": "active",
+   "source": {
+    "externalId": "urgencias-urgencias-celadores-71006-12345711",
+    "sheetSlug": "urgencias-urgencias-celadores-71006",
+    "sheetRow": "12345711"
+   }
+  },
+  {
+   "id": "cnt_csv_0005",
+   "externalId": "urgencias-urgencias-admision-710075-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Admisión",
+   "person": {},
+   "organization": {
+    "department": "Urgencias",
+    "service": "Admisión",
+    "area": "sanitaria-asistencial"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_7_1",
+      "label": "Número 1",
+      "number": "710075",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "urgencias-urgencias-admision-710075-sheet",
+    "sheetSlug": "urgencias-urgencias-admision-710075",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0006",
+   "externalId": "hoja-oculta-hoja-oculta-banco-de-pruebas-74001-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Banco de pruebas",
+   "person": {},
+   "organization": {
+    "department": "Hoja Oculta",
+    "service": "Banco de pruebas",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_8_1",
+      "label": "Número 1",
+      "number": "74001",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "hoja-oculta-hoja-oculta-banco-de-pruebas-74001-sheet",
+    "sheetSlug": "hoja-oculta-hoja-oculta-banco-de-pruebas-74001",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0007",
+   "externalId": "hoja-oculta-hoja-oculta-farmacia-de-ejemplo-74002-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Farmacia de ejemplo",
+   "person": {},
+   "organization": {
+    "department": "Hoja Oculta",
+    "service": "Farmacia de ejemplo",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_9_1",
+      "label": "Número 1",
+      "number": "74002",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "hoja-oculta-hoja-oculta-farmacia-de-ejemplo-74002-sheet",
+    "sheetSlug": "hoja-oculta-hoja-oculta-farmacia-de-ejemplo-74002",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0008",
+   "externalId": "hoja-oculta-hoja-oculta-lavanderia-ficticia-74003-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Lavandería ficticia",
+   "person": {},
+   "organization": {
+    "department": "Hoja Oculta",
+    "service": "Lavandería ficticia",
+    "area": "otros"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_10_1",
+      "label": "Número 1",
+      "number": "74003",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "hoja-oculta-hoja-oculta-lavanderia-ficticia-74003-sheet",
+    "sheetSlug": "hoja-oculta-hoja-oculta-lavanderia-ficticia-74003",
+    "sheetRow": "sheet"
+   }
+  }
+ ],
+ "preview": {
+  "fileName": "excel-style.xlsx",
+  "totalRowCount": 9,
+  "validRowCount": 8,
+  "invalidRowCount": 1,
+  "warningCount": 0,
+  "recordCount": 8,
+  "typeCounts": {
+   "other": 8
+  },
+  "areaCounts": {
+   "sanitaria-asistencial": 5,
+   "otros": 3
+  },
+  "rowIssues": [
+   {
+    "rowNumber": 2,
+    "displayName": "Triaje",
+    "messages": [
+     "Cada fila necesita al menos un teléfono, un busca, un correo, una red social o un dato de ubicación."
+    ]
+   }
+  ],
+  "warnings": [],
+  "previewRows": [
+   {
+    "rowNumber": 2,
+    "status": "rejected",
+    "displayName": "Triaje",
+    "type": "other",
+    "department": "Urgencias",
+    "area": "sanitaria-asistencial",
+    "errorMessages": [
+     "Cada fila necesita al menos un teléfono, un busca, un correo, una red social o un dato de ubicación."
+    ]
+   },
+   {
+    "rowNumber": 3,
+    "status": "accepted",
+    "displayName": "Control de enfermería",
+    "type": "other",
+    "department": "Urgencias",
+    "area": "sanitaria-asistencial",
+    "phone1Number": "71001"
+   },
+   {
+    "rowNumber": 4,
+    "status": "accepted",
+    "displayName": "Sala de espera",
+    "type": "other",
+    "department": "Urgencias",
+    "area": "sanitaria-asistencial",
+    "phone1Number": "71004"
+   },
+   {
+    "rowNumber": 5,
+    "status": "accepted",
+    "displayName": "Mostrador & caja",
+    "type": "other",
+    "department": "Urgencias",
+    "area": "sanitaria-asistencial",
+    "phone1Number": "071005"
+   },
+   {
+    "rowNumber": 6,
+    "status": "accepted",
+    "displayName": "Celadores",
+    "type": "other",
+    "department": "Urgencias",
+    "area": "sanitaria-asistencial",
+    "phone1Number": "71006"
+   },
+   {
+    "rowNumber": 7,
+    "status": "accepted",
+    "displayName": "Admisión",
+    "type": "other",
+    "department": "Urgencias",
+    "area": "sanitaria-asistencial",
+    "phone1Number": "710075"
+   },
+   {
+    "rowNumber": 8,
+    "status": "accepted",
+    "displayName": "Banco de pruebas",
+    "type": "other",
+    "department": "Hoja Oculta",
+    "area": "otros",
+    "phone1Number": "74001"
+   },
+   {
+    "rowNumber": 9,
+    "status": "accepted",
+    "displayName": "Farmacia de ejemplo",
+    "type": "other",
+    "department": "Hoja Oculta",
+    "area": "otros",
+    "phone1Number": "74002"
+   },
+   {
+    "rowNumber": 10,
+    "status": "accepted",
+    "displayName": "Lavandería ficticia",
+    "type": "other",
+    "department": "Hoja Oculta",
+    "area": "otros",
+    "phone1Number": "74003"
+   }
+  ],
+  "detectedFormat": "exportación cruda de hoja de servicios",
+  "detectionConfidence": "low",
+  "beepersSkippedRowCount": 0,
+  "socialHandleSkippedRowCount": 0,
+  "parsedBeepersCellCount": 0,
+  "incomingBeeperRecordCount": 0
+ }
+}

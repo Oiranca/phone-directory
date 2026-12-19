@@ -1,0 +1,457 @@
+{
+ "records": [
+  {
+   "id": "cnt_csv_0001",
+   "externalId": "agenda-1-ana-prueba-alergia",
+   "mergedSourceIds": [],
+   "type": "person",
+   "displayName": "Ana Prueba",
+   "person": {},
+   "organization": {
+    "service": "Alergia",
+    "role": "Enfermero/a"
+   },
+   "location": {
+    "floor": "4"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_2_1",
+      "label": "Número 1",
+      "number": "1000",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": true,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_2_2",
+      "label": "Número 2",
+      "number": "101",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": true,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "agenda-1-ana-prueba-alergia",
+    "sheetSlug": "agenda-1-ana-prueba",
+    "sheetRow": "alergia"
+   }
+  },
+  {
+   "id": "cnt_csv_0002",
+   "externalId": "agenda-2-almacen-almacen",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Almacén",
+   "person": {},
+   "organization": {
+    "service": "Almacén",
+    "schedule": "8:00-15:00"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_3_1",
+      "label": "Número 1",
+      "number": "600000002",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_3_2",
+      "label": "Número 2",
+      "number": "34600000003",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_3_3",
+      "label": "Número 3",
+      "number": "34611",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "agenda-2-almacen-almacen",
+    "sheetSlug": "agenda-2-almacen",
+    "sheetRow": "almacen"
+   }
+  },
+  {
+   "id": "cnt_csv_0003",
+   "externalId": "agenda-3-facultativo-a-analisis",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Facultativo/a",
+   "person": {},
+   "organization": {
+    "service": "Análisis"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_4_1",
+      "label": "Número 1",
+      "number": "100125",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": true
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "NO PASAR LLAMADAS EXTERNAS",
+   "status": "active",
+   "source": {
+    "externalId": "agenda-3-facultativo-a-analisis",
+    "sheetSlug": "agenda-3-facultativo-a",
+    "sheetRow": "analisis"
+   }
+  },
+  {
+   "id": "cnt_csv_0004",
+   "externalId": "agenda-4-facultativo-a-analisis",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Facultativo/a",
+   "person": {},
+   "organization": {
+    "service": "Análisis"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_5_1",
+      "label": "Número 1",
+      "number": "1002",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "agenda-4-facultativo-a-analisis",
+    "sheetSlug": "agenda-4-facultativo-a",
+    "sheetRow": "analisis"
+   }
+  },
+  {
+   "id": "cnt_csv_0005",
+   "externalId": "agenda-5-archivo-archivo",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Archivo",
+   "person": {},
+   "organization": {
+    "service": "Archivo"
+   },
+   "location": {
+    "building": "2",
+    "floor": "3",
+    "sector": "B",
+    "section": "7"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_6_1",
+      "label": "Número 1",
+      "number": "1003",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_6_2",
+      "label": "Número 2",
+      "number": "1004",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_6_3",
+      "label": "Número 3",
+      "number": "1005",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "agenda-5-archivo-archivo",
+    "sheetSlug": "agenda-5-archivo",
+    "sheetRow": "archivo"
+   }
+  },
+  {
+   "id": "cnt_csv_0006",
+   "externalId": "agenda-7-12345-678",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "12345",
+   "person": {},
+   "organization": {
+    "service": "678"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_7_1",
+      "label": "Número 1",
+      "number": "1007",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "agenda-7-12345-678",
+    "sheetSlug": "agenda-7-12345",
+    "sheetRow": "678"
+   }
+  },
+  {
+   "id": "cnt_csv_0007",
+   "externalId": "sindicatos-0-delegado-ejemplo-sindicato-uno",
+   "mergedSourceIds": [],
+   "type": "person",
+   "displayName": "Delegado Ejemplo",
+   "person": {},
+   "organization": {
+    "department": "Sindicatos",
+    "service": "Sindicato Uno",
+    "role": "Administrativo/a"
+   },
+   "location": {
+    "building": "Anexo",
+    "floor": "Baja"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_8_1",
+      "label": "Número 1",
+      "number": "2001",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": true,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_8_2",
+      "label": "Número 2",
+      "number": "2002",
+      "kind": "fax",
+      "isPrimary": false,
+      "confidential": true,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_8_3",
+      "label": "Número 3",
+      "number": "600000004",
+      "kind": "corporativo",
+      "isPrimary": false,
+      "confidential": true,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [
+    {
+     "number": "7001"
+    }
+   ],
+   "aliases": [],
+   "tags": [],
+   "status": "active",
+   "source": {
+    "externalId": "sindicatos-0-delegado-ejemplo-sindicato-uno",
+    "sheetSlug": "sindicatos-0-delegado-ejemplo-sindicato",
+    "sheetRow": "uno"
+   }
+  },
+  {
+   "id": "cnt_csv_0008",
+   "externalId": "sindicatos-1-sindicato-dos-sindicato-dos",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Sindicato Dos",
+   "person": {},
+   "organization": {
+    "department": "Sindicatos",
+    "service": "Sindicato Dos",
+    "schedule": "L-V"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_9_1",
+      "label": "Número 1",
+      "number": "2003",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": true,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [
+    {
+     "number": "70025"
+    }
+   ],
+   "aliases": [],
+   "tags": [],
+   "notes": "Despacho médico",
+   "status": "active",
+   "source": {
+    "externalId": "sindicatos-1-sindicato-dos-sindicato-dos",
+    "sheetSlug": "sindicatos-1-sindicato-dos-sindicato",
+    "sheetRow": "dos"
+   }
+  }
+ ],
+ "preview": {
+  "fileName": "numeric-agenda.xls",
+  "totalRowCount": 8,
+  "validRowCount": 8,
+  "invalidRowCount": 0,
+  "warningCount": 0,
+  "recordCount": 8,
+  "typeCounts": {
+   "person": 2,
+   "other": 6
+  },
+  "areaCounts": {},
+  "rowIssues": [],
+  "warnings": [],
+  "previewRows": [
+   {
+    "rowNumber": 2,
+    "status": "accepted",
+    "displayName": "Ana Prueba",
+    "type": "person",
+    "phone1Number": "1000"
+   },
+   {
+    "rowNumber": 3,
+    "status": "accepted",
+    "displayName": "Almacén",
+    "type": "other",
+    "phone1Number": "600000002"
+   },
+   {
+    "rowNumber": 4,
+    "status": "accepted",
+    "displayName": "Facultativo/a",
+    "type": "other",
+    "phone1Number": "100125"
+   },
+   {
+    "rowNumber": 5,
+    "status": "accepted",
+    "displayName": "Facultativo/a",
+    "type": "other",
+    "phone1Number": "1002"
+   },
+   {
+    "rowNumber": 6,
+    "status": "accepted",
+    "displayName": "Archivo",
+    "type": "other",
+    "phone1Number": "1003"
+   },
+   {
+    "rowNumber": 7,
+    "status": "accepted",
+    "displayName": "12345",
+    "type": "other",
+    "phone1Number": "1007"
+   },
+   {
+    "rowNumber": 8,
+    "status": "accepted",
+    "displayName": "Delegado Ejemplo",
+    "type": "person",
+    "department": "Sindicatos",
+    "phone1Number": "2001"
+   },
+   {
+    "rowNumber": 9,
+    "status": "accepted",
+    "displayName": "Sindicato Dos",
+    "type": "other",
+    "department": "Sindicatos",
+    "phone1Number": "2003"
+   }
+  ],
+  "detectedFormat": "hoja de cálculo cruda mixta",
+  "detectionConfidence": "high",
+  "beepersSkippedRowCount": 0,
+  "socialHandleSkippedRowCount": 0,
+  "parsedBeepersCellCount": 0,
+  "incomingBeeperRecordCount": 0
+ }
+}

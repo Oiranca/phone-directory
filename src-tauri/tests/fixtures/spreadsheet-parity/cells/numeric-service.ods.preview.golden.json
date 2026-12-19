@@ -1,0 +1,355 @@
+{
+ "records": [
+  {
+   "id": "cnt_csv_0001",
+   "externalId": "urgencias-urgencias-triaje-71001-71002",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Control de enfermería",
+   "person": {},
+   "organization": {
+    "department": "Urgencias",
+    "service": "Triaje",
+    "area": "sanitaria-asistencial"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_2_1",
+      "label": "Número 1",
+      "number": "71001",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": true
+     },
+     {
+      "id": "ph_2_2",
+      "label": "Número 2",
+      "number": "71002",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": true
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "Sección: Triaje | No dar a la calle",
+   "status": "active",
+   "source": {
+    "externalId": "urgencias-urgencias-triaje-71001-71002",
+    "sheetSlug": "urgencias-urgencias-triaje-71001",
+    "sheetRow": "71002"
+   }
+  },
+  {
+   "id": "cnt_csv_0002",
+   "externalId": "urgencias-urgencias-triaje-71004-71005",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Sala de espera",
+   "person": {},
+   "organization": {
+    "department": "Urgencias",
+    "service": "Triaje",
+    "area": "sanitaria-asistencial"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_3_1",
+      "label": "Número 1",
+      "number": "71004",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_3_2",
+      "label": "Número 2",
+      "number": "71005",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "Sección: Triaje | Turno de mañana",
+   "status": "active",
+   "source": {
+    "externalId": "urgencias-urgencias-triaje-71004-71005",
+    "sheetSlug": "urgencias-urgencias-triaje-71004",
+    "sheetRow": "71005"
+   }
+  },
+  {
+   "id": "cnt_csv_0003",
+   "externalId": "urgencias-urgencias-triaje-71010-71011",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Boxes",
+   "person": {},
+   "organization": {
+    "department": "Urgencias",
+    "service": "Triaje",
+    "area": "sanitaria-asistencial"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_4_1",
+      "label": "Número 1",
+      "number": "71010",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_4_2",
+      "label": "Número 2",
+      "number": "71011",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_4_3",
+      "label": "Número 3",
+      "number": "71012",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     },
+     {
+      "id": "ph_4_4",
+      "label": "Número 4",
+      "number": "71013",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "Sección: Triaje",
+   "status": "active",
+   "source": {
+    "externalId": "urgencias-urgencias-triaje-71010-71011",
+    "sheetSlug": "urgencias-urgencias-triaje-71010",
+    "sheetRow": "71011"
+   }
+  },
+  {
+   "id": "cnt_csv_0004",
+   "externalId": "urgencias-urgencias-observacion-600000001-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Mostrador",
+   "person": {},
+   "organization": {
+    "department": "Urgencias",
+    "service": "Observación",
+    "area": "sanitaria-asistencial"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_5_1",
+      "label": "Número 1",
+      "number": "600000001",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": true,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "Sección: Observación | TRUE | Despacho médico",
+   "status": "active",
+   "source": {
+    "externalId": "urgencias-urgencias-observacion-600000001-sheet",
+    "sheetSlug": "urgencias-urgencias-observacion-600000001",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0005",
+   "externalId": "urgencias-urgencias-observacion-71020-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Celadores",
+   "person": {},
+   "organization": {
+    "department": "Urgencias",
+    "service": "Observación",
+    "area": "sanitaria-asistencial"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_6_1",
+      "label": "Número 1",
+      "number": "71020",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "Sección: Observación",
+   "status": "active",
+   "source": {
+    "externalId": "urgencias-urgencias-observacion-71020-sheet",
+    "sheetSlug": "urgencias-urgencias-observacion-71020",
+    "sheetRow": "sheet"
+   }
+  },
+  {
+   "id": "cnt_csv_0006",
+   "externalId": "urgencias-urgencias-observacion-710215-sheet",
+   "mergedSourceIds": [],
+   "type": "other",
+   "displayName": "Admisión",
+   "person": {},
+   "organization": {
+    "department": "Urgencias",
+    "service": "Observación",
+    "area": "sanitaria-asistencial"
+   },
+   "contactMethods": {
+    "phones": [
+     {
+      "id": "ph_7_1",
+      "label": "Número 1",
+      "number": "710215",
+      "kind": "internal",
+      "isPrimary": false,
+      "confidential": false,
+      "noPatientSharing": false
+     }
+    ],
+    "emails": [],
+    "socials": []
+   },
+   "beepers": [],
+   "aliases": [],
+   "tags": [],
+   "notes": "Sección: Observación | nota",
+   "status": "active",
+   "source": {
+    "externalId": "urgencias-urgencias-observacion-710215-sheet",
+    "sheetSlug": "urgencias-urgencias-observacion-710215",
+    "sheetRow": "sheet"
+   }
+  }
+ ],
+ "preview": {
+  "fileName": "numeric-service.ods",
+  "totalRowCount": 6,
+  "validRowCount": 6,
+  "invalidRowCount": 0,
+  "warningCount": 0,
+  "recordCount": 6,
+  "typeCounts": {
+   "other": 6
+  },
+  "areaCounts": {
+   "sanitaria-asistencial": 6
+  },
+  "rowIssues": [],
+  "warnings": [],
+  "previewRows": [
+   {
+    "rowNumber": 2,
+    "status": "accepted",
+    "displayName": "Control de enfermería",
+    "type": "other",
+    "department": "Urgencias",
+    "area": "sanitaria-asistencial",
+    "phone1Number": "71001"
+   },
+   {
+    "rowNumber": 3,
+    "status": "accepted",
+    "displayName": "Sala de espera",
+    "type": "other",
+    "department": "Urgencias",
+    "area": "sanitaria-asistencial",
+    "phone1Number": "71004"
+   },
+   {
+    "rowNumber": 4,
+    "status": "accepted",
+    "displayName": "Boxes",
+    "type": "other",
+    "department": "Urgencias",
+    "area": "sanitaria-asistencial",
+    "phone1Number": "71010"
+   },
+   {
+    "rowNumber": 5,
+    "status": "accepted",
+    "displayName": "Mostrador",
+    "type": "other",
+    "department": "Urgencias",
+    "area": "sanitaria-asistencial",
+    "phone1Number": "600000001"
+   },
+   {
+    "rowNumber": 6,
+    "status": "accepted",
+    "displayName": "Celadores",
+    "type": "other",
+    "department": "Urgencias",
+    "area": "sanitaria-asistencial",
+    "phone1Number": "71020"
+   },
+   {
+    "rowNumber": 7,
+    "status": "accepted",
+    "displayName": "Admisión",
+    "type": "other",
+    "department": "Urgencias",
+    "area": "sanitaria-asistencial",
+    "phone1Number": "710215"
+   }
+  ],
+  "detectedFormat": "exportación cruda de hoja de servicios",
+  "detectionConfidence": "high",
+  "beepersSkippedRowCount": 0,
+  "socialHandleSkippedRowCount": 0,
+  "parsedBeepersCellCount": 0,
+  "incomingBeeperRecordCount": 0
+ }
+}
