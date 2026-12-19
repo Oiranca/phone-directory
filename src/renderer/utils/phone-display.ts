@@ -1,5 +1,15 @@
-import type { PhoneContact } from "../../shared/types/contact";
+import type { EditablePhoneContact, PhoneContact } from "../../shared/types/contact";
 import { normalizePhoneForDedup } from "../../shared/utils/matching";
+
+/**
+ * A phone without the confidential / noPatientSharing flags of the removed
+ * hidden-phone behaviour. Stored data may still carry them; the renderer never
+ * sends them back.
+ */
+export const withoutLegacyPhoneFlags = <T extends PhoneContact | EditablePhoneContact>(phone: T): T => {
+  const { confidential: _confidential, noPatientSharing: _noPatientSharing, ...rest } = phone;
+  return rest as T;
+};
 
 /**
  * Phones of one card without a repeated number, compared digit-normalised.

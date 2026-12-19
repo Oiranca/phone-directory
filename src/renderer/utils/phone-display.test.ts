@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PhoneContact } from "../../shared/types/contact";
-import { getDistinctPhones, getPhoneExtensionsToShow } from "./phone-display";
+import { getDistinctPhones, getPhoneExtensionsToShow, withoutLegacyPhoneFlags } from "./phone-display";
 
 const phone = (id: string, number: string, extension?: string): PhoneContact => ({
   id,
@@ -58,5 +58,15 @@ describe("getDistinctPhones", () => {
     const phones = [phone("a", "ext"), phone("b", "ext")];
 
     expect(getDistinctPhones(phones)).toHaveLength(2);
+  });
+});
+
+describe("withoutLegacyPhoneFlags", () => {
+  it("removes the removed hidden-phone flags and keeps every other field", () => {
+    const stored = { ...phone("a", "928111222", "5510"), confidential: true, noPatientSharing: true, notes: "Turno de tarde" };
+
+    expect(withoutLegacyPhoneFlags(stored)).toEqual({
+      id: "a", number: "928111222", extension: "5510", kind: "internal", isPrimary: false, notes: "Turno de tarde"
+    });
   });
 });

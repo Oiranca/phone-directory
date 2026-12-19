@@ -7,6 +7,7 @@ import type { EditableContactRecord, EditableCustomField, EditableEmailContact, 
 import { reconcilePrimaryEntries } from "../../shared/utils/contacts";
 import { useToast } from "../components/feedback/ToastRegion";
 import { useAppStore } from "../store/useAppStore";
+import { withoutLegacyPhoneFlags } from "../utils/phone-display";
 import { toCompactToastMessage } from "../utils/toastMessage";
 
 export type ContactFormState = Omit<EditableContactRecord, "person" | "location" | "customFields"> & {
@@ -189,7 +190,7 @@ const toFormState = (record: EditableContactRecord): ContactFormState => ({
     section: record.location?.section
   },
   contactMethods: {
-    phones: record.contactMethods.phones,
+    phones: record.contactMethods.phones.map(withoutLegacyPhoneFlags),
     emails: record.contactMethods.emails,
     socials: record.contactMethods.socials ?? []
   },

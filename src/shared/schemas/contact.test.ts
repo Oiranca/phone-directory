@@ -318,20 +318,16 @@ describe("editableContactRecordSchema.customFields", () => {
     }
   });
 
-  it("drops the removed hidden-phone flags from a saved phone", () => {
+  it("accepts a phone without the removed hidden-phone flags", () => {
     const result = editableContactRecordSchema.safeParse({
       ...baseEditable,
       contactMethods: {
-        phones: [{ id: "ph_001", number: "123456789", kind: "interno", isPrimary: true, confidential: true, noPatientSharing: true }],
+        phones: [{ id: "ph_001", number: "123456789", kind: "interno", isPrimary: true }],
         emails: []
       }
     });
 
     expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.contactMethods.phones[0]).not.toHaveProperty("confidential");
-      expect(result.data.contactMethods.phones[0]).not.toHaveProperty("noPatientSharing");
-    }
   });
 
   it("rejects phone input that becomes empty after normalization", () => {

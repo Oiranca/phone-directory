@@ -279,8 +279,11 @@ export const editablePhoneContactSchema = z.object({
   extension: optionalTextField(),
   kind: z.string().trim().min(1, "El tipo de teléfono es obligatorio."),
   isPrimary: z.boolean(),
-  // The legacy confidential / noPatientSharing flags are not declared here, so
-  // parsing strips them: a save never writes them back.
+  // Legacy flags of the removed hidden-phone behaviour. Still accepted so the
+  // Electron main process, which is being removed, keeps validating the phones
+  // it stored; the renderer no longer sends them (see withoutLegacyPhoneFlags).
+  confidential: z.boolean().optional(),
+  noPatientSharing: z.boolean().optional(),
   notes: optionalTextField()
 });
 
