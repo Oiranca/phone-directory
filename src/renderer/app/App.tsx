@@ -15,6 +15,8 @@ import { useDirectoryUpdateCheck } from "../hooks/useDirectoryUpdateCheck";
 import { useAppStore } from "../store/useAppStore";
 import { toCompactToastMessage } from "../utils/toastMessage";
 
+const AUTO_BACKUP_FAILURE_MESSAGE = "No se pudo crear la copia de seguridad automática.";
+
 const RecoveryPanel = () => {
   const { recovery, settings, initialize, initializeRecovery } = useAppStore();
   const [isImporting, setIsImporting] = useState(false);
@@ -236,9 +238,12 @@ export const App = () => {
     }
 
     return window.hospitalDirectory.onAutoBackupFailure(({ message }) => {
+      const reason = message.trim();
       pushToast({
         type: "error",
-        message: toCompactToastMessage(message, "No se pudo crear la copia de seguridad automática.")
+        message: reason
+          ? `${AUTO_BACKUP_FAILURE_MESSAGE} Motivo: ${reason}`
+          : AUTO_BACKUP_FAILURE_MESSAGE
       });
     });
   }, [pushToast]);

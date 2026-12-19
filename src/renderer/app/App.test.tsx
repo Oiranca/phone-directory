@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
@@ -108,6 +108,46 @@ describe("App recovery flow", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it("shows the automatic backup failure reason in the toast", async () => {
+    let notify: (event: { message: string }) => void = () => undefined;
+    window.hospitalDirectory.onAutoBackupFailure = vi.fn((listener) => {
+      notify = listener;
+      return () => undefined;
+    });
+    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
+      contacts: defaultContacts,
+      settings: editableSettings
+    });
+
+    renderApp();
+    await waitFor(() => expect(window.hospitalDirectory.onAutoBackupFailure).toHaveBeenCalled());
+    act(() => notify({ message: "create directory failed for backups" }));
+
+    expect(
+      await screen.findByText(
+        "No se pudo crear la copia de seguridad automática. Motivo: create directory failed for backups"
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("falls back to the generic automatic backup message when the failure carries no reason", async () => {
+    let notify: (event: { message: string }) => void = () => undefined;
+    window.hospitalDirectory.onAutoBackupFailure = vi.fn((listener) => {
+      notify = listener;
+      return () => undefined;
+    });
+    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
+      contacts: defaultContacts,
+      settings: editableSettings
+    });
+
+    renderApp();
+    await waitFor(() => expect(window.hospitalDirectory.onAutoBackupFailure).toHaveBeenCalled());
+    act(() => notify({ message: "  " }));
+
+    expect(await screen.findByText("No se pudo crear la copia de seguridad automática.")).toBeInTheDocument();
   });
 
   it("blocks normal navigation and shows recovery actions when bootstrap returns recovery data", async () => {

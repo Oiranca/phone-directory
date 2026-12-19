@@ -1264,6 +1264,17 @@ mod tests {
         start_auto_backup_once, starts_backup_on_launch,
     };
 
+    #[test]
+    fn main_window_capability_grants_the_event_permissions_the_auto_backup_listener_needs() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities/main.json");
+        let capability: Value = serde_json::from_slice(&fs::read(&path).expect("main capability file exists")).unwrap();
+        let permissions: Vec<&str> = capability["permissions"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+
+        assert_eq!(capability["windows"], json!(["main"]));
+        assert!(permissions.contains(&"core:event:allow-listen"));
+        assert!(permissions.contains(&"core:event:allow-unlisten"));
+    }
+
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
     fn initialized_paths() -> crate::data_paths::ManagedPaths {
