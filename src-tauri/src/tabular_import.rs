@@ -231,7 +231,12 @@ fn apply_import(paths: &ManagedPaths, parsed: &ParsedRows, file_name: &str, sele
     // failure past this point does not undo them; it tells the user they changed.
     let applied_but_unrecorded = |_: String| ConfirmError { message: IMPORT_APPLIED_NOT_RECORDED.to_owned(), data_changed: true };
     let stored = contacts_settings::read_configured_contacts(paths).map_err(|error| error.to_string()).map_err(applied_but_unrecorded)?;
-    let settings = record_import(paths, &plan, file_name, audit_log).map_err(applied_but_unrecorded)?;
+    // Like the directory update, a failed record is reported on the result so the
+    // renderer reloads the replaced data and warns, instead of failing the import.
+    let (settings, record_failed) = match record_import(paths, &plan, file_name, audit_log) {
+        Ok(settings) => (settings, false),
+        Err(_) => (plan.settings.clone(), true),
+    };
 
     let mut result = crate::import_result_value(stored, &settings).map_err(applied_but_unrecorded)?;
     result["warningCount"] = parsed.preview["warningCount"].clone();
@@ -242,6 +247,9 @@ fn apply_import(paths: &ManagedPaths, parsed: &ParsedRows, file_name: &str, sele
     result["conflictPolicyCounts"] = Value::Object(plan.merged.policy_counts);
     result["beeperImportStatus"] = json!({ "status": "not-applicable", "parsedCellCount": 0 });
     result["rowIssues"] = parsed.preview["rowIssues"].clone();
+    if record_failed {
+        result["recordFailed"] = Value::Bool(true);
+    }
     Ok(result)
 }
 
@@ -443,6 +451,7 @@ mod tests {
         let watermark = read_settings(&workspace.paths.settings_file_path).unwrap()["lastImportedAt"].clone();
         assert!(watermark.is_string());
         assert_eq!(result["settings"]["lastImportedAt"], watermark);
+        assert!(result.get("recordFailed").is_none());
         let entries = workspace.audit_entries();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0], json!({
@@ -718,7 +727,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_failed_settings_write_after_the_contacts_are_stored_reports_an_applied_import() {
+    fn a_failed_settings_write_after_the_contacts_are_stored_still_returns_the_new_data() {
         use std::os::unix::fs::PermissionsExt;
 
         let workspace = workspace();
@@ -732,12 +741,13 @@ mod tests {
 
         fs::set_permissions(&data_directory, fs::Permissions::from_mode(0o700)).unwrap();
         if !enforced {
-            eprintln!("SKIPPED a_failed_settings_write_after_the_contacts_are_stored_reports_an_applied_import: directory mode bits are not enforced for this user");
+            eprintln!("SKIPPED a_failed_settings_write_after_the_contacts_are_stored_still_returns_the_new_data: directory mode bits are not enforced for this user");
             return;
         }
-        let error = result.unwrap_err();
-        assert_eq!(error.message, "La importación se aplicó, pero no se pudo registrar por completo. Recarga los datos para ver el resultado.");
-        assert!(error.data_changed);
+        let result = result.unwrap();
+        assert_eq!(result["recordFailed"], true);
+        assert_eq!(result["createdCount"], 1);
+        assert_eq!(result["contacts"]["records"].as_array().unwrap().len(), 2);
         let stored: Value = serde_json::from_slice(&fs::read(&contacts_path).unwrap()).unwrap();
         assert_eq!(stored["records"].as_array().unwrap().len(), 2);
         assert!(read_settings(&workspace.paths.settings_file_path).unwrap().get("lastImportedAt").is_none());
