@@ -5,15 +5,14 @@ import { IMPORT_BACKUP_NOTICE_TIMEOUT_MS, ImportBackupNotice } from "./ImportBac
 
 const renderNotice = () => {
   const onDismiss = vi.fn();
-  const onShowRecovery = vi.fn();
   const returnFocusRef = createRef<HTMLButtonElement>();
   const view = render(
     <>
       <button ref={returnFocusRef} type="button">Importar</button>
-      <ImportBackupNotice backupDirectoryPath="/tmp/backups" onDismiss={onDismiss} onShowRecovery={onShowRecovery} returnFocusRef={returnFocusRef} />
+      <ImportBackupNotice backupDirectoryPath="/tmp/backups" onDismiss={onDismiss} returnFocusRef={returnFocusRef} />
     </>
   );
-  return { ...view, onDismiss, onShowRecovery, returnFocusRef };
+  return { ...view, onDismiss, returnFocusRef };
 };
 
 const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
@@ -67,18 +66,15 @@ describe("ImportBackupNotice", () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
-  it("holds the countdown while focus is inside and keeps it when focus moves between its own controls", () => {
+  it("holds the countdown while focus is inside the notice", () => {
     const { onDismiss } = renderNotice();
     const close = screen.getByRole("button", { name: "Cerrar" });
-    const recovery = screen.getByRole("button", { name: "Ver cómo recuperar la copia" });
 
     act(() => close.focus());
     advance(30_000);
-    act(() => recovery.focus());
-    advance(30_000);
     expect(onDismiss).not.toHaveBeenCalled();
 
-    act(() => recovery.blur());
+    act(() => close.blur());
     advance(IMPORT_BACKUP_NOTICE_TIMEOUT_MS);
 
     expect(onDismiss).toHaveBeenCalledTimes(1);
@@ -115,11 +111,9 @@ describe("ImportBackupNotice", () => {
     expect(onDismiss).not.toHaveBeenCalled();
   });
 
-  it("offers the recovery instructions", () => {
-    const { onShowRecovery } = renderNotice();
+  it("has no recovery-instructions button", () => {
+    renderNotice();
 
-    fireEvent.click(screen.getByRole("button", { name: "Ver cómo recuperar la copia" }));
-
-    expect(onShowRecovery).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /recuperar/i })).not.toBeInTheDocument();
   });
 });

@@ -238,19 +238,6 @@ describe("DataManagementSection (Configuración data section)", () => {
     expect(screen.getByText("Última actualización del directorio")).toBeInTheDocument();
   });
 
-  it("refreshes the last backup line when a backup is made elsewhere", async () => {
-    renderPage();
-    expect(await screen.findByText(/Última copia de seguridad:/)).toBeInTheDocument();
-    window.hospitalDirectory.listBackups = vi.fn().mockResolvedValue([
-      { fileName: "contacts-2.json", createdAt: "2026-12-05T09:00:00.000Z", sizeBytes: 1 }
-    ]);
-
-    act(() => useAppStore.getState().bumpBackupsRevision());
-
-    await waitFor(() => expect(screen.getByText(/Última copia de seguridad:/)).toHaveTextContent(/dic/));
-    expect(window.hospitalDirectory.listBackups).toHaveBeenCalledTimes(1);
-  });
-
   it("clears a pending automatic backup failure once a manual backup succeeds", async () => {
     useAppStore.setState({ autoBackupFailure: { message: "Sin espacio.", failedAt: "2026-12-01T10:00:00.000Z" } });
     renderPage();
@@ -738,7 +725,7 @@ describe("DataManagementSection (Configuración data section)", () => {
       expect(dialog).toHaveTextContent("Se creará una copia de seguridad antes de aplicar los cambios.");
     });
 
-    it("tells where the backup is and links to the recovery instructions after a successful import", async () => {
+    it("tells where the backup is after a successful import", async () => {
       renderPage();
       await screen.findByText("Datos e importación");
       await openImportPicker();
@@ -749,11 +736,8 @@ describe("DataManagementSection (Configuración data section)", () => {
 
       expect(notice).toHaveTextContent("Antes de importar se guardó una copia de seguridad");
       expect(notice).toHaveTextContent("backups");
+      expect(within(notice).queryByRole("button", { name: "Ver cómo recuperar la copia" })).not.toBeInTheDocument();
       expect(currentStep()).toEqual([expect.stringContaining("Elegir archivo")]);
-
-      fireEvent.click(within(notice).getByRole("button", { name: "Ver cómo recuperar la copia" }));
-
-      expect(screen.getByText("Recuperación avanzada").closest("details")).toHaveAttribute("open");
     });
 
     it("closes the backup notice with its Cerrar button and returns focus to Importar", async () => {

@@ -2,7 +2,6 @@ import { startTransition, useCallback, useEffect, useRef, useState } from "react
 import type { BackupListItem, CsvImportCounts, CsvImportPolicySelection, CsvImportPreviewWithConflicts, JsonImportPreview, MergePolicy } from "../../../shared/types/contact";
 import { ConfirmDialog } from "../feedback/ConfirmDialog";
 import { CsvImportPreviewPanel, type CountsError } from "../feedback/CsvImportPreviewPanel";
-import { CREATE_BACKUP_BUTTON_ID } from "../feedback/AutoBackupFailureBanner";
 import { ImportSteps, type ImportStep } from "../feedback/ImportSteps";
 import { ImportBackupNotice } from "./ImportBackupNotice";
 import { LoadingStatus } from "../feedback/LoadingStatus";
@@ -93,7 +92,6 @@ export const DataManagementSection = () => {
   // True from the moment an import is applied until the next file is picked: the
   // backup taken before it is still there to recover from.
   const [showImportBackupNotice, setShowImportBackupNotice] = useState(false);
-  const recoveryDetailsRef = useRef<HTMLDetailsElement>(null);
   const csvPreviewRef = useRef<CsvImportPreviewWithConflicts | null>(null);
   const jsonPreviewRef = useRef<JsonImportPreview | null>(null);
   const confirmationInFlightRef = useRef(false);
@@ -182,16 +180,6 @@ export const DataManagementSection = () => {
       });
     }
   };
-
-  // A backup made elsewhere (the failure notice's retry) refreshes the "last backup" line.
-  const backupsRevision = useAppStore((state) => state.backupsRevision);
-  const seenBackupsRevisionRef = useRef(backupsRevision);
-  useEffect(() => {
-    if (seenBackupsRevisionRef.current === backupsRevision) return;
-    seenBackupsRevisionRef.current = backupsRevision;
-    void refreshBackups();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshBackups only closes over stable setters and pushToast
-  }, [backupsRevision]);
 
   const handleCreateBackup = async () => {
     try {
@@ -663,13 +651,6 @@ export const DataManagementSection = () => {
   // the review, so it stays on the review step instead of claiming a review already happened.
   const importStep: ImportStep = pendingConfirmation?.kind === "import-csv" ? 3 : pendingConfirmation?.kind === "import-json" || csvPreview ? 2 : 1;
 
-  const openRecoveryInstructions = () => {
-    const details = recoveryDetailsRef.current;
-    if (!details) return;
-    details.open = true;
-    details.querySelector("summary")?.focus();
-  };
-
   return (
     <section className="space-y-6">
       <div>
@@ -719,7 +700,6 @@ export const DataManagementSection = () => {
             </p>
             <div className="mt-4 flex flex-wrap gap-3">
               <button
-                id={CREATE_BACKUP_BUTTON_ID}
                 type="button"
                 onClick={() => void handleCreateBackup()}
                 disabled={isMutating}
@@ -788,7 +768,6 @@ export const DataManagementSection = () => {
           <ImportBackupNotice
             backupDirectoryPath={settings.backupDirectoryPath}
             onDismiss={() => setShowImportBackupNotice(false)}
-            onShowRecovery={openRecoveryInstructions}
             returnFocusRef={triggerButtonRef}
           />
         )}
@@ -854,7 +833,7 @@ export const DataManagementSection = () => {
               Última copia de seguridad: <span>{formatTimestamp(lastBackupAt)}</span>
             </p>
           )}
-          <details ref={recoveryDetailsRef} className="mt-6 border-t border-slate-200 pt-4">
+          <details className="mt-6 border-t border-slate-200 pt-4">
             <summary className="focus-ring cursor-pointer rounded-2xl px-4 py-3 text-sm font-semibold text-scs-blueDark">
               Recuperación avanzada
             </summary>

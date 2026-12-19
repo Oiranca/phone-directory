@@ -95,12 +95,6 @@ describe("CsvImportPreviewPanel", () => {
     expect(within(summary).getByText("Registros nuevos (se añaden)").nextElementSibling).toHaveClass("opacity-60");
   });
 
-  it("states that an automatic backup is made before importing", () => {
-    renderPanel({ ...basePreview, validRowCount: 1 });
-
-    expect(screen.getByText("Antes de importar se crea una copia de seguridad automática.")).toBeInTheDocument();
-  });
-
   it("announces recomputed update and unchanged counts in one polite status region", () => {
     const props = {
       isImporting: false,

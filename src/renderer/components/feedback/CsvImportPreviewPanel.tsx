@@ -1124,9 +1124,6 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
                   : "No se pudieron recalcular los recuentos. Cierra la vista previa y elige el archivo de nuevo."}
               </p>
             )}
-            <p className="text-xs text-slate-600">
-              Antes de importar se crea una copia de seguridad automática.
-            </p>
             <button
               type="button"
               onClick={onConfirm}
