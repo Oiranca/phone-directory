@@ -133,6 +133,12 @@ const FILTER_BAR_STICKY_TOP = `var(${APP_HEADER_HEIGHT_CSS_VAR}, 0px)`;
 const STICKY_CONTENT_TOP = `calc(var(${APP_HEADER_HEIGHT_CSS_VAR}, 0px) + var(${FILTER_BAR_HEIGHT_CSS_VAR}, 0px) + 1.5rem)`;
 const BOUNDED_CONTENT_MAX_HEIGHT = `calc(100vh - var(${APP_HEADER_HEIGHT_CSS_VAR}, 0px) - var(${FILTER_BAR_HEIGHT_CSS_VAR}, 0px) - var(${PAGE_CHROME_CSS_VAR}, 3.75rem))`;
 
+// Wording of the center select, per aggregated-center route.
+const CENTER_FILTER_WORDING = {
+  "health-centers": { label: "Centro de salud", allOption: "Todos los centros" },
+  "local-clinics": { label: "Consultorio local", allOption: "Todos los consultorios" }
+} as const;
+
 // Quick-search shortcuts for the 8 known ODS "book" sheets that are
 // already tagged via `organization.department` (an indexed, weight-5
 // Fuse.js search key — see search.service.ts). These are plain shortcuts
@@ -399,9 +405,6 @@ export const DirectoryPage = () => {
       >
         <div className="flex flex-col gap-4">
           <h2 id="directory-page-title" className="font-semibold text-scs-blueDark">{directoryTitle}</h2>
-          {centerDestination.id === "local-clinics" && (
-            <p className="text-base text-slate-500">C.L. significa Consultorio Local.</p>
-          )}
           {/* Free-text search plus a center selector on the aggregated health-center route. */}
           <div className="flex flex-col gap-3 md:flex-row md:items-end">
             <div className="flex-1">
@@ -416,21 +419,21 @@ export const DirectoryPage = () => {
                 placeholder="Buscar contacto o servicio"
                 type="search"
                 title={`Buscar en ${directoryTitle} — pulsa / para enfocar`}
-                className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-hidden ring-scs-blue transition focus-visible:border-scs-blue focus-visible:bg-white focus-visible:ring-2"
+                className="h-12 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 text-sm outline-hidden ring-scs-blue transition focus-visible:border-scs-blue focus-visible:bg-white focus-visible:ring-2"
               />
             </div>
           {(centerDestination.id === "health-centers" || centerDestination.id === "local-clinics") && (
               <div className="md:w-72">
                 <label htmlFor="health-center-filter" className="mb-2 block text-sm font-semibold text-slate-700">
-                  Centro de salud
+                  {CENTER_FILTER_WORDING[centerDestination.id].label}
                 </label>
                 <select
                   id="health-center-filter"
                   value={selectedHealthCenter}
                   onChange={(event) => setSelectedHealthCenter(event.target.value)}
-                  className="focus-ring w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700"
+                  className="focus-ring h-12 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 text-sm text-slate-700"
                 >
-                  <option value="">Todos los centros</option>
+                  <option value="">{CENTER_FILTER_WORDING[centerDestination.id].allOption}</option>
                   {healthCenterNames.map((name) => <option key={name} value={name}>{name}</option>)}
                 </select>
               </div>

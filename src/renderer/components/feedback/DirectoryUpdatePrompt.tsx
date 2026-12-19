@@ -157,6 +157,7 @@ export const DirectoryUpdatePrompt = ({ release, onDefer, onSkip, onApplied }: D
         confirmDisabled={isBusy}
         cancelDisabled={isBusy}
         busyMessage={isBusy ? "Aplicando la actualización…" : undefined}
+        dismissOnBackdrop={false}
         onConfirm={() => { void handleApply(); }}
         onCancel={handleLater}
       />

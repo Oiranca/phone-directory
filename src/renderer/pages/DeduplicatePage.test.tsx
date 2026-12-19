@@ -1393,6 +1393,32 @@ describe("DeduplicatePage", () => {
       ).toBeInTheDocument();
     });
 
+    const clickBackdrop = () => {
+      const dialog = screen.getByRole("dialog");
+      dialog.getBoundingClientRect = () => ({ left: 100, right: 500, top: 100, bottom: 400, width: 400, height: 300, x: 100, y: 100, toJSON: () => ({}) });
+      fireEvent.mouseDown(dialog, { clientX: 10, clientY: 10 });
+      fireEvent.click(dialog, { clientX: 10, clientY: 10 });
+    };
+
+    it("closes the confirm dialog on a backdrop click while no field is being edited", async () => {
+      await openConfirmDialog();
+
+      clickBackdrop();
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    });
+
+    it("keeps the confirm dialog open on a backdrop click once the field editor holds a draft", async () => {
+      await openConfirmDialog();
+      fireEvent.click(screen.getByRole("button", { name: "Editar campos antes de fusionar" }));
+      await screen.findByLabelText("Nombre");
+
+      clickBackdrop();
+
+      expect(screen.getByRole("dialog")).toBeVisible();
+      expect(screen.getByLabelText("Nombre")).toBeInTheDocument();
+    });
+
     it("prefills the Nombre field with the keep record's displayName once the editor is opened", async () => {
       await openConfirmDialog();
       fireEvent.click(screen.getByRole("button", { name: "Editar campos antes de fusionar" }));

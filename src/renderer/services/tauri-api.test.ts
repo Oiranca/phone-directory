@@ -165,9 +165,23 @@ describe("createTauriHospitalDirectoryApi", () => {
     expect(listener).toHaveBeenCalledWith({ message: "scheduler unavailable" });
   });
 
-  it("reports listener registration failure without starting automatic backups", async () => {
+  it("reports the rejection reason when listener registration fails without starting automatic backups", async () => {
     const transport = createTransport();
-    transport.listen.mockRejectedValueOnce("listener unavailable");
+    transport.listen.mockRejectedValueOnce("plugin:event|listen not allowed");
+    const listener = vi.fn();
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    api.onAutoBackupFailure(listener);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(listener).toHaveBeenCalledWith({ message: "plugin:event|listen not allowed" });
+    expect(transport.invoke).not.toHaveBeenCalled();
+  });
+
+  it("falls back to a generic reason when the rejection carries none", async () => {
+    const transport = createTransport();
+    transport.listen.mockRejectedValueOnce(undefined);
     const listener = vi.fn();
     const api = createTauriHospitalDirectoryApi(transport);
 
@@ -176,6 +190,5 @@ describe("createTauriHospitalDirectoryApi", () => {
     await Promise.resolve();
 
     expect(listener).toHaveBeenCalledWith({ message: "Automatic backup scheduler is unavailable." });
-    expect(transport.invoke).not.toHaveBeenCalled();
   });
 });

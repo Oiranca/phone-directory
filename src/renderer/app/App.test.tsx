@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
@@ -108,6 +108,51 @@ describe("App recovery flow", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  const NEXT_STEP_TOAST =
+    "No se pudo crear la copia de seguridad automática. Revisa el espacio en disco y los permisos de la carpeta de copias, o crea una copia manual desde Ajustes.";
+
+  const renderWithAutoBackupFailure = async (message: string) => {
+    let notify: (event: { message: string }) => void = () => undefined;
+    window.hospitalDirectory.onAutoBackupFailure = vi.fn((listener) => {
+      notify = listener;
+      return () => undefined;
+    });
+    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
+      contacts: defaultContacts,
+      settings: editableSettings
+    });
+
+    renderApp();
+    await waitFor(() => expect(window.hospitalDirectory.onAutoBackupFailure).toHaveBeenCalled());
+    act(() => notify({ message }));
+  };
+
+  it("replaces an internal English backup error with Spanish copy and a next step", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await renderWithAutoBackupFailure("create backup failed for backups");
+
+    expect(await screen.findByText(NEXT_STEP_TOAST)).toBeInTheDocument();
+    expect(screen.queryByText(/create backup failed/)).not.toBeInTheDocument();
+    expect(consoleError).toHaveBeenCalledWith("Automatic backup failed:", "create backup failed for backups");
+    consoleError.mockRestore();
+  });
+
+  it("shows a Spanish backend sentence without its diagnostic path suffix", async () => {
+    await renderWithAutoBackupFailure("No hay espacio suficiente en el disco. Ruta afectada: /Users/x/backups");
+
+    expect(await screen.findByText("No hay espacio suficiente en el disco.")).toBeInTheDocument();
+  });
+
+  it("uses the next-step copy when the failure carries no reason", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await renderWithAutoBackupFailure("  ");
+
+    expect(await screen.findByText(NEXT_STEP_TOAST)).toBeInTheDocument();
+    consoleError.mockRestore();
   });
 
   it("blocks normal navigation and shows recovery actions when bootstrap returns recovery data", async () => {

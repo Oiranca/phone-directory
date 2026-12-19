@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef } from 'react';
+import { useBackdropClose } from '../../hooks/useBackdropClose';
 
 interface ConfirmDialogProps {
   isOpen: boolean;
@@ -12,6 +13,11 @@ interface ConfirmDialogProps {
   confirmDisabled?: boolean;
   cancelDisabled?: boolean;
   busyMessage?: string;
+  /**
+   * Whether a click on the backdrop cancels the dialog. A dialog that would
+   * discard unsaved or staged work passes false; Escape still cancels.
+   */
+  dismissOnBackdrop?: boolean;
   /**
    * Which button receives focus when the busy status unmounts while the dialog
    * stays open (the buttons became enabled again). Cancel by default, matching
@@ -38,6 +44,7 @@ export function ConfirmDialog({
   confirmDisabled = false,
   cancelDisabled = false,
   busyMessage,
+  dismissOnBackdrop = true,
   focusOnRecover = 'cancel',
   children
 }: ConfirmDialogProps) {
@@ -47,6 +54,10 @@ export function ConfirmDialog({
   const busyStatusRef = useRef<HTMLParagraphElement>(null);
   const titleId = useId();
   const messageId = useId();
+  // A busy dialog (cancel disabled) ignores the backdrop, like Escape.
+  const backdropClose = useBackdropClose(() => {
+    if (dismissOnBackdrop && !cancelDisabled) onCancel();
+  });
 
   // Keeps a reference to the dialog node even after React removes it from the
   // tree (which happens the same render that `isOpen` flips to false), so the
@@ -123,6 +134,7 @@ export function ConfirmDialog({
   return (
     <dialog
       ref={setDialogRef}
+      {...backdropClose}
       onCancel={(event) => {
         event.preventDefault();
         if (!cancelDisabled) onCancel();

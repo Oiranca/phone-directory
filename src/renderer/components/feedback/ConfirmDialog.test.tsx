@@ -52,6 +52,85 @@ describe('ConfirmDialog', () => {
     expect(defaultProps.onCancel).toHaveBeenCalled();
   });
 
+  describe('backdrop click', () => {
+    const BOX = { left: 100, right: 500, top: 100, bottom: 400 };
+    const OUTSIDE = { clientX: 10, clientY: 10 };
+    const INSIDE_PADDING = { clientX: 110, clientY: 110 };
+
+    const renderWithBox = (props: Partial<typeof defaultProps> & Record<string, unknown> = {}) => {
+      const onCancel = vi.fn();
+      render(<ConfirmDialog {...defaultProps} onCancel={onCancel} {...props} />);
+      const dialog = screen.getByRole('dialog');
+      dialog.getBoundingClientRect = () => ({ ...BOX, width: 400, height: 300, x: 100, y: 100, toJSON: () => ({}) });
+      return { dialog, onCancel };
+    };
+
+    const press = (target: Element, point: { clientX: number; clientY: number }) => {
+      fireEvent.mouseDown(target, point);
+      fireEvent.click(target, point);
+    };
+
+    it('cancels when the backdrop is pressed and released', () => {
+      const { dialog, onCancel } = renderWithBox();
+
+      press(dialog, OUTSIDE);
+
+      expect(onCancel).toHaveBeenCalledOnce();
+    });
+
+    it('does not cancel when the dialog padding is clicked', () => {
+      const { dialog, onCancel } = renderWithBox();
+
+      press(dialog, INSIDE_PADDING);
+
+      expect(onCancel).not.toHaveBeenCalled();
+    });
+
+    it('does not cancel when content inside the dialog is clicked', () => {
+      const { onCancel } = renderWithBox();
+
+      press(screen.getByText('Confirm Delete'), OUTSIDE);
+
+      expect(onCancel).not.toHaveBeenCalled();
+    });
+
+    it('does not cancel when a selection starts inside and is released on the backdrop', () => {
+      const { dialog, onCancel } = renderWithBox();
+
+      fireEvent.mouseDown(screen.getByText('Confirm Delete'), INSIDE_PADDING);
+      fireEvent.click(dialog, OUTSIDE);
+
+      expect(onCancel).not.toHaveBeenCalled();
+    });
+
+    it('does not cancel when the press starts on the backdrop and is released inside', () => {
+      const { dialog, onCancel } = renderWithBox();
+
+      fireEvent.mouseDown(dialog, OUTSIDE);
+      fireEvent.click(dialog, INSIDE_PADDING);
+
+      expect(onCancel).not.toHaveBeenCalled();
+    });
+
+    it('stays open on backdrop click when dismissOnBackdrop is false, yet still cancels on Escape', () => {
+      const { dialog, onCancel } = renderWithBox({ dismissOnBackdrop: false });
+
+      press(dialog, OUTSIDE);
+      expect(onCancel).not.toHaveBeenCalled();
+
+      fireEvent(dialog, new Event('cancel', { cancelable: true }));
+      expect(onCancel).toHaveBeenCalledOnce();
+    });
+
+    it('stays open on backdrop click while cancel is disabled', () => {
+      const { dialog, onCancel } = renderWithBox({ cancelDisabled: true, confirmDisabled: true });
+
+      press(dialog, OUTSIDE);
+
+      expect(onCancel).not.toHaveBeenCalled();
+    });
+  });
+
   it('wires unique accessible ids for title and message', () => {
     const { rerender } = render(<ConfirmDialog {...defaultProps} />);
     const firstDialog = screen.getByRole('dialog');

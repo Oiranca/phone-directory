@@ -133,6 +133,20 @@ describe("DirectoryUpdatePrompt", () => {
     expect(api.confirmDirectoryUpdate).not.toHaveBeenCalled();
   });
 
+  it("keeps the staged review open when the backdrop is clicked", async () => {
+    const { onDefer } = renderPrompt();
+    await openReview();
+
+    const dialog = screen.getByRole("dialog");
+    dialog.getBoundingClientRect = () => ({ left: 100, right: 500, top: 100, bottom: 400, width: 400, height: 300, x: 100, y: 100, toJSON: () => ({}) });
+    fireEvent.mouseDown(dialog, { clientX: 10, clientY: 10 });
+    fireEvent.click(dialog, { clientX: 10, clientY: 10 });
+
+    expect(screen.getByRole("dialog")).toBeVisible();
+    expect(api.cancelDirectoryUpdate).not.toHaveBeenCalled();
+    expect(onDefer).not.toHaveBeenCalled();
+  });
+
   it("a failed apply shows the backend reason without claiming the data is untouched, and offers a retry", async () => {
     vi.mocked(api.confirmDirectoryUpdate).mockRejectedValue("No se pudo importar el archivo combinado ni restaurar los buscas anteriores.");
     const { onApplied, onDefer } = renderPrompt();

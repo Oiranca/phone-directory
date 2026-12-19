@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.12.1] - 2026-12-19
+
+### Fixed
+
+- Grant the Tauri main window only the event listen permissions it needs; before this, the automatic backup scheduler never started and a false "automatic backup failed" notice appeared on every launch.
+- Show a Spanish message with a next step when an automatic backup fails, without technical text.
+- Align the local clinics filter with the search input, rename it to "Consultorio local" and remove the redundant "C.L." note.
+- Close modal dialogs when clicking outside them, except while an operation is running or when closing would discard edits.
+- Remove the "Sin buscas asignados." line from teams without members.
+
 ## [0.12.0] - 2026-12-19
 
 ### Added

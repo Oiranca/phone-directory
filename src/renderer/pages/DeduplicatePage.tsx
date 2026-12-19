@@ -657,6 +657,7 @@ export const DeduplicatePage = () => {
         onConfirm={() => void handleConfirmMerge()}
         onCancel={handleCancelDialog}
         isDestructive={true}
+        dismissOnBackdrop={!overridesDraft}
       >
         {/* Additive: editing is opt-in, the default merge (no fields
             touched) behaves exactly as before. Only offered when the full

@@ -54,9 +54,11 @@ export const TAURI_COMMANDS = {
 const AUTO_BACKUP_FAILURE_EVENT = "auto_backup_failure";
 const START_AUTO_BACKUP_COMMAND = "start_auto_backup";
 
-const automaticBackupFailure = (error: unknown): AutoBackupFailureEvent => ({
-  message: error instanceof Error ? error.message : "Automatic backup scheduler is unavailable."
-});
+const automaticBackupFailure = (error: unknown): AutoBackupFailureEvent => {
+  // Tauri rejects an invoke or listen call with a plain string, not an Error.
+  const reason = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return { message: reason.trim() || "Automatic backup scheduler is unavailable." };
+};
 
 const defaultTransport: TauriTransport = {
   invoke,
