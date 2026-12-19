@@ -31,6 +31,10 @@ const renderPrompt = (release: string | null = "r1") => {
 const openReview = async () => {
   fireEvent.click(screen.getByRole("button", { name: "Revisar actualización" }));
   await screen.findByText(/Se sustituirá el directorio actual/);
+  // The review text appears when `staged` is set; `isBusy` is cleared by a later
+  // render, and while it is set the dialog shows a busy state instead of the
+  // button. Waiting for the enabled button removes that race.
+  await waitFor(() => expect(screen.getByRole("button", { name: "Aplicar actualización" })).toBeEnabled());
 };
 
 describe("DirectoryUpdatePrompt", () => {
