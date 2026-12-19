@@ -55,6 +55,13 @@ const openImportPicker = async () => {
   fireEvent.click(screen.getByRole("button", { name: "Importar" }));
 };
 
+// Conflict policy radios by their label. A role query computes the accessible name of every
+// radio on the page, which dominated the 5000-conflict tests; the label text is the same name.
+const policyRadios = (label: string) =>
+  Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter(
+    (radio) => radio.labels?.[0]?.textContent?.trim() === label
+  );
+
 const openAdvancedRecovery = () => {
   fireEvent.click(screen.getByText("Recuperación avanzada"));
 };
@@ -1109,7 +1116,7 @@ describe("DataManagementSection (Configuración data section)", () => {
 
       fireEvent.click((await screen.findAllByRole("radio", { name: "Combinar" }))[0]!);
       await waitFor(() => {
-        expect(screen.getAllByRole("radio", { name: "Combinar" })[0]).toBeChecked();
+        expect(policyRadios("Combinar")[0]).toBeChecked();
       });
 
       expect(window.hospitalDirectory.resolveCsvImportCounts).not.toHaveBeenCalled();
@@ -1243,10 +1250,10 @@ describe("DataManagementSection (Configuración data section)", () => {
       expect(await screen.findByRole("button", { name: "Reintentar" })).toBeInTheDocument();
 
       // 300 conflicts yield mid-loop; the retry must already be gone by then.
-      fireEvent.click(screen.getAllByRole("radio", { name: "Combinar" })[0]!);
+      fireEvent.click(policyRadios("Combinar")[0]!);
       expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
 
-      await waitFor(() => expect(screen.getAllByRole("radio", { name: "Combinar" })[0]).toBeChecked());
+      await waitFor(() => expect(policyRadios("Combinar")[0]).toBeChecked());
       await waitFor(() => expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeEnabled());
     });
 
@@ -1262,7 +1269,7 @@ describe("DataManagementSection (Configuración data section)", () => {
       expect(window.hospitalDirectory.resolveCsvImportCounts).toHaveBeenCalledTimes(1);
 
       // Same tick: the change is mid-loop (it yields at 250 of 300) when the import starts.
-      fireEvent.click(screen.getAllByRole("radio", { name: "Combinar" })[0]!);
+      fireEvent.click(policyRadios("Combinar")[0]!);
       fireEvent.click(screen.getByRole("button", { name: /Confirmar importación/ }));
       fireEvent.click(screen.getAllByRole("button", { name: "Confirmar importación" }).at(-1)!);
       await waitFor(() => expect(window.hospitalDirectory.importCsvDataset).toHaveBeenCalled());
@@ -1883,7 +1890,7 @@ describe("DataManagementSection (Configuración data section)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Omitir a todos" }));
 
     expect(await screen.findByText("2 de 2 resueltos")).toBeInTheDocument();
-    for (const radio of screen.getAllByRole("radio", { name: "Omitir" })) {
+    for (const radio of policyRadios("Omitir")) {
       expect(radio).toBeChecked();
     }
     expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeEnabled();
@@ -1941,7 +1948,7 @@ describe("DataManagementSection (Configuración data section)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Combinar a todos" }));
 
     expect(await screen.findByText("5000 de 5000 resueltos")).toBeInTheDocument();
-    for (const radio of screen.getAllByRole("radio", { name: "Combinar" })) {
+    for (const radio of policyRadios("Combinar")) {
       expect(radio).toBeChecked();
     }
   });
@@ -1980,11 +1987,11 @@ describe("DataManagementSection (Configuración data section)", () => {
     expect(await screen.findByText("Conflictos (5000)")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Omitir a todos" }));
-    fireEvent.click(screen.getAllByRole("radio", { name: "Combinar" })[0]!);
+    fireEvent.click(policyRadios("Combinar")[0]!);
 
     expect(await screen.findByText("5000 de 5000 resueltos")).toBeInTheDocument();
-    expect(screen.getAllByRole("radio", { name: "Combinar" })[0]).toBeChecked();
-    for (const radio of screen.getAllByRole("radio", { name: "Omitir" }).slice(1)) {
+    expect(policyRadios("Combinar")[0]).toBeChecked();
+    for (const radio of policyRadios("Omitir").slice(1)) {
       expect(radio).toBeChecked();
     }
   });
