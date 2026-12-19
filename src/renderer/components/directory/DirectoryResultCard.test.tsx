@@ -47,7 +47,52 @@ describe("DirectoryResultCard", () => {
     render(<ul><DirectoryResultCard record={hidden} /></ul>);
 
     expect(screen.getByText("928111111")).toBeInTheDocument();
-    expect(screen.getByText("Corto: 1234")).toBeInTheDocument();
+    expect(screen.getByText("1234")).toBeInTheDocument();
+    expect(screen.queryByText(/Corto/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Confidencial|No facilitar|Ver teléfono/)).not.toBeInTheDocument();
+  });
+
+  it("shows a number once when it is also the extension of a longer phone", () => {
+    const duplicated: ContactRecord = {
+      ...record,
+      contactMethods: {
+        ...record.contactMethods,
+        phones: [
+          { id: "p1", label: "General", number: "928111111", extension: "1234", kind: "internal", isPrimary: true, confidential: false, noPatientSharing: false },
+          { id: "p2", label: "Corto", number: "1234", kind: "internal", isPrimary: false, confidential: false, noPatientSharing: false }
+        ]
+      }
+    };
+    render(<ul><DirectoryResultCard record={duplicated} /></ul>);
+
+    expect(screen.getAllByText("1234")).toHaveLength(1);
+    expect(screen.getByText("928111111")).toBeInTheDocument();
+  });
+
+  it("shows a distinct extension of the list-card phone as a plain number without a label", () => {
+    const withExtension: ContactRecord = {
+      ...record,
+      contactMethods: {
+        ...record.contactMethods,
+        phones: [{ id: "p1", label: "General", number: "928111111", extension: "1234", kind: "internal", isPrimary: true, confidential: false, noPatientSharing: false }]
+      }
+    };
+    render(<ul><DirectoryResultCard record={withExtension} onSelect={() => undefined} /></ul>);
+
+    expect(screen.getByText("1234")).toBeInTheDocument();
+    expect(screen.queryByText(/Corto/)).not.toBeInTheDocument();
+  });
+
+  it("does not repeat the card number when the extension equals it", () => {
+    const sameValue: ContactRecord = {
+      ...record,
+      contactMethods: {
+        ...record.contactMethods,
+        phones: [{ id: "p1", label: "General", number: "1234", extension: "1234", kind: "internal", isPrimary: true, confidential: false, noPatientSharing: false }]
+      }
+    };
+    render(<ul><DirectoryResultCard record={sameValue} onSelect={() => undefined} /></ul>);
+
+    expect(screen.getAllByText("1234")).toHaveLength(1);
   });
 });

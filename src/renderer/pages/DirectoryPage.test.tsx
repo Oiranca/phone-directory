@@ -1606,9 +1606,28 @@ describe("DirectoryPage", () => {
 
     const list = await screen.findByRole("list", { name: "Resultados de la agenda" });
     const row = within(list).getByRole("button", { name: /admisión general/i });
-    expect(within(row).getByText("Corto: 55102")).toBeInTheDocument();
+    expect(within(row).getByText("55102")).toBeInTheDocument();
     const detail = screen.getByRole("region", { name: "Detalle del registro seleccionado" });
-    expect(within(detail).getByText("Número corto: 55102")).toBeInTheDocument();
+    expect(within(detail).getByText("55102")).toBeInTheDocument();
+    expect(screen.queryByText(/Corto/i)).not.toBeInTheDocument();
+  });
+
+  it("does not repeat in the detail panel an extension that is already listed as its own number", async () => {
+    const contacts = structuredClone(defaultContacts);
+    const [first] = contacts.records[0]!.contactMethods.phones;
+    first!.extension = "55102";
+    contacts.records[0]!.contactMethods.phones.push({
+      id: "ph-short", label: "Número 2", number: "55102", kind: "internal", isPrimary: false, confidential: false, noPatientSharing: false
+    });
+    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
+      contacts,
+      settings: { editorName: "", dataFilePath: "/tmp/data/contacts.json", backupDirectoryPath: "/tmp/backups", ui: { showInactiveByDefault: false } }
+    });
+
+    renderPage();
+
+    const detail = await screen.findByRole("region", { name: "Detalle del registro seleccionado" });
+    expect(within(detail).getAllByText("55102")).toHaveLength(1);
   });
 
   it("caps visible results to ten per page and exposes pagination", async () => {

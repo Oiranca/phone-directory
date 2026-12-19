@@ -7,6 +7,7 @@ import {
   isComposedHealthCenterName,
   isDuplicateOfDisplayName
 } from "../../utils/directory-display";
+import { getDistinctPhones, getPhoneExtensionsToShow } from "../../utils/phone-display";
 
 interface DirectoryResultCardProps {
   record: ContactRecord;
@@ -21,6 +22,8 @@ export const DirectoryResultCard = ({ record, isSelected = false, onSelect }: Di
   const readOnly = !onSelect;
   const privacyFlags = readOnly ? [] : getPhoneInlinePrivacyFlags(record.contactMethods.phones);
   const showPhoneOnCard = Boolean(primaryPhone && !primaryPhone.noPatientSharing);
+  const shownPhones = readOnly ? getDistinctPhones(record.contactMethods.phones) : primaryPhone && showPhoneOnCard ? [primaryPhone] : [];
+  const extensions = getPhoneExtensionsToShow(shownPhones);
   const listContext = [record.organization.department, buildLocationTitleFallback(record.location)]
     .filter((value, contextIndex, values) => Boolean(value?.trim()) && values.indexOf(value) === contextIndex)
     .join(" · ");
@@ -52,22 +55,15 @@ export const DirectoryResultCard = ({ record, isSelected = false, onSelect }: Di
           would still add its top margin as a blank gap. */}
       {subtitle && <p className={`mt-2 ${textWrap} text-sm text-slate-600`}>{subtitle}</p>}
       <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-        {readOnly ? (
-          record.contactMethods.phones.length > 0 ? (
-            record.contactMethods.phones.map((phone) => (
-              <span key={phone.id} className="flex flex-wrap items-center gap-2">
-                <span className="font-medium text-slate-700">{phone.number}</span>
-                {phone.extension && <span className="font-medium text-slate-600">Corto: {phone.extension}</span>}
-              </span>
-            ))
-          ) : (
-            <span className="font-medium text-slate-700">Sin teléfono</span>
-          )
+        {shownPhones.length > 0 ? (
+          shownPhones.map((phone) => (
+            <span key={phone.id} className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-slate-700">{phone.number}</span>
+              {extensions.has(phone.id) && <span className="font-medium text-slate-700">{extensions.get(phone.id)}</span>}
+            </span>
+          ))
         ) : (
-          <>
-            <span className="font-medium text-slate-700">{showPhoneOnCard ? primaryPhone?.number : primaryPhone ? "Ver teléfono en detalle" : "Sin teléfono"}</span>
-            {showPhoneOnCard && primaryPhone?.extension && <span className="font-medium text-slate-600">Corto: {primaryPhone.extension}</span>}
-          </>
+          <span className="font-medium text-slate-700">{primaryPhone ? "Ver teléfono en detalle" : "Sin teléfono"}</span>
         )}
         <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-600">{record.status === "active" ? "Activo" : "Inactivo"}</span>
         {privacyFlags.map((flag) => (
