@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router";
 import { afterEach, describe, expect, it } from "vitest";
 import { NavRail } from "./NavRail";
@@ -29,7 +29,47 @@ const NavigateToAgenda = () => {
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  useAppStore.setState({ query: "" });
+  useAppStore.setState({ query: "", autoBackupFailure: null });
+});
+
+describe("NavRail — automatic backup alert", () => {
+  const failure = { message: "", failedAt: "2026-12-01T10:00:00.000Z" };
+
+  it("marks Configuración with a text mark and an accessible name while a backup failure is pending", () => {
+    useAppStore.setState({ autoBackupFailure: failure });
+
+    renderRail();
+
+    const link = screen.getAllByRole("link", { name: "Configuración, aviso de copia" })[0]!;
+    expect(link).toHaveTextContent("Configuración");
+    expect(link.querySelector("[data-backup-alert]")).toHaveTextContent("!");
+    expect(link.querySelector("[data-backup-alert]")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("keeps the Configuración label on one line next to the mark", () => {
+    useAppStore.setState({ autoBackupFailure: failure });
+
+    renderRail();
+
+    expect(screen.getAllByText("Configuración")[0]).toHaveClass("whitespace-nowrap");
+  });
+
+  it("shows no mark once the failure is cleared", () => {
+    useAppStore.setState({ autoBackupFailure: failure });
+    renderRail();
+    act(() => useAppStore.getState().clearAutoBackupFailure());
+
+    expect(screen.getByRole("link", { name: "Configuración" })).toBeInTheDocument();
+    expect(document.querySelector("[data-backup-alert]")).not.toBeInTheDocument();
+  });
+
+  it("marks no other entry", () => {
+    useAppStore.setState({ autoBackupFailure: failure });
+
+    renderRail();
+
+    expect(document.querySelectorAll("[data-backup-alert]").length).toBe(1);
+  });
 });
 
 describe("NavRail — sections", () => {

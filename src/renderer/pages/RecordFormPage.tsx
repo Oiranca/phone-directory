@@ -103,7 +103,7 @@ export const RecordFormPage = () => {
             to="/"
             className="inline-flex rounded-full bg-scs-blue px-5 py-3 text-sm font-semibold text-white"
           >
-            Volver al directorio
+            Volver a la agenda
           </Link>
         }
       />
@@ -266,6 +266,7 @@ export const RecordFormPage = () => {
         cancelLabel="Seguir editando"
         onConfirm={() => blocker.proceed?.()}
         onCancel={() => blocker.reset?.()}
+        isDestructive
       />
       <ConfirmDialog
         isOpen={deleteConfirmOpen}

@@ -1,4 +1,5 @@
 import { ChangeEvent, useEffect, useRef, useState } from "react";
+import { AutoBackupFailureBanner } from "../components/feedback/AutoBackupFailureBanner";
 import { LoadingStatus } from "../components/feedback/LoadingStatus";
 import { StatusBanner } from "../components/feedback/StatusBanner";
 import { useToast } from "../components/feedback/ToastRegion";
@@ -345,6 +346,7 @@ export const SettingsPage = () => {
   return (
     <section aria-labelledby="settings-page-title" className="space-y-6">
       <h2 id="settings-page-title" className="sr-only">Configuración</h2>
+      <AutoBackupFailureBanner />
       {/* Tailwind 4's space-y no longer adds a top gap after the absolute sr-only heading. */}
       <section className="mt-6 rounded-3xl bg-white p-6 shadow-panel">
         <div>

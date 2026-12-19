@@ -126,6 +126,8 @@ export const NAV_RAIL_HEIGHT_CSS_VAR = "--nav-rail-height";
 
 const RailNavLink = ({ item, onNavigate, itemClasses = baseItemClasses, compact = false, disabled = false }: { item: RailNavItem; onNavigate?: () => void; itemClasses?: string; compact?: boolean; disabled?: boolean }) => {
   const setQuery = useAppStore((state) => state.setQuery);
+  // A text mark (not colour alone) on Configuración while an automatic backup failure is pending.
+  const hasBackupAlert = useAppStore((state) => state.autoBackupFailure !== null) && item.to === "/settings";
   const clearsSearch = item.to === "/" || item.to.startsWith("/centers/") || item.to === "/beeper";
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (disabled) {
@@ -143,7 +145,7 @@ const RailNavLink = ({ item, onNavigate, itemClasses = baseItemClasses, compact 
     end={item.to === "/beeper"}
     title={disabled ? `${item.title} — No disponible durante la migración` : item.title}
     aria-disabled={disabled || undefined}
-    aria-label={disabled ? `${item.label} no disponible durante la migración` : undefined}
+    aria-label={disabled ? `${item.label} no disponible durante la migración` : hasBackupAlert ? `${item.label}, aviso de copia` : undefined}
     tabIndex={disabled ? -1 : undefined}
     onClick={handleClick}
     className={({ isActive }) =>
@@ -151,7 +153,12 @@ const RailNavLink = ({ item, onNavigate, itemClasses = baseItemClasses, compact 
     }
   >
     {item.icon}
-    <span>{item.label}</span>
+    <span className={hasBackupAlert ? "whitespace-nowrap" : undefined}>{item.label}</span>
+    {hasBackupAlert && !disabled && (
+      <span aria-hidden="true" data-backup-alert className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-scs-yellow px-1 text-xs font-bold leading-none text-scs-blueDark sm:ml-auto">
+        !
+      </span>
+    )}
   </NavLink>
   );
 };

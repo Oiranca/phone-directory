@@ -2,6 +2,8 @@ import { startTransition, useCallback, useEffect, useRef, useState } from "react
 import type { BackupListItem, CsvImportCounts, CsvImportPolicySelection, CsvImportPreviewWithConflicts, JsonImportPreview, MergePolicy } from "../../../shared/types/contact";
 import { ConfirmDialog } from "../feedback/ConfirmDialog";
 import { CsvImportPreviewPanel, type CountsError } from "../feedback/CsvImportPreviewPanel";
+import { ImportSteps, type ImportStep } from "../feedback/ImportSteps";
+import { ImportBackupNotice } from "./ImportBackupNotice";
 import { LoadingStatus } from "../feedback/LoadingStatus";
 import { useToast } from "../feedback/ToastRegion";
 import { useAppStore } from "../../store/useAppStore";
@@ -71,6 +73,7 @@ type PendingConfirmation =
  */
 export const DataManagementSection = () => {
   const { contacts, settings, initialize, isLoading: storeIsLoading, bootstrapStatus, bootstrapError, ensureBootstrapLoaded } = useAppStore();
+  const clearAutoBackupFailure = useAppStore((state) => state.clearAutoBackupFailure);
   const { pushToast } = useToast();
   const [backups, setBackups] = useState<BackupListItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -86,6 +89,9 @@ export const DataManagementSection = () => {
   const [isImportingCsv, setIsImportingCsv] = useState(false);
   const [csvPreview, setCsvPreview] = useState<CsvImportPreviewWithConflicts | null>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
+  // True from the moment an import is applied until the next file is picked: the
+  // backup taken before it is still there to recover from.
+  const [showImportBackupNotice, setShowImportBackupNotice] = useState(false);
   const csvPreviewRef = useRef<CsvImportPreviewWithConflicts | null>(null);
   const jsonPreviewRef = useRef<JsonImportPreview | null>(null);
   const confirmationInFlightRef = useRef(false);
@@ -179,6 +185,7 @@ export const DataManagementSection = () => {
     try {
       setIsCreatingBackup(true);
       await window.hospitalDirectory.createBackup();
+      clearAutoBackupFailure();
       await refreshBackups();
       pushToast({
         type: "success",
@@ -239,6 +246,7 @@ export const DataManagementSection = () => {
   const handlePickAndImport = async () => {
     try {
       setIsImporting(true);
+      setShowImportBackupNotice(false);
       // The open preview is replaced: nothing from it may land on the next one.
       policyUpdateSequenceRef.current += 1;
       const previous = csvPreviewRef.current;
@@ -301,6 +309,8 @@ export const DataManagementSection = () => {
         initialize({ contacts, settings: response.settings });
       }
       await refreshBackups();
+      // Only imports that replace contacts leave a restorable contacts backup to point to.
+      if (response.kind === "contacts-import" || response.kind === "combined-import") setShowImportBackupNotice(true);
       pushToast({ type: "success", message: "Importación completada." });
     } catch (error) {
       pushToast({ type: "error", message: toCompactToastMessage(error, "No se pudo importar el archivo seleccionado.") });
@@ -378,6 +388,7 @@ export const DataManagementSection = () => {
         });
         return;
       }
+      setShowImportBackupNotice(true);
       pushToast({
         type: "success",
         message: `Importación completada. ${result.createdCount} ${result.createdCount === 1 ? "alta" : "altas"} y ${result.updatedCount} ${result.updatedCount === 1 ? "actualización" : "actualizaciones"}.${
@@ -635,6 +646,11 @@ export const DataManagementSection = () => {
     return new Date(backup.createdAt).getTime() > new Date(latest).getTime() ? backup.createdAt : latest;
   }, null);
 
+  // The spreadsheet preview panel is the review step and its dialog the confirm step. A JSON
+  // file has no preview panel: its one dialog is titled "Revisar importación JSON" and carries
+  // the review, so it stays on the review step instead of claiming a review already happened.
+  const importStep: ImportStep = pendingConfirmation?.kind === "import-csv" ? 3 : pendingConfirmation?.kind === "import-json" || csvPreview ? 2 : 1;
+
   return (
     <section className="space-y-6">
       <div>
@@ -722,6 +738,9 @@ export const DataManagementSection = () => {
                 {isImporting ? "Importando…" : "Importar"}
               </button>
             </div>
+            <div className="mt-4">
+              <ImportSteps current={importStep} />
+            </div>
           </div>
         </div>
 
@@ -743,6 +762,14 @@ export const DataManagementSection = () => {
             </svg>
             <span>Seleccionando y analizando el archivo, por favor espera…</span>
           </div>
+        )}
+
+        {showImportBackupNotice && (
+          <ImportBackupNotice
+            backupDirectoryPath={settings.backupDirectoryPath}
+            onDismiss={() => setShowImportBackupNotice(false)}
+            returnFocusRef={triggerButtonRef}
+          />
         )}
 
         {csvPreview && (

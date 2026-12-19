@@ -115,7 +115,7 @@ describe("ToastRegion", () => {
   it("keeps toasts with different titles visible", () => {
     render(
       <ToastProvider>
-        <ToastTrigger message="Configuración guardada." type="success" title="Directorio" />
+        <ToastTrigger message="Configuración guardada." type="success" title="Agenda" />
         <ToastTrigger message="Configuración guardada." type="success" title="Preferencias" />
       </ToastProvider>
     );
@@ -124,7 +124,7 @@ describe("ToastRegion", () => {
     fireEvent.click(triggers[0]);
     fireEvent.click(triggers[1]);
 
-    expect(screen.getByText("Directorio")).toBeInTheDocument();
+    expect(screen.getByText("Agenda")).toBeInTheDocument();
     expect(screen.getByText("Preferencias")).toBeInTheDocument();
     expect(screen.getAllByRole("status")).toHaveLength(2);
   });

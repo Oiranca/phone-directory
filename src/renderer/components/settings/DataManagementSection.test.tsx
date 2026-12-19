@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultContacts } from "../../../shared/fixtures/defaultContacts";
@@ -54,6 +54,13 @@ const renderPage = () =>
 const openImportPicker = async () => {
   fireEvent.click(screen.getByRole("button", { name: "Importar" }));
 };
+
+// Conflict policy radios by their label. A role query computes the accessible name of every
+// radio on the page, which dominated the 5000-conflict tests; the label text is the same name.
+const policyRadios = (label: string) =>
+  Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter(
+    (radio) => radio.labels?.[0]?.textContent?.trim() === label
+  );
 
 const openAdvancedRecovery = () => {
   fireEvent.click(screen.getByText("Recuperación avanzada"));
@@ -227,9 +234,18 @@ describe("DataManagementSection (Configuración data section)", () => {
     // The fetched backup inventory now only drives the single
     // "Última copia de seguridad" date indicator — no per-backup list.
     expect(await screen.findByText(/Última copia de seguridad:/)).toBeInTheDocument();
-    expect(screen.getByText("Registros totales en memoria")).toBeInTheDocument();
-    expect(screen.getByText(String(defaultContacts.records.length))).toBeInTheDocument();
+    expect(screen.getByText("Registros totales en memoria").nextElementSibling).toHaveTextContent(String(defaultContacts.records.length));
     expect(screen.getByText("Última actualización del directorio")).toBeInTheDocument();
+  });
+
+  it("clears a pending automatic backup failure once a manual backup succeeds", async () => {
+    useAppStore.setState({ autoBackupFailure: { message: "Sin espacio.", failedAt: "2026-12-01T10:00:00.000Z" } });
+    renderPage();
+    await screen.findByText("Datos e importación");
+
+    fireEvent.click(screen.getByRole("button", { name: "Crear copia de seguridad" }));
+
+    await waitFor(() => expect(useAppStore.getState().autoBackupFailure).toBeNull());
   });
 
   it("distinguishes local contact backups from the portable combined export", async () => {
@@ -666,6 +682,147 @@ describe("DataManagementSection (Configuración data section)", () => {
     expect(await screen.findByText("Importación completada. 1 alta y 1 actualización.")).toBeInTheDocument();
   });
 
+  describe("import steps and backup notice", () => {
+    const currentStep = (scope: HTMLElement | Document = document) =>
+      Array.from(scope.querySelectorAll('ol[aria-label="Pasos de la importación"] [aria-current="step"]')).map((item) => item.textContent);
+
+    it("starts on the first step", async () => {
+      renderPage();
+
+      await screen.findByText("Datos e importación");
+
+      expect(currentStep()).toEqual([expect.stringContaining("Elegir archivo")]);
+    });
+
+    it("moves to review when a spreadsheet preview opens and to confirm when the dialog opens", async () => {
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+      await screen.findByText("Vista previa importación");
+
+      expect(currentStep()).toEqual([expect.stringContaining("Revisar")]);
+
+      fireEvent.click(screen.getByRole("button", { name: /Confirmar importación/ }));
+      const dialog = await screen.findByRole("dialog");
+
+      expect(currentStep()).toEqual([expect.stringContaining("Confirmar")]);
+      expect(within(dialog).queryByRole("list", { name: "Pasos de la importación" })).not.toBeInTheDocument();
+    });
+
+    it("keeps a JSON file on the review step, since its one dialog is the review, and states the backup", async () => {
+      window.hospitalDirectory.pickAndImportDataset = vi.fn().mockResolvedValue({
+        kind: "json-preview",
+        preview: { importToken: "contacts-json", fileName: "contacts.json", detectedType: "contacts", recordCount: 1, currentRecordCount: 2 }
+      });
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+
+      const dialog = await screen.findByRole("dialog");
+
+      expect(currentStep()).toEqual([expect.stringContaining("Revisar")]);
+      expect(within(dialog).queryByRole("list", { name: "Pasos de la importación" })).not.toBeInTheDocument();
+      expect(dialog).toHaveTextContent("Se creará una copia de seguridad antes de aplicar los cambios.");
+    });
+
+    it("tells where the backup is after a successful import", async () => {
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+      fireEvent.click(await screen.findByRole("button", { name: /Confirmar importación/ }));
+      fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
+
+      const notice = await screen.findByRole("region", { name: "Copia de seguridad de la importación" });
+
+      expect(notice).toHaveTextContent("Antes de importar se guardó una copia de seguridad");
+      expect(notice).toHaveTextContent("backups");
+      expect(within(notice).queryByRole("button", { name: "Ver cómo recuperar la copia" })).not.toBeInTheDocument();
+      expect(currentStep()).toEqual([expect.stringContaining("Elegir archivo")]);
+    });
+
+    it("closes the backup notice with its Cerrar button and returns focus to Importar", async () => {
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+      fireEvent.click(await screen.findByRole("button", { name: /Confirmar importación/ }));
+      fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
+      const notice = await screen.findByRole("region", { name: "Copia de seguridad de la importación" });
+      within(notice).getByRole("button", { name: "Cerrar" }).focus();
+
+      fireEvent.click(within(notice).getByRole("button", { name: "Cerrar" }));
+
+      expect(screen.queryByRole("region", { name: "Copia de seguridad de la importación" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Importar" })).toHaveFocus();
+    });
+
+    it.each([
+      ["settings", { kind: "settings-import", settings: editableSettings }, { importToken: "s", fileName: "settings.json", detectedType: "settings" }],
+      ["beepers", { kind: "beepers-import", recordCount: 1, importedRecordCount: 0 }, { importToken: "b", fileName: "beepers.json", detectedType: "beepers", recordCount: 1, importedBeeperRecordCount: 0, teamCount: 0, currentBeeperRecordCount: 0 }]
+    ])("does not point to a restorable backup after a %s-only JSON import", async (_name, confirmResult, preview) => {
+      window.hospitalDirectory.pickAndImportDataset = vi.fn().mockResolvedValue({ kind: "json-preview", preview });
+      window.hospitalDirectory.confirmJsonImport = vi.fn().mockResolvedValue(confirmResult);
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Importar archivo" }));
+
+      await screen.findByText("Importación completada.");
+      expect(screen.queryByRole("region", { name: "Copia de seguridad de la importación" })).not.toBeInTheDocument();
+    });
+
+    it("shows the backup notice after a contacts JSON import", async () => {
+      window.hospitalDirectory.pickAndImportDataset = vi.fn().mockResolvedValue({
+        kind: "json-preview",
+        preview: { importToken: "contacts-json", fileName: "contacts.json", detectedType: "contacts", recordCount: 1, currentRecordCount: 2 }
+      });
+      window.hospitalDirectory.confirmJsonImport = vi.fn().mockResolvedValue({ kind: "contacts-import", result: defaultJsonImportResult });
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Importar archivo" }));
+
+      expect(await screen.findByRole("region", { name: "Copia de seguridad de la importación" })).toBeInTheDocument();
+    });
+
+    it.each([
+      ["could not be recorded", { recordFailed: true }],
+      ["lost the buscas", { beeperImportStatus: { status: "partial-failure", parsedCellCount: 1 } }]
+    ])("does not claim a clean import when a spreadsheet import %s", async (_name, override) => {
+      window.hospitalDirectory.importCsvDataset = vi.fn().mockResolvedValue({
+        contacts: defaultContacts, settings: editableSettings, recordCount: 1, warningCount: 0, invalidRowCount: 0,
+        createdCount: 1, updatedCount: 0, conflictCount: 0, rowIssues: [],
+        beeperImportStatus: { status: "not-applicable", parsedCellCount: 0 }, ...override
+      });
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+      fireEvent.click(await screen.findByRole("button", { name: /Confirmar importación/ }));
+      fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
+
+      await waitFor(() => expect(window.hospitalDirectory.importCsvDataset).toHaveBeenCalled());
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(screen.queryByRole("region", { name: "Copia de seguridad de la importación" })).not.toBeInTheDocument();
+    });
+
+    it("clears the backup notice when another file is picked", async () => {
+      window.hospitalDirectory.pickAndImportDataset = vi.fn()
+        .mockResolvedValueOnce({ kind: "csv-preview", preview: { ...defaultCsvPreview, conflictCount: 0, conflictedRecords: [], policiesResolved: true } })
+        .mockResolvedValueOnce({ kind: "cancelled" });
+      renderPage();
+      await screen.findByText("Datos e importación");
+      await openImportPicker();
+      fireEvent.click(await screen.findByRole("button", { name: /Confirmar importación/ }));
+      fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
+      await screen.findByRole("region", { name: "Copia de seguridad de la importación" });
+
+      await openImportPicker();
+
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Copia de seguridad de la importación" })).not.toBeInTheDocument());
+    });
+  });
+
   it("keeps focus on the spreadsheet import status while the confirmation is applying", async () => {
     let resolveImport!: (result: unknown) => void;
     window.hospitalDirectory.importCsvDataset = vi.fn().mockReturnValue(new Promise((resolve) => { resolveImport = resolve; }));
@@ -943,7 +1100,7 @@ describe("DataManagementSection (Configuración data section)", () => {
 
       fireEvent.click((await screen.findAllByRole("radio", { name: "Combinar" }))[0]!);
       await waitFor(() => {
-        expect(screen.getAllByRole("radio", { name: "Combinar" })[0]).toBeChecked();
+        expect(policyRadios("Combinar")[0]).toBeChecked();
       });
 
       expect(window.hospitalDirectory.resolveCsvImportCounts).not.toHaveBeenCalled();
@@ -1077,10 +1234,10 @@ describe("DataManagementSection (Configuración data section)", () => {
       expect(await screen.findByRole("button", { name: "Reintentar" })).toBeInTheDocument();
 
       // 300 conflicts yield mid-loop; the retry must already be gone by then.
-      fireEvent.click(screen.getAllByRole("radio", { name: "Combinar" })[0]!);
+      fireEvent.click(policyRadios("Combinar")[0]!);
       expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
 
-      await waitFor(() => expect(screen.getAllByRole("radio", { name: "Combinar" })[0]).toBeChecked());
+      await waitFor(() => expect(policyRadios("Combinar")[0]).toBeChecked());
       await waitFor(() => expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeEnabled());
     });
 
@@ -1096,7 +1253,7 @@ describe("DataManagementSection (Configuración data section)", () => {
       expect(window.hospitalDirectory.resolveCsvImportCounts).toHaveBeenCalledTimes(1);
 
       // Same tick: the change is mid-loop (it yields at 250 of 300) when the import starts.
-      fireEvent.click(screen.getAllByRole("radio", { name: "Combinar" })[0]!);
+      fireEvent.click(policyRadios("Combinar")[0]!);
       fireEvent.click(screen.getByRole("button", { name: /Confirmar importación/ }));
       fireEvent.click(screen.getAllByRole("button", { name: "Confirmar importación" }).at(-1)!);
       await waitFor(() => expect(window.hospitalDirectory.importCsvDataset).toHaveBeenCalled());
@@ -1717,7 +1874,7 @@ describe("DataManagementSection (Configuración data section)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Omitir a todos" }));
 
     expect(await screen.findByText("2 de 2 resueltos")).toBeInTheDocument();
-    for (const radio of screen.getAllByRole("radio", { name: "Omitir" })) {
+    for (const radio of policyRadios("Omitir")) {
       expect(radio).toBeChecked();
     }
     expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeEnabled();
@@ -1775,7 +1932,7 @@ describe("DataManagementSection (Configuración data section)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Combinar a todos" }));
 
     expect(await screen.findByText("5000 de 5000 resueltos")).toBeInTheDocument();
-    for (const radio of screen.getAllByRole("radio", { name: "Combinar" })) {
+    for (const radio of policyRadios("Combinar")) {
       expect(radio).toBeChecked();
     }
   });
@@ -1814,11 +1971,11 @@ describe("DataManagementSection (Configuración data section)", () => {
     expect(await screen.findByText("Conflictos (5000)")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Omitir a todos" }));
-    fireEvent.click(screen.getAllByRole("radio", { name: "Combinar" })[0]!);
+    fireEvent.click(policyRadios("Combinar")[0]!);
 
     expect(await screen.findByText("5000 de 5000 resueltos")).toBeInTheDocument();
-    expect(screen.getAllByRole("radio", { name: "Combinar" })[0]).toBeChecked();
-    for (const radio of screen.getAllByRole("radio", { name: "Omitir" }).slice(1)) {
+    expect(policyRadios("Combinar")[0]).toBeChecked();
+    for (const radio of policyRadios("Omitir").slice(1)) {
       expect(radio).toBeChecked();
     }
   });

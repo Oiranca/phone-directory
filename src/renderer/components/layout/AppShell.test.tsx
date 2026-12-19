@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { FormEvent } from "react";
-import { MemoryRouter, useLocation } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
 import { useAppStore } from "../../store/useAppStore";
@@ -186,6 +186,162 @@ describe("AppShell — default mode", () => {
     fireEvent.keyDown(activeField, { key: "/" });
 
     expect(activeField).toHaveFocus();
+  });
+
+  it.each([
+    ["Ctrl+K", { key: "k", ctrlKey: true }],
+    ["Cmd+K", { key: "K", metaKey: true }]
+  ])("focuses the page search with %s", (_label, init) => {
+    render(
+      <MemoryRouter future={future}>
+        <AppShell>
+          <input data-page-search aria-label="Buscar contactos" />
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    const notPrevented = fireEvent.keyDown(window, init);
+
+    expect(screen.getByLabelText("Buscar contactos")).toHaveFocus();
+    expect(notPrevented).toBe(false);
+  });
+
+  it("focuses the page search with Ctrl+K even when another text field has focus", () => {
+    render(
+      <MemoryRouter future={future}>
+        <AppShell>
+          <input data-page-search aria-label="Buscar contactos" />
+          <input aria-label="Campo activo" />
+        </AppShell>
+      </MemoryRouter>
+    );
+    const activeField = screen.getByLabelText("Campo activo");
+    activeField.focus();
+
+    fireEvent.keyDown(activeField, { key: "k", ctrlKey: true });
+
+    expect(screen.getByLabelText("Buscar contactos")).toHaveFocus();
+  });
+
+  it("accepts a slash typed with Shift, as on layouts where slash needs it", () => {
+    render(
+      <MemoryRouter future={future}>
+        <AppShell>
+          <input data-page-search aria-label="Buscar contactos" />
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    fireEvent.keyDown(window, { key: "/", code: "Digit7", shiftKey: true });
+
+    expect(screen.getByLabelText("Buscar contactos")).toHaveFocus();
+  });
+
+  it.each([
+    ["slash", { key: "/" }],
+    ["Ctrl+K", { key: "k", ctrlKey: true }]
+  ])("does nothing on a page without a search when %s is pressed, so no unsaved work is lost", (_label, init) => {
+    render(
+      <MemoryRouter initialEntries={["/settings"]} future={future}>
+        <AppShell>
+          <LocationProbe />
+          <button type="button">Guardar</button>
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    const notPrevented = fireEvent.keyDown(window, init);
+
+    expect(screen.getByTestId("location")).toHaveTextContent("/settings");
+    expect(notPrevented).toBe(true);
+  });
+
+  it.each([
+    ["slash", { key: "/" }],
+    ["Ctrl+K", { key: "k", ctrlKey: true }]
+  ])("ignores %s while a modal dialog is open", (_label, init) => {
+    render(
+      <MemoryRouter initialEntries={["/settings"]} future={future}>
+        <AppShell>
+          <LocationProbe />
+          <input data-page-search aria-label="Buscar contactos" />
+          <dialog open aria-label="Confirmar">
+            <button type="button">Cancelar</button>
+          </dialog>
+        </AppShell>
+      </MemoryRouter>
+    );
+    const dialogButton = screen.getByRole("button", { name: "Cancelar" });
+    dialogButton.focus();
+
+    fireEvent.keyDown(dialogButton, init);
+
+    expect(screen.getByLabelText("Buscar contactos")).not.toHaveFocus();
+    expect(screen.getByTestId("location")).toHaveTextContent("/settings");
+  });
+
+  it("ignores slash and Ctrl+K while an input method composition is in progress", () => {
+    render(
+      <MemoryRouter future={future}>
+        <AppShell>
+          <input data-page-search aria-label="Buscar contactos" />
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    fireEvent.keyDown(window, { key: "/", isComposing: true });
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true, isComposing: true });
+
+    expect(screen.getByLabelText("Buscar contactos")).not.toHaveFocus();
+  });
+
+  it("does not turn Alt+slash into a search shortcut", () => {
+    render(
+      <MemoryRouter future={future}>
+        <AppShell>
+          <input data-page-search aria-label="Buscar contactos" />
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    fireEvent.keyDown(window, { key: "/", altKey: true });
+
+    expect(screen.getByLabelText("Buscar contactos")).not.toHaveFocus();
+  });
+
+  it("keeps focus on a search field that autofocused after a route change", () => {
+    const SearchRoutes = () => (
+      <Routes>
+        <Route path="/" element={<p>Sin búsqueda</p>} />
+        <Route path="/beeper" element={<input data-page-search aria-label="Buscar contactos" ref={(node) => node?.focus()} />} />
+      </Routes>
+    );
+    render(
+      <MemoryRouter future={future}>
+        <AppShell>
+          <SearchRoutes />
+        </AppShell>
+      </MemoryRouter>
+    );
+    expect(screen.queryByLabelText("Buscar contactos")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("link", { name: "Buscas" })[0]!);
+
+    expect(screen.getByLabelText("Buscar contactos")).toHaveFocus();
+  });
+
+  it("still moves focus to the main region on a route change when the page has no search", () => {
+    render(
+      <MemoryRouter future={future}>
+        <AppShell>
+          <p>child</p>
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    fireEvent.click(screen.getAllByRole("link", { name: "Buscas" })[0]!);
+
+    expect(screen.getByRole("main")).toHaveFocus();
   });
 
   it("opens the new record route with modifier+n", () => {

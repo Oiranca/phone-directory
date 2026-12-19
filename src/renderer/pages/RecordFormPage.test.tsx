@@ -38,7 +38,7 @@ const editableSettings = {
 const renderWithRoute = (initialEntry: string) => {
   const router = createMemoryRouter(
     [
-      { path: "/", element: <div>Directorio</div> },
+      { path: "/", element: <div>Agenda</div> },
       { path: "/contacts/new", element: <RecordFormPage /> },
       { path: "/contacts/:id/edit", element: <RecordFormPage /> }
     ],
@@ -326,7 +326,7 @@ describe("RecordFormPage", () => {
     expect(
       screen.getByText("El registro solicitado ya no está disponible o fue eliminado.")
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Volver al directorio" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Volver a la agenda" })).toBeInTheDocument();
 
     // Focus moves to the heading on mount since this state can be reached via
     // direct navigation (e.g. a stale link) with no prior focus context.
@@ -814,6 +814,18 @@ describe("RecordFormPage", () => {
         expect(router.state.location.pathname).toBe("/");
       });
       expect(screen.queryByText("¿Seguro que quieres salir? Los cambios no guardados se perderán.")).not.toBeInTheDocument();
+    });
+
+    it("styles Salir sin guardar as destructive and leaves focus on Seguir editando", async () => {
+      renderWithRoute("/contacts/new");
+      expect(await screen.findByText("Alta de contacto")).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText(/nombre visible/i), { target: { value: "Hospital Norte" } });
+
+      fireEvent.click(screen.getByRole("link", { name: "Cancelar sin guardar los cambios" }));
+      await screen.findByText("¿Seguro que quieres salir? Los cambios no guardados se perderán.");
+
+      expect(screen.getByRole("button", { name: "Salir sin guardar" })).toHaveClass("state-destructive");
+      expect(screen.getByRole("button", { name: "Seguir editando" })).toHaveFocus();
     });
 
     it("allows navigation from a dirty form after confirming Salir sin guardar", async () => {

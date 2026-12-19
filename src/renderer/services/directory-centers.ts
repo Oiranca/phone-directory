@@ -3,8 +3,8 @@ import type { ContactRecord } from "../../shared/types/contact";
 export const DIRECTORY_CENTER_DESTINATIONS = [
   {
     id: "hugcdn",
-    label: "Directorio",
-    title: "Directorio — Alt+1",
+    label: "Agenda",
+    title: "Agenda — Alt+1",
     aliases: [
       "HUGCDN",
       "Hospital Universitario de Gran Canaria Doctor Negrín",
