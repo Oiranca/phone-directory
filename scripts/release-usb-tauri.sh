@@ -91,10 +91,15 @@ fi
 
 log "Checking the Windows GNU toolchain"
 missing=()
+command -v rustup >/dev/null 2>&1 || missing+=("rustup (https://rustup.rs)")
+command -v cargo >/dev/null 2>&1 || missing+=("cargo (https://rustup.rs)")
 command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 || missing+=("x86_64-w64-mingw32-gcc (brew install mingw-w64)")
 command -v x86_64-w64-mingw32-windres >/dev/null 2>&1 || missing+=("x86_64-w64-mingw32-windres (brew install mingw-w64)")
-if ! rustup target list --installed 2>/dev/null | grep -qx "$RUST_TARGET"; then
+if command -v rustup >/dev/null 2>&1 && ! rustup target list --installed 2>/dev/null | grep -qx "$RUST_TARGET"; then
   missing+=("rust target $RUST_TARGET (rustup target add $RUST_TARGET)")
+fi
+if ! pnpm exec tauri --version >/dev/null 2>&1; then
+  missing+=("tauri CLI (pnpm install --frozen-lockfile)")
 fi
 if [[ ${#missing[@]} -gt 0 ]]; then
   echo "Missing build requirements:" >&2
@@ -113,6 +118,8 @@ log "Running dependency audit"
 # sentinels are unset; SKIP_AUDIT / SKIP_AUDIT_REASON stay reachable and are
 # recorded in the manifest by the gate.
 unset AUDIT_GATE_TEST_MODE AUDIT_ALLOWLIST
+# An inherited TAURI_CONFIG would override tauri.conf.json for the build.
+unset TAURI_CONFIG
 # shellcheck source=scripts/lib/audit-gate.sh
 source "$REPO_ROOT/scripts/lib/audit-gate.sh"
 AUDIT_STATUS_LINE=""
@@ -128,6 +135,21 @@ cargo test --manifest-path "$REPO_ROOT/src-tauri/Cargo.toml"
 # executable that loads the dev server URL instead.
 log "Building the Windows executable ($RUST_TARGET)"
 pnpm tauri build --no-bundle --target "$RUST_TARGET"
+
+# A build without custom-protocol still embeds the dev URL string (it is part
+# of devCsp), so that string cannot tell the two apart. The embedded frontend
+# can: the entry script name from dist/index.html is only inside the exe when
+# the assets were embedded.
+log "Verifying the frontend is embedded in the executable"
+ENTRY_SCRIPT="$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' "$REPO_ROOT/dist/index.html" | head -1 || true)"
+if [[ -z "$ENTRY_SCRIPT" ]]; then
+  echo "Cannot find the renderer entry script in dist/index.html." >&2
+  exit 1
+fi
+if ! grep -qaF "$ENTRY_SCRIPT" "$TARGET_DIR/hospiagenda.exe"; then
+  echo "The executable does not embed the frontend ($ENTRY_SCRIPT not found): it would load the dev server URL. Build it with the Tauri CLI, not cargo." >&2
+  exit 1
+fi
 
 log "Preparing USB package layout"
 rm -rf "$PACKAGE_ROOT"
@@ -162,13 +184,22 @@ if [[ -n "$INITIAL_DATA_SNAPSHOT" ]]; then
   done
 fi
 
+PACKAGE_VERSION="$(read_package_version)"
+EXECUTABLE_VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+VERSION_NOTE=""
+if [[ "$PACKAGE_VERSION" != "$EXECUTABLE_VERSION" ]]; then
+  VERSION_NOTE=$'NOTE: the executable\'s embedded version differs from the package version.\n'
+fi
+
 cat > "$PACKAGE_ROOT/RELEASE_MANIFEST.txt" <<MANIFEST
 HospiAgenda USB release (Tauri)
 Generated: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
 Platform: win (x86_64, built on $(uname -s) with $RUST_TARGET)
-Version: $(read_package_version)
-Source commit: $(git rev-parse --short HEAD)
+Version: ${PACKAGE_VERSION}
+Executable version: ${EXECUTABLE_VERSION} (src-tauri/tauri.conf.json)
+${VERSION_NOTE}Source commit: $(git rev-parse --short HEAD)
 ${AUDIT_STATUS_LINE}
+Rust crates (Cargo.lock): NOT AUDITED (the dependency audit covers npm dependencies only)
 Initial data: ${INITIAL_DATA_STATUS}
 Signing: UNSIGNED (Windows SmartScreen may warn on first launch)
 
