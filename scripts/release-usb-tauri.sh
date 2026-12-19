@@ -98,6 +98,9 @@ command -v x86_64-w64-mingw32-windres >/dev/null 2>&1 || missing+=("x86_64-w64-m
 if command -v rustup >/dev/null 2>&1 && ! rustup target list --installed 2>/dev/null | grep -qx "$RUST_TARGET"; then
   missing+=("rust target $RUST_TARGET (rustup target add $RUST_TARGET)")
 fi
+if [[ "${SKIP_CARGO_AUDIT:-0}" != "1" ]] && ! cargo audit --version >/dev/null 2>&1; then
+  missing+=("cargo-audit (cargo install cargo-audit --locked)")
+fi
 if ! pnpm exec tauri --version >/dev/null 2>&1; then
   missing+=("tauri CLI (pnpm install --frozen-lockfile)")
 fi
@@ -125,6 +128,12 @@ source "$REPO_ROOT/scripts/lib/audit-gate.sh"
 AUDIT_STATUS_LINE=""
 run_audit_gate
 log "$AUDIT_STATUS_LINE"
+
+log "Running Rust dependency audit"
+# shellcheck source=scripts/lib/cargo-audit-gate.sh
+source "$REPO_ROOT/scripts/lib/cargo-audit-gate.sh"
+run_cargo_audit_gate
+log "$CARGO_AUDIT_STATUS_LINE"
 
 log "Running tests"
 pnpm test
@@ -199,8 +208,10 @@ Version: ${PACKAGE_VERSION}
 Executable version: ${EXECUTABLE_VERSION} (src-tauri/tauri.conf.json)
 ${VERSION_NOTE}Source commit: $(git rev-parse --short HEAD)
 ${AUDIT_STATUS_LINE}
-Rust crates (Cargo.lock): NOT AUDITED (the dependency audit covers npm dependencies only)
-Initial data: ${INITIAL_DATA_STATUS}
+${CARGO_AUDIT_STATUS_LINE}
+${CARGO_AUDIT_WARNINGS:+Rust audit warnings (do not fail the release):
+${CARGO_AUDIT_WARNINGS}
+}Initial data: ${INITIAL_DATA_STATUS}
 Signing: UNSIGNED (Windows SmartScreen may warn on first launch)
 
 Copy the contents of this directory to the USB root.
