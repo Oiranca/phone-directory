@@ -77,6 +77,14 @@ pub fn read_settings(path: &Path) -> Result<AppSettings, ContactsSettingsError> 
     Ok(settings)
 }
 
+/// Validates and normalizes a settings document that did not come from the settings file.
+pub(crate) fn validated_settings(settings: &Value, file_name: &str) -> Result<AppSettings, ContactsSettingsError> {
+    let mut normalized = settings.clone();
+    normalize_settings(&mut normalized, file_name.to_owned())?;
+    validate_settings(&normalized, file_name.to_owned())?;
+    Ok(normalized)
+}
+
 pub fn write_settings(path: &Path, settings: &AppSettings) -> Result<(), ContactsSettingsError> {
     let mut normalized = settings.clone();
     normalize_settings(&mut normalized, file_name(path)?)?;
@@ -604,7 +612,7 @@ fn is_integer_in_range(value: Option<&Value>, minimum: i64, maximum: i64) -> boo
     value.and_then(Value::as_i64).is_some_and(|value| (minimum..=maximum).contains(&value))
 }
 
-fn assert_bounded_structure(value: &Value, file_name: &str) -> Result<(), ContactsSettingsError> {
+pub(crate) fn assert_bounded_structure(value: &Value, file_name: &str) -> Result<(), ContactsSettingsError> {
     let mut pending = vec![(value, 0_usize)];
     let mut total_fields = 0_usize;
 

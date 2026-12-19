@@ -231,7 +231,14 @@ fn read_dataset_file(path: &Path) -> Result<Value, crate::fs_json::FileAccessErr
     Ok(dataset)
 }
 
-fn write_dataset(paths: &ManagedPaths, dataset: &Value) -> Result<(), String> {
+/// Validates and normalizes a beepers dataset without touching storage.
+pub(crate) fn validated_dataset(dataset: &Value) -> Result<Value, String> {
+    let mut normalized = dataset.clone();
+    normalize_dataset(&mut normalized)?;
+    Ok(normalized)
+}
+
+pub(crate) fn write_dataset(paths: &ManagedPaths, dataset: &Value) -> Result<(), String> {
     let mut normalized = dataset.clone();
     normalize_dataset(&mut normalized)?;
     ensure_private_directory(&paths.data_directory).map_err(|error| error.to_string())?;

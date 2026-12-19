@@ -129,12 +129,21 @@ pub fn reset_dataset(paths: &ManagedPaths) -> Result<(ContactsDataset, Option<St
 }
 
 fn create_backup_from(source: &Path, backup_directory: &Path, prefix: &str, retention: usize) -> Result<String, BackupError> {
+    create_backup_from_bytes(&read_file(source)?, backup_directory, prefix, retention)
+}
+
+/// Writes `contents` as a new backup named after `prefix` in the configured backup directory.
+pub(crate) fn create_prefixed_backup(paths: &ManagedPaths, prefix: &str, contents: &[u8]) -> Result<String, BackupError> {
+    let (_, backup_directory, settings) = configured_paths(paths)?;
+    create_backup_from_bytes(contents, &backup_directory, prefix, retention_count(&settings))
+}
+
+fn create_backup_from_bytes(contents: &[u8], backup_directory: &Path, prefix: &str, retention: usize) -> Result<String, BackupError> {
     ensure_private_directory(backup_directory)?;
-    let contents = read_file(source)?;
     for _ in 0..100 {
         let file_name = backup_file_name(prefix);
         let path = backup_directory.join(&file_name);
-        match write_new_file(&path, &contents) {
+        match write_new_file(&path, contents) {
             Ok(()) => {
                 // A completed backup still protects the data if retention cannot run.
                 let _ = prune_backups(backup_directory, prefix, retention, &file_name);

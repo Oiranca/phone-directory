@@ -12,6 +12,7 @@ mod audit_log;
 mod backups;
 #[allow(dead_code)]
 mod beepers;
+mod json_import;
 
 use std::{
     fs,
@@ -614,6 +615,47 @@ async fn browse_for_path(app: tauri::AppHandle, path_type: String) -> Result<Opt
 }
 
 #[tauri::command]
+async fn pick_and_import_dataset(
+    app: tauri::AppHandle,
+    pending: State<'_, json_import::PendingJsonImports>,
+) -> Result<serde_json::Value, String> {
+    let selected = app
+        .dialog()
+        .file()
+        .set_title("Importar directorio")
+        .add_filter("Archivos importables", &["json", "csv", "ods", "xls", "xlsx"])
+        .blocking_pick_file();
+    let Some(selected) = selected else {
+        return Ok(serde_json::json!({ "kind": "cancelled" }));
+    };
+    let source_path = selected.into_path().map_err(|_| "No se pudo acceder al archivo seleccionado.".to_owned())?;
+    let extension = source_path.extension().map(|extension| extension.to_string_lossy().to_lowercase()).unwrap_or_default();
+    match extension.as_str() {
+        "json" => json_import::preview_json_file(&current_managed_paths(&app)?, &pending, &source_path),
+        _ => Ok(serde_json::json!({ "kind": "unsupported-extension", "extension": extension })),
+    }
+}
+
+#[tauri::command]
+fn confirm_json_import(
+    app: tauri::AppHandle,
+    import_token: String,
+    pending: State<'_, json_import::PendingJsonImports>,
+    audit_log: State<'_, Mutex<audit_log::AuditLog>>,
+    write_lock: State<'_, ContactWriteLock>,
+    edit_count: State<'_, EditCount>,
+) -> Result<serde_json::Value, String> {
+    let _guard = write_lock.0.lock().map_err(|_| "contact write lock failed".to_owned())?;
+    let paths = current_managed_paths(&app)?;
+    json_import::confirm_json_import(&paths, &pending, &import_token, &audit_log, &edit_count)
+}
+
+#[tauri::command]
+fn cancel_json_import(import_token: String, pending: State<'_, json_import::PendingJsonImports>) {
+    json_import::cancel_json_import(&pending, &import_token);
+}
+
+#[tauri::command]
 fn create_backup(app: tauri::AppHandle) -> Result<(), String> {
     backups::create_backup(&current_managed_paths(&app)?).map(|_| ()).map_err(|error| error.to_string())
 }
@@ -1020,6 +1062,7 @@ fn main() {
         .manage(Mutex::new(false))
         .manage(ContactWriteLock(Mutex::new(())))
         .manage(EditCount(Mutex::new(0)))
+        .manage(json_import::PendingJsonImports::default())
         .setup(|app| {
             if let Ok(paths) = current_managed_paths(app.handle()) {
                 let _ = app.state::<Mutex<audit_log::AuditLog>>().lock()
@@ -1056,6 +1099,9 @@ fn main() {
             reset_dataset,
             recover_audit_log,
             start_auto_backup,
+            pick_and_import_dataset,
+            confirm_json_import,
+            cancel_json_import,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HospiAgenda")
