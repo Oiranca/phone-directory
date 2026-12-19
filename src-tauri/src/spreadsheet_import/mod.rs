@@ -23,6 +23,7 @@ use serde_json::{json, Value};
 
 use crate::import_rows::{build_rows_preview, ParsedRows};
 use beepers::{parse_beeper_sheets, BeeperSheet, BeepersParseResult, ParsedBeeperRecord};
+use grid::CellBudget;
 use profile::{detect_sheet_profile, is_beepers_sheet, summarize_detected_format, DetectionConfidence, SheetParser};
 use row::ImportRow;
 use workbook::SheetData;
@@ -161,6 +162,9 @@ pub(crate) fn parse_spreadsheet(contents: &[u8], file_name: &str, editor: &str) 
 /// Reads a CSV that is a sheet saved as text rather than the import template.
 /// It is one sheet named after its file and goes through the sheet heuristics.
 pub(crate) fn parse_sheet_csv(rows: Vec<Vec<String>>, file_name: &str, editor: &str) -> Result<ParsedRows, String> {
+    // Electron held a CSV to the same sheet-area limit as any workbook.
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    CellBudget::default().spend((rows.len() as u64).saturating_mul(width as u64))?;
     let sheet = SheetData { name: CSV_SHEET_NAME.to_owned(), slug: workbook::sheet_slug(CSV_SHEET_NAME, file_name), rows: grid::text_rows(rows) };
 
     Ok(rows_preview(&check_row_count(normalize_sheets(&[sheet])?)?, file_name, editor))
@@ -374,6 +378,21 @@ mod tests {
         let table = contact_table("Listado", &format!("{}{cell}", contact_rows(3)));
 
         assert_eq!(error_of(normalize_workbook("listado.ods", &ods(&table))), zip_preflight::READ_ERROR);
+    }
+
+    #[test]
+    fn refuses_a_sheet_shaped_csv_whose_cells_pass_the_cell_limit() {
+        let rows = vec![vec!["Servicio".to_owned(), "71000".to_owned()]; MAX_CELLS / 2 + 1];
+
+        assert_eq!(parse_sheet_csv(rows, "listado.csv", "Editor").map(|_| ()), Err(TOO_MANY_CELLS.to_owned()));
+    }
+
+    #[test]
+    fn counts_a_csv_sheet_by_its_widest_row() {
+        let mut rows = vec![vec!["Servicio".to_owned()]; MAX_CELLS / 2];
+        rows.push(vec!["Servicio".to_owned(), "a".to_owned(), "b".to_owned()]);
+
+        assert_eq!(parse_sheet_csv(rows, "listado.csv", "Editor").map(|_| ()), Err(TOO_MANY_CELLS.to_owned()));
     }
 
     #[test]

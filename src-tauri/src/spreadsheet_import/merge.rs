@@ -1,6 +1,6 @@
 //! Merges the rows that different sheets hold for the same contact.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::{
     row::{flag, ImportRow, PhoneEntry},
@@ -75,9 +75,10 @@ fn combine_phones(group: &[&ImportRow]) -> Vec<PhoneEntry> {
 
 fn merged_source_ids(group: &[&ImportRow]) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
 
     for id in group.iter().map(|record| &record.external_id).filter(|id| !id.is_empty()) {
-        if !ids.contains(id) {
+        if seen.insert(id) {
             ids.push(id.clone());
         }
     }
@@ -170,4 +171,37 @@ pub fn merge_records_by_display_name(records: Vec<ImportRow>) -> Vec<ImportRow> 
     }
 
     merged
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    fn same_service_row(index: usize) -> ImportRow {
+        ImportRow { display_name: "Servicio igual".to_owned(), external_id: format!("fila-{index}"), phones: Some(Vec::new()), ..ImportRow::default() }
+    }
+
+    #[test]
+    fn merges_rows_of_one_contact_keeping_each_source_id_once_in_order() {
+        let rows = vec![same_service_row(0), same_service_row(1), same_service_row(0), same_service_row(2)];
+
+        let merged = merge_records_by_display_name(rows);
+
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].merged_source_ids, Some(vec!["fila-0".to_owned(), "fila-1".to_owned(), "fila-2".to_owned()]));
+    }
+
+    #[test]
+    fn merges_thirty_thousand_rows_of_one_contact_without_quadratic_work() {
+        let rows: Vec<ImportRow> = (0..30_000).map(same_service_row).collect();
+        let started = Instant::now();
+
+        let merged = merge_records_by_display_name(rows);
+
+        assert_eq!(merged[0].merged_source_ids.as_ref().map(Vec::len), Some(30_000));
+        // Linear work takes milliseconds; the quadratic scan took seconds.
+        assert!(started.elapsed() < Duration::from_secs(1), "merge took {:?}", started.elapsed());
+    }
 }
