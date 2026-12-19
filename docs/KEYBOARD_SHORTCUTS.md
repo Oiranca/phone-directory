@@ -8,7 +8,7 @@ The app supports a small global shortcut set for fixed-workstation use.
 | `Ctrl+K` / `Cmd+K` | Same as `/`, and also works while another text field has focus |
 | `Ctrl+N` / `Cmd+N` | Open the new record form |
 | `Ctrl+S` / `Cmd+S` | Save the active record form |
-| `Escape` | Cancel the active record form when focus is not inside a text field |
+| `Escape` | Close an open navigation dropdown first (focus returns to its button); otherwise cancel the active record form when focus is not inside a text field |
 | `Alt+1` | Go to Agenda |
 | `Alt+2` | Go to New record |
 | `Alt+3` | Go to Settings |

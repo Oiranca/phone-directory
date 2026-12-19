@@ -13,6 +13,10 @@
       "selector": "#directory-search",
       "visible": true
     },
+    "header": {
+      "height": 135,
+      "position": "relative"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "16px",
@@ -20,8 +24,15 @@
       "lineHeight": "22px"
     },
     "navigation": {
-      "position": "fixed",
-      "width": 320
+      "actionsRightGap": 153,
+      "box": {
+        "height": 118,
+        "left": 56,
+        "top": 9,
+        "width": 243
+      },
+      "links": 8,
+      "rows": 4
     },
     "route": "directory",
     "viewport": {
@@ -43,6 +54,10 @@
       "selector": "#directory-search",
       "visible": true
     },
+    "header": {
+      "height": 76,
+      "position": "sticky"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "16px",
@@ -50,8 +65,15 @@
       "lineHeight": "22px"
     },
     "navigation": {
-      "position": "sticky",
-      "width": 208
+      "actionsRightGap": 0,
+      "box": {
+        "height": 59,
+        "left": 56,
+        "top": 9,
+        "width": 673
+      },
+      "links": 8,
+      "rows": 2
     },
     "route": "directory",
     "viewport": {
@@ -73,6 +95,10 @@
       "selector": "#directory-search",
       "visible": true
     },
+    "header": {
+      "height": 49,
+      "position": "sticky"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "16px",
@@ -80,8 +106,15 @@
       "lineHeight": "22px"
     },
     "navigation": {
-      "position": "sticky",
-      "width": 208
+      "actionsRightGap": 0,
+      "box": {
+        "height": 28,
+        "left": 56,
+        "top": 10,
+        "width": 1020
+      },
+      "links": 8,
+      "rows": 1
     },
     "route": "directory",
     "viewport": {
@@ -103,6 +136,10 @@
       "selector": "#directory-search",
       "visible": true
     },
+    "header": {
+      "height": 49,
+      "position": "sticky"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "16px",
@@ -110,8 +147,15 @@
       "lineHeight": "22px"
     },
     "navigation": {
-      "position": "sticky",
-      "width": 208
+      "actionsRightGap": 0,
+      "box": {
+        "height": 28,
+        "left": 104,
+        "top": 10,
+        "width": 1232
+      },
+      "links": 8,
+      "rows": 1
     },
     "route": "directory",
     "viewport": {
@@ -133,6 +177,10 @@
       "selector": "#displayName",
       "visible": true
     },
+    "header": {
+      "height": 135,
+      "position": "relative"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "24px",
@@ -140,8 +188,15 @@
       "lineHeight": "32px"
     },
     "navigation": {
-      "position": "fixed",
-      "width": 320
+      "actionsRightGap": 153,
+      "box": {
+        "height": 118,
+        "left": 56,
+        "top": 9,
+        "width": 243
+      },
+      "links": 8,
+      "rows": 4
     },
     "route": "new-record",
     "viewport": {
@@ -163,6 +218,10 @@
       "selector": "#displayName",
       "visible": true
     },
+    "header": {
+      "height": 76,
+      "position": "sticky"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "24px",
@@ -170,8 +229,15 @@
       "lineHeight": "32px"
     },
     "navigation": {
-      "position": "sticky",
-      "width": 208
+      "actionsRightGap": 0,
+      "box": {
+        "height": 59,
+        "left": 56,
+        "top": 9,
+        "width": 673
+      },
+      "links": 8,
+      "rows": 2
     },
     "route": "new-record",
     "viewport": {
@@ -193,6 +259,10 @@
       "selector": "#displayName",
       "visible": true
     },
+    "header": {
+      "height": 49,
+      "position": "sticky"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "24px",
@@ -200,8 +270,15 @@
       "lineHeight": "32px"
     },
     "navigation": {
-      "position": "sticky",
-      "width": 208
+      "actionsRightGap": 0,
+      "box": {
+        "height": 28,
+        "left": 56,
+        "top": 10,
+        "width": 1005
+      },
+      "links": 8,
+      "rows": 1
     },
     "route": "new-record",
     "viewport": {
@@ -223,6 +300,10 @@
       "selector": "#displayName",
       "visible": true
     },
+    "header": {
+      "height": 49,
+      "position": "sticky"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "24px",
@@ -230,8 +311,15 @@
       "lineHeight": "32px"
     },
     "navigation": {
-      "position": "sticky",
-      "width": 208
+      "actionsRightGap": 0,
+      "box": {
+        "height": 28,
+        "left": 97,
+        "top": 10,
+        "width": 1232
+      },
+      "links": 8,
+      "rows": 1
     },
     "route": "new-record",
     "viewport": {
@@ -253,6 +341,10 @@
       "selector": "#beeper-search",
       "visible": true
     },
+    "header": {
+      "height": 135,
+      "position": "relative"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "20px",
@@ -260,8 +352,15 @@
       "lineHeight": "28px"
     },
     "navigation": {
-      "position": "fixed",
-      "width": 320
+      "actionsRightGap": 153,
+      "box": {
+        "height": 118,
+        "left": 56,
+        "top": 9,
+        "width": 243
+      },
+      "links": 8,
+      "rows": 4
     },
     "route": "beepers",
     "viewport": {
@@ -283,6 +382,10 @@
       "selector": "#beeper-search",
       "visible": true
     },
+    "header": {
+      "height": 76,
+      "position": "sticky"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "20px",
@@ -290,8 +393,15 @@
       "lineHeight": "28px"
     },
     "navigation": {
-      "position": "sticky",
-      "width": 208
+      "actionsRightGap": 0,
+      "box": {
+        "height": 59,
+        "left": 56,
+        "top": 9,
+        "width": 688
+      },
+      "links": 8,
+      "rows": 2
     },
     "route": "beepers",
     "viewport": {
@@ -313,6 +423,10 @@
       "selector": "#beeper-search",
       "visible": true
     },
+    "header": {
+      "height": 49,
+      "position": "sticky"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "20px",
@@ -320,8 +434,15 @@
       "lineHeight": "28px"
     },
     "navigation": {
-      "position": "sticky",
-      "width": 208
+      "actionsRightGap": 0,
+      "box": {
+        "height": 28,
+        "left": 56,
+        "top": 10,
+        "width": 1020
+      },
+      "links": 8,
+      "rows": 1
     },
     "route": "beepers",
     "viewport": {
@@ -343,6 +464,10 @@
       "selector": "#beeper-search",
       "visible": true
     },
+    "header": {
+      "height": 49,
+      "position": "sticky"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "20px",
@@ -350,8 +475,15 @@
       "lineHeight": "28px"
     },
     "navigation": {
-      "position": "sticky",
-      "width": 208
+      "actionsRightGap": 0,
+      "box": {
+        "height": 28,
+        "left": 104,
+        "top": 10,
+        "width": 1232
+      },
+      "links": 8,
+      "rows": 1
     },
     "route": "beepers",
     "viewport": {
@@ -373,6 +505,10 @@
       "selector": "#settings-editor-name",
       "visible": true
     },
+    "header": {
+      "height": 135,
+      "position": "relative"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "16px",
@@ -380,8 +516,15 @@
       "lineHeight": "22px"
     },
     "navigation": {
-      "position": "fixed",
-      "width": 320
+      "actionsRightGap": 153,
+      "box": {
+        "height": 118,
+        "left": 56,
+        "top": 9,
+        "width": 243
+      },
+      "links": 8,
+      "rows": 4
     },
     "route": "settings",
     "viewport": {
@@ -403,6 +546,10 @@
       "selector": "#settings-editor-name",
       "visible": true
     },
+    "header": {
+      "height": 76,
+      "position": "sticky"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "16px",
@@ -410,8 +557,15 @@
       "lineHeight": "22px"
     },
     "navigation": {
-      "position": "sticky",
-      "width": 208
+      "actionsRightGap": 0,
+      "box": {
+        "height": 59,
+        "left": 56,
+        "top": 9,
+        "width": 673
+      },
+      "links": 8,
+      "rows": 2
     },
     "route": "settings",
     "viewport": {
@@ -433,6 +587,10 @@
       "selector": "#settings-editor-name",
       "visible": true
     },
+    "header": {
+      "height": 49,
+      "position": "sticky"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "16px",
@@ -440,8 +598,15 @@
       "lineHeight": "22px"
     },
     "navigation": {
-      "position": "sticky",
-      "width": 208
+      "actionsRightGap": 0,
+      "box": {
+        "height": 28,
+        "left": 56,
+        "top": 10,
+        "width": 1005
+      },
+      "links": 8,
+      "rows": 1
     },
     "route": "settings",
     "viewport": {
@@ -463,6 +628,10 @@
       "selector": "#settings-editor-name",
       "visible": true
     },
+    "header": {
+      "height": 49,
+      "position": "sticky"
+    },
     "heading": {
       "fontFamily": "\"Source Sans 3\", \"Segoe UI\", system-ui, sans-serif",
       "fontSize": "16px",
@@ -470,8 +639,15 @@
       "lineHeight": "22px"
     },
     "navigation": {
-      "position": "sticky",
-      "width": 208
+      "actionsRightGap": 0,
+      "box": {
+        "height": 28,
+        "left": 97,
+        "top": 10,
+        "width": 1232
+      },
+      "links": 8,
+      "rows": 1
     },
     "route": "settings",
     "viewport": {

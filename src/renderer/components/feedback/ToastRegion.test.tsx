@@ -447,4 +447,17 @@ describe("ToastRegion", () => {
     act(() => { vi.advanceTimersByTime(3000); });
     expect(screen.queryByText("Toast B")).not.toBeInTheDocument();
   });
+
+  it("sits below the header and under an open header menu from sm up, but above the page everywhere", () => {
+    render(
+      <ToastProvider>
+        <ToastTrigger message="Error persistente" type="error" />
+      </ToastProvider>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Push toast" }));
+
+    const region = screen.getByLabelText("Notificaciones");
+    expect(region).toHaveClass("z-50", "sm:z-[35]", "sm:top-[calc(var(--app-header-height,0px)+1rem)]");
+  });
 });

@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DirectoryPage } from "./DirectoryPage";
+import { AgendaServiceRail } from "../components/layout/AgendaServiceRail";
 import { useAppStore, resetBootstrapInFlight } from "../store/useAppStore";
 import { defaultContacts as sourceDefaultContacts } from "../../shared/fixtures/defaultContacts";
 
@@ -337,25 +338,6 @@ describe("DirectoryPage", () => {
     expect(heading).not.toHaveClass("sr-only");
     expect(search.closest("div")?.querySelector("label")).not.toHaveClass("sr-only");
     expect(search).toHaveAttribute("placeholder", "Buscar contacto o servicio");
-  });
-
-  it("keeps book shortcuts in Agenda and hides them in a secondary center", async () => {
-    useAppStore.setState({
-      contacts: defaultContacts,
-      settings: { editorName: "", dataFilePath: "/tmp/data/contacts.json", backupDirectoryPath: "/tmp/backups", ui: { showInactiveByDefault: false } },
-      selectedRecordId: null,
-      isLoading: false,
-      bootstrapStatus: "success",
-      bootstrapError: "",
-      bootstrapHelp: ""
-    });
-
-    const { unmount } = renderPageAt("/");
-    expect(await screen.findByRole("group", { name: "Accesos rápidos por libro" })).toBeInTheDocument();
-    unmount();
-
-    renderPageAt("/centers/hsrg");
-    expect(screen.queryByRole("group", { name: "Accesos rápidos por libro" })).not.toBeInTheDocument();
   });
 
   it("resets pagination when changing center", async () => {
@@ -2350,74 +2332,84 @@ describe("DirectoryPage", () => {
     expect(screen.getAllByText("70005").length).toBeGreaterThan(0);
   });
 
-  // Quick-search shortcuts for the 8 known ODS "book" sheets.
-  it("clicking a book shortcut sets the search query and filters to matching department records", async () => {
-    const contacts = structuredClone(defaultContacts);
-    contacts.records.push({
-      ...structuredClone(defaultContacts.records[0]),
-      id: "sindicatos-record",
-      displayName: "Delegado Sindical",
-      organization: { ...defaultContacts.records[0]!.organization, department: "Sindicatos" }
+  describe("service modal from the Agenda service rail", () => {
+    const LocationProbe = () => {
+      const location = useLocation();
+      const navigationType = useNavigationType();
+      return <p data-testid="location" data-type={navigationType} data-key={location.key}>{`${location.pathname}${location.search}`}</p>;
+    };
+
+    const renderWithRail = (path: string) =>
+      render(
+        <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <LocationProbe />
+          <AgendaServiceRail />
+          <Routes>
+            <Route path="/" element={<DirectoryPage />} />
+            <Route path="/centers/:centerId" element={<DirectoryPage />} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+    const pageSearch = () => screen.getByLabelText("Buscar", { selector: "#directory-search" });
+    const location = () => screen.getByTestId("location");
+
+    beforeEach(() => {
+      useAppStore.setState({
+        contacts: defaultContacts,
+        settings: { editorName: "", dataFilePath: "/tmp/data/contacts.json", backupDirectoryPath: "/tmp/backups", ui: { showInactiveByDefault: false } },
+        selectedRecordId: null,
+        isLoading: false,
+        bootstrapStatus: "success",
+        bootstrapError: "",
+        bootstrapHelp: "",
+        query: "mi busqueda"
+      });
     });
 
-    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
-      contacts,
-      settings: {
-        editorName: "",
-        dataFilePath: "/tmp/data/contacts.json",
-        backupDirectoryPath: "/tmp/backups",
-        ui: { showInactiveByDefault: false }
-      }
+    it("opens the modal from a deep link and Cerrar removes the parameter without leaving the page", async () => {
+      renderWithRail("/?servicio=sindicatos");
+
+      expect(await screen.findByRole("dialog", { name: "Sindicatos" })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Sindicatos" })).toHaveAttribute("aria-current", "true");
+      expect(pageSearch()).toHaveValue("mi busqueda");
+
+      fireEvent.click(screen.getByRole("button", { name: "Cerrar" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(location()).toHaveTextContent(/^\/$/);
+      expect(location()).toHaveAttribute("data-type", "REPLACE");
+      expect(pageSearch()).toHaveValue("mi busqueda");
     });
 
-    renderPage();
+    it("steps back to the entry before the rail click, leaving no duplicate Agenda entry, and refocuses that link", async () => {
+      renderWithRail("/");
+      const initialKey = (await screen.findByTestId("location")).getAttribute("data-key");
 
-    expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("3 resultados");
+      fireEvent.click(screen.getByRole("link", { name: "Almacenes" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Cerrar" }));
 
-    const sindicatosButton = screen.getByRole("button", { name: "Sindicatos" });
-    fireEvent.click(sindicatosButton);
-
-    expect(screen.getByLabelText("Buscar")).toHaveValue("Sindicatos");
-    expect(screen.getByRole("status")).toHaveTextContent("1 resultados");
-    // "Delegado Sindical" now appears twice — once as the list card's
-    // subtitle name line, once in the detail view's "Nombre y Apellidos" card.
-    expect(screen.getAllByText("Delegado Sindical").length).toBe(2);
-    expect(screen.queryByText("Admisión General")).not.toBeInTheDocument();
-    expect(sindicatosButton).toHaveAttribute("aria-pressed", "true");
-  });
-
-  it("clicking an active book shortcut again clears the query back to an unfiltered view", async () => {
-    const contacts = structuredClone(defaultContacts);
-    contacts.records.push({
-      ...structuredClone(defaultContacts.records[0]),
-      id: "umi-record",
-      displayName: "Coordinación UMI",
-      organization: { ...defaultContacts.records[0]!.organization, department: "UMI" }
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(location()).toHaveAttribute("data-type", "POP");
+      expect(location().getAttribute("data-key")).toBe(initialKey);
+      expect(location()).toHaveTextContent(/^\/$/);
+      await waitFor(() => expect(screen.getByRole("link", { name: "Almacenes" })).toHaveFocus());
     });
 
-    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
-      contacts,
-      settings: {
-        editorName: "",
-        dataFilePath: "/tmp/data/contacts.json",
-        backupDirectoryPath: "/tmp/backups",
-        ui: { showInactiveByDefault: false }
-      }
+    it("opens nothing for an unknown service", async () => {
+      renderWithRail("/?servicio=no-existe");
+
+      await screen.findByLabelText("Buscar", { selector: "#directory-search" });
+
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
-    renderPage();
+    it("ignores the parameter on a secondary center", async () => {
+      renderWithRail("/centers/hsrg?servicio=almacenes");
 
-    expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
+      await screen.findByLabelText("Buscar", { selector: "#directory-search" });
 
-    const umiButton = screen.getByRole("button", { name: "UMI" });
-    fireEvent.click(umiButton);
-    expect(screen.getByLabelText("Buscar")).toHaveValue("UMI");
-    expect(screen.getByRole("status")).toHaveTextContent("1 resultados");
-
-    fireEvent.click(umiButton);
-    expect(screen.getByLabelText("Buscar")).toHaveValue("");
-    expect(umiButton).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("status")).toHaveTextContent("3 resultados");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
   });
 });

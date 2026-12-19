@@ -286,7 +286,7 @@ export const ToastProvider = ({ children }: PropsWithChildren) => {
           ref={toastRegionRef}
           aria-label="Notificaciones"
           style={toastPosition}
-          className="pointer-events-none fixed inset-x-4 top-4 z-50 flex max-h-[calc(100dvh-2rem)] flex-col gap-3 overflow-y-auto sm:left-auto sm:right-4 sm:w-full sm:max-w-sm"
+          className="pointer-events-none fixed inset-x-4 top-4 z-50 flex max-h-[calc(100dvh-2rem)] flex-col gap-3 overflow-y-auto sm:left-auto sm:right-4 sm:top-[calc(var(--app-header-height,0px)+1rem)] sm:z-[35] sm:max-h-[calc(100dvh-var(--app-header-height,0px)-2rem)] sm:w-full sm:max-w-sm"
         >
           {toasts.map((toast) => {
             const isAlert = toast.type === "error" || toast.type === "warning";

@@ -1,20 +1,26 @@
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { useAppStore, selectVisibleRecords } from "../store/useAppStore";
-import { getPreferredResultPhone } from "../services/search.service";
-import type { PrivacyFlag } from "../services/search.service";
-import type { ContactRecord, PhoneContact, SocialPlatform } from "../../shared/types/contact";
+import type { SocialPlatform } from "../../shared/types/contact";
 import { APP_HEADER_HEIGHT_CSS_VAR } from "../components/layout/AppShell";
 import { LoadingStatus } from "../components/feedback/LoadingStatus";
 import { StatePanel } from "../components/feedback/StatePanel";
-import { normalizeDisplayName } from "../../shared/utils/matching";
-import { formatLocationFloor, formatLocationRoom } from "../../shared/utils/contacts";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { useRovingTabIndex } from "../hooks/useRovingTabIndex";
 import { DirectoryHighlightCard } from "../components/directory/DirectoryHighlightCard";
 import { GENERIC_CCEE_APPOINTMENTS } from "../../shared/constants/directoryHighlights";
 import { getVisiblePhoneLabel } from "../utils/phoneLabel";
-import { getDirectoryCenterDestination, getHealthCenterName, getHealthCenterNames, matchesDirectoryCenter, matchesHealthCenterName } from "../services/directory-centers";
+import { getDirectoryCenterDestination, getHealthCenterNames, matchesDirectoryCenter, matchesHealthCenterName } from "../services/directory-centers";
+import { DirectoryServiceModal } from "../components/directory/DirectoryServiceModal";
+import { DIRECTORY_INDEX_ITEMS, SERVICE_LINK_STATE, SERVICE_SEARCH_PARAM } from "../services/directory-index";
+import { DirectoryResultCard } from "../components/directory/DirectoryResultCard";
+import { DirectoryPagination, RESULTS_PER_PAGE } from "../components/directory/DirectoryPagination";
+import {
+  buildDisplayTitle,
+  buildLocationTitleFallback,
+  isComposedHealthCenterName,
+  isDuplicateOfDisplayName
+} from "../utils/directory-display";
 import { NotFoundPage } from "./NotFoundPage";
 
 // CSS custom property tracking the rendered height of the sticky
@@ -38,90 +44,6 @@ const FILTER_BAR_HEIGHT_CSS_VAR = "--directory-filterbar-height";
 // padding — instead of a JS media-query guess that could fall out of sync.
 const PAGE_CHROME_CSS_VAR = "--directory-page-chrome";
 
-// A service/area value is only worth its own line when it adds
-// information beyond the displayName already shown above it — several real
-// records (e.g. "Helipuerto (Secretaría)") have a `service` value that is a
-// verbatim duplicate of displayName, which otherwise renders as a redundant
-// repeated line right under the title. Case/whitespace-insensitive equality
-// is enough here — no fuzzy matching needed, this is only meant to catch
-// literal duplicates, not near-misses.
-const isDuplicateOfDisplayName = (value: string | null | undefined, displayName: string): boolean =>
-  typeof value === "string" && value.trim().toLowerCase() === displayName.trim().toLowerCase();
-
-// Exact equality (isDuplicateOfDisplayName) isn't enough to catch
-// cases like service="Cocina Francisco Artíles" / displayName="Francisco
-// Artíles" — service already contains the full name as a substring, so
-// composing "{service} - {displayName}" still renders a visible duplication
-// ("Cocina Francisco Artíles - Francisco Artíles"). Compares using the
-// shared NFKD normalizer (normalizeDisplayName) so the check is both
-// case- and accent-insensitive.
-const serviceContainsDisplayName = (service: string, displayName: string): boolean => {
-  const normalizedDisplayName = normalizeDisplayName(displayName);
-  return normalizedDisplayName.length > 0 && normalizeDisplayName(service).includes(normalizedDisplayName);
-};
-
-const isComposedHealthCenterName = (record: ContactRecord): boolean => {
-  const center = getHealthCenterName(record);
-  const service = record.organization.service;
-  return Boolean(center && service && (matchesDirectoryCenter(record, "health-centers") || matchesDirectoryCenter(record, "local-clinics"))) &&
-    normalizeDisplayName(record.displayName) === normalizeDisplayName(`${center} - ${service}`);
-};
-
-const buildLocationTitleFallback = (location: ContactRecord["location"]): string => {
-  const seen = new Set<string>();
-  return [
-    location?.center,
-    location?.building,
-    formatLocationFloor(location?.floor),
-    formatLocationRoom(location?.room),
-    location?.text
-  ]
-    .filter((value): value is string => {
-      const normalized = value ? normalizeDisplayName(value) : "";
-      if (!normalized || seen.has(normalized)) {
-        return false;
-      }
-      seen.add(normalized);
-      return true;
-    })
-    .join(" · ");
-};
-
-// The service alone (e.g. "Alergia") is often the detail that makes
-// a contact identifiable at a glance, but it was buried inside the card body
-// instead of the title. Compose "{service} - {displayName}" when the service
-// adds real context beyond what it already states.
-//
-// "Adds real context" means service does NOT already contain
-// displayName as a substring (case/accent-insensitive) — a strict superset
-// of the exact-equality case above, so "Helipuerto (Secretaría)" (whose
-// service exactly duplicates displayName) still keeps its title unchanged,
-// and "Cocina Francisco Artíles" (whose service merely contains displayName)
-// now renders as just "Cocina Francisco Artíles" instead of duplicating the
-// name a second time.
-const buildDisplayTitle = (record: ContactRecord): string => {
-  const { displayName, location, organization } = record;
-  const { service } = organization;
-  if (!service) {
-    return displayName;
-  }
-
-  // Imported rows without Nombre store Servicio as displayName. In that case,
-  // use location as the secondary title context; a genuine name still wins.
-  if (!displayName.trim() || isDuplicateOfDisplayName(service, displayName)) {
-    const locationFallback = buildLocationTitleFallback(location);
-    return locationFallback && !isDuplicateOfDisplayName(service, locationFallback)
-      ? `${service} - ${locationFallback}`
-      : service;
-  }
-
-  if (isComposedHealthCenterName(record)) {
-    return displayName;
-  }
-
-  return serviceContainsDisplayName(service, displayName) ? service : `${service} - ${displayName}`;
-};
-
 // The offset at which the sticky filter bar itself should stick — right below
 // the sticky app header. Must NOT include the filter bar's own height, or the
 // bar would push itself further down by that amount every time it renders.
@@ -140,45 +62,6 @@ const CENTER_FILTER_WORDING = {
   "local-clinics": { label: "Consultorio local", allOption: "Todos los consultorios" }
 } as const;
 
-// Quick-search shortcuts for the 8 known ODS "book" sheets that are
-// already tagged via `organization.department` (an indexed, weight-5
-// Fuse.js search key — see search.service.ts). These are plain shortcuts
-// that set the SAME `query` state the free-text search input controls; no
-// new filter mechanism is introduced. Order matches the source ODS sheets.
-const BOOK_SHORTCUTS = [
-  "Sindicatos",
-  "UMI",
-  "Rehabilitación",
-  "Quirófanos",
-  "Corporativos",
-  "Telecomunicaciones",
-  "Almacenes",
-  "Juan Carlos 1º"
-] as const;
-
-const RESULTS_PER_PAGE = 10;
-const PAGINATION_WINDOW = 3;
-
-const getPageRange = (startPage: number, length: number): number[] =>
-  Array.from({ length }, (_, index) => startPage + index);
-
-const getPaginationItems = (currentPage: number, totalPages: number): Array<number | "ellipsis-left" | "ellipsis-right"> => {
-  if (totalPages <= PAGINATION_WINDOW + 2) {
-    return getPageRange(1, totalPages);
-  }
-
-  if (currentPage <= PAGINATION_WINDOW) {
-    return [...getPageRange(1, PAGINATION_WINDOW), "ellipsis-right", totalPages];
-  }
-
-  const trailingWindowStart = totalPages - (PAGINATION_WINDOW - 1);
-  if (currentPage >= trailingWindowStart) {
-    return [1, "ellipsis-left", ...getPageRange(trailingWindowStart, PAGINATION_WINDOW)];
-  }
-
-  const middleWindowStart = currentPage - Math.floor(PAGINATION_WINDOW / 2);
-  return [1, "ellipsis-left", ...getPageRange(middleWindowStart, PAGINATION_WINDOW), "ellipsis-right", totalPages];
-};
 
 const socialPlatformLabels: Record<SocialPlatform, string> = {
   instagram: "Instagram",
@@ -197,21 +80,6 @@ const EditIcon = () => (
   </svg>
 );
 
-// Card and detail flags describe every phone, including non-preferred ones.
-const getPhoneInlinePrivacyFlags = (phones: PhoneContact[]): PrivacyFlag[] => {
-  const flags: PrivacyFlag[] = [];
-
-  if (phones.some((phone) => phone.confidential)) {
-    flags.push("Confidencial");
-  }
-
-  if (phones.some((phone) => phone.noPatientSharing)) {
-    flags.push("No facilitar a pacientes");
-  }
-
-  return flags;
-};
-
 export const DirectoryPage = () => {
   const { centerId } = useParams();
   const centerDestination = getDirectoryCenterDestination(centerId);
@@ -227,6 +95,9 @@ export const DirectoryPage = () => {
     isLoading,
     ensureBootstrapLoaded
   } = useAppStore();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedHealthCenter, setSelectedHealthCenter] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -248,18 +119,23 @@ export const DirectoryPage = () => {
   // Type, area, and tag filters remain hidden; health-center routes add a center selector.
   // `showInactive: true` keeps every record (active + inactive) visible since
   // there is no longer any UI control to distinguish or hide by status.
+  const centerRecords = useMemo(
+    () =>
+      (contacts?.records ?? []).filter((record) =>
+        (record.contactMethods.phones.length > 0 || record.beepers.length === 0) &&
+        matchesDirectoryCenter(record, centerDestinationId) &&
+        matchesHealthCenterName(record, selectedHealthCenter)
+      ),
+    [contacts, centerDestinationId, selectedHealthCenter]
+  );
   const visibleRecords = useMemo(
     () =>
       selectVisibleRecords(
-        (contacts?.records ?? []).filter((record) =>
-          (record.contactMethods.phones.length > 0 || record.beepers.length === 0) &&
-          matchesDirectoryCenter(record, centerDestinationId) &&
-          matchesHealthCenterName(record, selectedHealthCenter)
-        ),
+        centerRecords,
         deferredQuery,
         { selectedType: "all", selectedArea: "all", selectedTags: [], showInactive: true }
       ),
-    [contacts, deferredQuery, centerDestinationId, selectedHealthCenter]
+    [centerRecords, deferredQuery]
   );
   const totalPages = Math.max(1, Math.ceil(visibleRecords.length / RESULTS_PER_PAGE));
   const pageStart = (currentPage - 1) * RESULTS_PER_PAGE;
@@ -267,7 +143,6 @@ export const DirectoryPage = () => {
     () => visibleRecords.slice(pageStart, pageStart + RESULTS_PER_PAGE),
     [visibleRecords, pageStart]
   );
-  const paginationItems = getPaginationItems(currentPage, totalPages);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -369,6 +244,40 @@ export const DirectoryPage = () => {
     });
   };
 
+  // The Agenda sub-navigation opens a service's read-only modal through the
+  // `servicio` URL parameter; closing removes it and leaves the user's search alone.
+  const serviceSlug = centerDestination?.id === "hugcdn" ? searchParams.get(SERVICE_SEARCH_PARAM) : null;
+  const serviceItem = serviceSlug ? DIRECTORY_INDEX_ITEMS.find((item) => item.slug === serviceSlug) : undefined;
+
+  const previousServiceSlugRef = useRef<string | null>(null);
+
+  // A rail link pushed the modal's entry, so closing steps back over it and
+  // leaves no duplicate Agenda entry; a deep link has nothing to step back to.
+  const closeServiceModal = () => {
+    const pushedByRailLink = (location.state as typeof SERVICE_LINK_STATE | null)?.fromServiceLink === true;
+    if (pushedByRailLink) {
+      navigate(-1);
+      return;
+    }
+    setSearchParams(
+      (params) => {
+        params.delete(SERVICE_SEARCH_PARAM);
+        return params;
+      },
+      { replace: true }
+    );
+  };
+
+  // The link lives in the rail. Whenever the modal goes away (Cerrar, Escape,
+  // backdrop or the browser's Back), focus its link after the dialog has
+  // finished restoring focus to whatever it remembered.
+  useEffect(() => {
+    const closedSlug = previousServiceSlugRef.current;
+    previousServiceSlugRef.current = serviceSlug;
+    if (serviceSlug || !closedSlug) return;
+    document.querySelector<HTMLElement>(`[data-service-link="${CSS.escape(closedSlug)}"]`)?.focus();
+  }, [serviceSlug]);
+
   const handleDetailKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === "Escape" && selectedRecordId !== null) {
       event.preventDefault();
@@ -445,34 +354,6 @@ export const DirectoryPage = () => {
               </div>
             )}
           </div>
-          {centerDestination.id === "hugcdn" && <>
-          {/* Quick-search shortcuts for the 8 known ODS "book" sheets.
-              Clicking a chip sets `query` (the same state the search input above
-              controls) to the exact department name, reusing the existing
-              free-text search — no new filter mechanism. Clicking the active
-              chip again clears the query back to an unfiltered view. */}
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Accesos rápidos por libro">
-            {BOOK_SHORTCUTS.map((book) => {
-              const isActive = query === book;
-              return (
-                <button
-                  key={book}
-                  type="button"
-                  onClick={() => setQuery(isActive ? "" : book)}
-                  aria-pressed={isActive}
-                  className={[
-                    "focus-ring rounded-full border px-3 py-1.5 text-xs font-semibold transition",
-                    isActive
-                      ? "border-scs-blue bg-scs-blue text-white shadow-xs"
-                      : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
-                  ].join(" ")}
-                >
-                  {book}
-                </button>
-              );
-            })}
-          </div>
-          </>}
           <p
             role="status"
             aria-live="polite"
@@ -486,7 +367,6 @@ export const DirectoryPage = () => {
 
       {/* Main Layout: List (Left) / Detail (Right) */}
       <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[340px_minmax(0,1fr)] xl:grid-cols-[380px_minmax(0,1fr)]">
-        
         {/* Left Column: Results List */}
         {/* The height budget is bounded on THIS column, not just the
             <ul>, so the pagination nav below is always part of the same bounded
@@ -532,73 +412,14 @@ export const DirectoryPage = () => {
             // e2e assertion).
             className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2 -m-2"
           >
-          {currentPageRecords.map((record) => {
-            const primaryPhone = getPreferredResultPhone(record);
-            const isSelected = record.id === selectedRecord?.id;
-            const privacyFlags = getPhoneInlinePrivacyFlags(record.contactMethods.phones);
-            const showPhoneOnCard = Boolean(primaryPhone && !primaryPhone.noPatientSharing);
-            const listContext = [record.organization.department, buildLocationTitleFallback(record.location)]
-              .filter((value, contextIndex, values) => Boolean(value?.trim()) && values.indexOf(value) === contextIndex)
-              .join(" · ");
-            // Subtitle combines the contact's name (unless it's just a
-            // duplicate of organization.service, which happens for ODS-imported
-            // records whose blank "Nombre" column fell back to the service
-            // value) and their role/job title (ODS "Categoría"), joined with
-            // " · " when both are present. Degrades gracefully to nothing when
-            // neither is set.
-            const nameLine = record.type === "department" ||
-              isDuplicateOfDisplayName(record.organization.service, record.displayName) ||
-              isComposedHealthCenterName(record)
-              ? null
-              : record.displayName;
-            const categoryLine = record.organization.role || null;
-            const subtitle = [nameLine, categoryLine].filter(Boolean).join(" · ");
-
-            return (
-              <li key={record.id} className="rounded-2xl border border-slate-200 bg-white shadow-panel">
-                <button
-                  type="button"
-                  data-record-id={record.id}
-                  onClick={() => setSelectedRecordId(record.id)}
-                  aria-pressed={isSelected}
-                  className={[
-                    "w-full scroll-my-2 rounded-2xl p-4 text-left transition focus:outline-hidden focus-visible:ring-2 focus-visible:ring-scs-blue focus-visible:ring-offset-2",
-                    isSelected
-                      ? "bg-scs-mist shadow-xs ring-1 ring-scs-blue"
-                      : "hover:bg-slate-50"
-                  ].join(" ")}
-                >
-                  <div className="min-w-0">
-                    {/* Prefix the title with the service when it adds context
-                        beyond displayName (see buildDisplayTitle). */}
-                    <h3 className="truncate font-semibold text-scs-blueDark">
-                      {buildDisplayTitle(record)}
-                    </h3>
-                    {listContext && <p className="mt-1 truncate text-xs font-medium text-slate-500">{listContext}</p>}
-                  {/* Subtitle: name (unless duplicate of service) and role,
-                      joined with " · ". Omitted when empty — an empty <p>
-                      would still add its top margin as a blank gap. */}
-                  {subtitle && <p className="mt-2 truncate text-sm text-slate-600">{subtitle}</p>}
-                    <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-                    <span className="font-medium text-slate-700">{showPhoneOnCard ? primaryPhone?.number : primaryPhone ? "Ver teléfono en detalle" : "Sin teléfono"}</span>
-                    {showPhoneOnCard && primaryPhone.extension && <span className="font-medium text-slate-600">Corto: {primaryPhone.extension}</span>}
-                    <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-600">{record.status === "active" ? "Activo" : "Inactivo"}</span>
-                    {privacyFlags.map((flag) => (
-                      <span
-                        key={flag}
-                        className={flag === "Confidencial"
-                          ? "rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-700"
-                          : "rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900"}
-                      >
-                        {flag}
-                      </span>
-                    ))}
-                  </div>
-                  </div>
-                </button>
-              </li>
-            );
-          })}
+          {currentPageRecords.map((record) => (
+            <DirectoryResultCard
+              key={record.id}
+              record={record}
+              isSelected={record.id === selectedRecord?.id}
+              onSelect={() => setSelectedRecordId(record.id)}
+            />
+          ))}
           </ul>
           {visibleRecords.length === 0 && contacts.records.length === 0 && (
             <StatePanel title="Sin contactos" message="La agenda está vacía. Añade el primer contacto para empezar." />
@@ -607,61 +428,7 @@ export const DirectoryPage = () => {
             <StatePanel title="Sin resultados" message="No se han encontrado resultados para esta búsqueda." />
           )}
           {visibleRecords.length > RESULTS_PER_PAGE && (
-            <nav aria-label="Paginación de resultados" className="shrink-0 rounded-2xl border border-slate-200 bg-white p-2">
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
-                  disabled={currentPage === 1}
-                  aria-label="Página anterior"
-                  className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-50 hover:text-slate-700 disabled:cursor-default disabled:opacity-30"
-                >
-                  <svg aria-hidden="true" viewBox="0 0 20 20" className="h-5 w-5">
-                    <path d="m12.5 4.5-5 5 5 5" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
-                  </svg>
-                </button>
-                <div className="flex flex-wrap items-center justify-center gap-1.5">
-                  {paginationItems.map((item) => {
-                    if (typeof item !== "number") {
-                      return (
-                        <span key={item} aria-hidden="true" className="px-1 text-sm font-semibold text-slate-400">
-                          ...
-                        </span>
-                      );
-                    }
-
-                    return (
-                      <button
-                        key={item}
-                        type="button"
-                      onClick={() => setCurrentPage(item)}
-                      aria-current={item === currentPage ? "page" : undefined}
-                      aria-label={`Ir a la página ${item}`}
-                      className={[
-                          "focus-ring flex h-10 min-w-10 items-center justify-center rounded-xl px-3 text-sm font-semibold transition",
-                          item === currentPage
-                            ? "bg-scs-blue text-white shadow-xs"
-                            : "text-slate-500 hover:bg-slate-50 hover:text-slate-900"
-                      ].join(" ")}
-                    >
-                      {item}
-                      </button>
-                    );
-                  })}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}
-                  disabled={currentPage === totalPages}
-                  aria-label="Página siguiente"
-                  className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-50 hover:text-slate-700 disabled:cursor-default disabled:opacity-30"
-                >
-                  <svg aria-hidden="true" viewBox="0 0 20 20" className="h-5 w-5">
-                    <path d="m7.5 4.5 5 5-5 5" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
-                  </svg>
-                </button>
-              </div>
-            </nav>
+            <DirectoryPagination currentPage={currentPage} totalPages={totalPages} onPageChange={setCurrentPage} />
           )}
         </div>
 
@@ -916,6 +683,7 @@ export const DirectoryPage = () => {
           </div>
         </section>
       </div>
+      {serviceItem && <DirectoryServiceModal item={serviceItem} records={centerRecords} onClose={closeServiceModal} />}
     </section>
   );
 };
