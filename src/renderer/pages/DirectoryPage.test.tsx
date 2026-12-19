@@ -99,6 +99,55 @@ describe("DirectoryPage", () => {
     expect(await screen.findByLabelText("Buscar")).toBeInTheDocument();
   });
 
+  describe("search focus", () => {
+    const bootstrapData = () => ({
+      contacts: defaultContacts,
+      settings: { editorName: "", dataFilePath: "/tmp/data/contacts.json", backupDirectoryPath: "/tmp/backups", ui: { showInactiveByDefault: false } }
+    });
+
+    it("focuses the search field once the data has loaded", async () => {
+      window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue(bootstrapData());
+
+      renderPage();
+
+      await waitFor(() => expect(screen.getByLabelText("Buscar")).toHaveFocus());
+    });
+
+    it("focuses the search field again when switching to another center", async () => {
+      window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue(bootstrapData());
+      render(
+        <MemoryRouter initialEntries={["/centers/hsrg"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <CenterRouteHarness />
+        </MemoryRouter>
+      );
+      await waitFor(() => expect(screen.getByLabelText("Buscar")).toHaveFocus());
+      screen.getByRole("button", { name: "Cambiar a HJCI" }).focus();
+
+      fireEvent.click(screen.getByRole("button", { name: "Cambiar a HJCI" }));
+
+      await waitFor(() => expect(screen.getByLabelText("Buscar")).toHaveFocus());
+    });
+
+    it("shows the slash shortcut hint on the search field and declares the shortcuts", async () => {
+      window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue(bootstrapData());
+
+      renderPage();
+
+      const search = await screen.findByLabelText("Buscar");
+      expect(screen.getByText("/ para buscar")).toBeInTheDocument();
+      expect(search).toHaveAttribute("aria-keyshortcuts", "/ Control+K Meta+K");
+    });
+
+    it("hides the hint once there is a query", async () => {
+      window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue(bootstrapData());
+      renderPage();
+
+      fireEvent.change(await screen.findByLabelText("Buscar"), { target: { value: "UCI" } });
+
+      expect(screen.queryByText("/ para buscar")).not.toBeInTheDocument();
+    });
+  });
+
   it("loads records after a successful bootstrap request", async () => {
     window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
       contacts: defaultContacts,
@@ -278,7 +327,7 @@ describe("DirectoryPage", () => {
     const search = screen.getByLabelText("Buscar");
 
     expect(heading).not.toHaveClass("sr-only");
-    expect(search.closest("div")?.querySelector("label")).not.toHaveClass("sr-only");
+    expect(screen.getByText("Buscar", { selector: "label" })).not.toHaveClass("sr-only");
     expect(search).toHaveAttribute("placeholder", "Buscar contacto o servicio");
   });
 

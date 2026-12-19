@@ -89,7 +89,9 @@ export const AppShell = ({ children, isRecoveryMode = false, navigationDisabled 
   // land at the top of the new page content instead of retaining stale focus.
   useEffect(() => {
     const main = document.getElementById("main-content");
-    if (main) {
+    // A page that autofocused its own search field already moved focus into
+    // <main> (child effects run before this one); do not pull it back out.
+    if (main && !main.contains(document.activeElement)) {
       main.focus();
     }
   }, [location.pathname]);
@@ -168,7 +170,13 @@ export const AppShell = ({ children, isRecoveryMode = false, navigationDisabled 
         return;
       }
 
-      if (event.key === "/" && !isTextEntryElement(event.target)) {
+      // Search shortcut: "/" outside text entry, or Ctrl/Cmd+K anywhere. Matched on
+      // `event.key` (not the physical key) so it follows the active keyboard layout,
+      // and skipped during IME composition, which reports key "Process".
+      const isSlashSearch = event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey && !isTextEntryElement(event.target);
+      const isModifierSearch = isModifierShortcut && !event.altKey && key === "k";
+      if ((isSlashSearch || isModifierSearch) && !event.isComposing && !document.querySelector("dialog[open]")) {
+        event.preventDefault();
         // Focus the search input of the CURRENT page (T9): use data-page-search attribute first,
         // then fall back to known page-specific IDs.
         const searchInput =
@@ -176,9 +184,15 @@ export const AppShell = ({ children, isRecoveryMode = false, navigationDisabled 
           (document.getElementById("directory-search") as HTMLInputElement | null) ??
           (document.getElementById("beeper-search") as HTMLInputElement | null);
         if (searchInput) {
-          event.preventDefault();
           searchInput.focus();
+          return;
         }
+        // This page has no search: go to Agenda, whose search autofocuses on open.
+        // Same guard as Ctrl/Cmd+N so an open form's unsaved work is not discarded.
+        if (navigationDisabled || document.querySelector("[data-keyboard-cancel]")) {
+          return;
+        }
+        navigate("/");
         return;
       }
 

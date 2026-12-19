@@ -220,6 +220,24 @@ describe("BeepersPage", () => {
     ).toEqual(["B-001", "Enfermera", "Urgencias", "Ana García"]);
   });
 
+  it("focuses the search field once the buscas have loaded and shows the shortcut hint", async () => {
+    renderPage();
+
+    const search = await screen.findByLabelText(/Buscar buscas/i);
+
+    await waitFor(() => expect(search).toHaveFocus());
+    expect(screen.getByText("/ para buscar")).toBeInTheDocument();
+    expect(search).toHaveAttribute("aria-keyshortcuts", "/ Control+K Meta+K");
+  });
+
+  it("does not move focus to a search field on the create route, which has none", async () => {
+    renderPage("/beeper/new");
+
+    await screen.findByRole("button", { name: "Nuevo busca" });
+
+    expect(screen.queryByLabelText(/Buscar buscas/i)).not.toBeInTheDocument();
+  });
+
   it("filters records by search query", async () => {
     renderPage();
     await waitFor(() => {
