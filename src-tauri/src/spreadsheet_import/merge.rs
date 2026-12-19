@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{
+    deadline::Deadline,
     row::{flag, ImportRow, PhoneEntry},
     text::{ascii_digits, normalize_display_name},
 };
@@ -148,11 +149,12 @@ fn merge_group(group: &[&ImportRow]) -> ImportRow {
 
 /// Merges rows with the same identity into the position of the first one.
 /// Rows without a phone list or without a name pass through untouched.
-pub fn merge_records_by_display_name(records: Vec<ImportRow>) -> Vec<ImportRow> {
+pub fn merge_records_by_display_name(records: Vec<ImportRow>, deadline: Deadline) -> Result<Vec<ImportRow>, String> {
     let keys: Vec<Option<String>> = records.iter().map(|record| record.phones.as_ref().and_then(|_| merge_identity_key(record))).collect();
     let mut groups: HashMap<&str, Vec<&ImportRow>> = HashMap::new();
 
     for (record, key) in records.iter().zip(&keys) {
+        deadline.check()?;
         if let Some(key) = key {
             groups.entry(key).or_default().push(record);
         }
@@ -161,6 +163,7 @@ pub fn merge_records_by_display_name(records: Vec<ImportRow>) -> Vec<ImportRow> 
     let mut merged = Vec::with_capacity(records.len());
 
     for (record, key) in records.iter().zip(&keys) {
+        deadline.check()?;
         match key.as_deref().map(|key| groups.remove(key)) {
             None => merged.push(record.clone()),
             Some(Some(group)) if group.len() == 1 => merged.push(record.clone()),
@@ -170,14 +173,14 @@ pub fn merge_records_by_display_name(records: Vec<ImportRow>) -> Vec<ImportRow> 
         }
     }
 
-    merged
+    Ok(merged)
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::*;
+    use super::{super::deadline::timed_out, *};
 
     fn same_service_row(index: usize) -> ImportRow {
         ImportRow { display_name: "Servicio igual".to_owned(), external_id: format!("fila-{index}"), phones: Some(Vec::new()), ..ImportRow::default() }
@@ -187,10 +190,17 @@ mod tests {
     fn merges_rows_of_one_contact_keeping_each_source_id_once_in_order() {
         let rows = vec![same_service_row(0), same_service_row(1), same_service_row(0), same_service_row(2)];
 
-        let merged = merge_records_by_display_name(rows);
+        let merged = merge_records_by_display_name(rows, Deadline::for_import()).expect("merge is within its time");
 
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].merged_source_ids, Some(vec!["fila-0".to_owned(), "fila-1".to_owned(), "fila-2".to_owned()]));
+    }
+
+    #[test]
+    fn merging_past_the_deadline_is_stopped() {
+        let rows = vec![same_service_row(0), same_service_row(1)];
+
+        assert_eq!(merge_records_by_display_name(rows, Deadline::after(Duration::ZERO)), Err(timed_out()));
     }
 
     #[test]
@@ -198,7 +208,7 @@ mod tests {
         let rows: Vec<ImportRow> = (0..30_000).map(same_service_row).collect();
         let started = Instant::now();
 
-        let merged = merge_records_by_display_name(rows);
+        let merged = merge_records_by_display_name(rows, Deadline::for_import()).expect("merge is within its time");
 
         assert_eq!(merged[0].merged_source_ids.as_ref().map(Vec::len), Some(30_000));
         // Linear work takes milliseconds; the quadratic scan took seconds.

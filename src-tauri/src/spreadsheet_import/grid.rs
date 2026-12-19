@@ -3,7 +3,7 @@
 //! Rows follow the layout the Electron importer got from SheetJS: dense over
 //! the sheet's range, blank rows dropped, every cell cleaned to plain text.
 
-use super::{profile::score_centers_header, text::clean, MAX_CELLS, MAX_CELL_TEXT_BYTES};
+use super::{deadline::Deadline, profile::score_centers_header, text::clean, MAX_CELLS, MAX_CELL_TEXT_BYTES};
 
 /// Rows inspected when deciding whether a sheet is the health-centers sheet.
 const CENTERS_HEADER_SCAN_ROWS: usize = 5;
@@ -36,18 +36,28 @@ pub struct CellBudget {
     used: u64,
     used_text_bytes: u64,
     max_text_bytes: u64,
+    deadline: Deadline,
 }
 
 impl Default for CellBudget {
     fn default() -> Self {
-        CellBudget { used: 0, used_text_bytes: 0, max_text_bytes: MAX_CELL_TEXT_BYTES }
+        Self::with_deadline(Deadline::for_import())
     }
 }
 
 impl CellBudget {
+    pub fn with_deadline(deadline: Deadline) -> Self {
+        CellBudget { used: 0, used_text_bytes: 0, max_text_bytes: MAX_CELL_TEXT_BYTES, deadline }
+    }
+
     #[cfg(test)]
     pub fn with_text_limit(max_text_bytes: u64) -> Self {
         CellBudget { max_text_bytes, ..Self::default() }
+    }
+
+    /// Fails once the import has run past its time limit.
+    pub fn check_time(&self) -> Result<(), String> {
+        self.deadline.check()
     }
 
     pub fn spend(&mut self, cells: u64) -> Result<(), String> {
@@ -84,6 +94,7 @@ fn dense_rows(cells: Vec<PositionedCell>, bounds: Option<Bounds>, budget: &mut C
     let mut rows: Vec<Option<Vec<Option<String>>>> = vec![None; height as usize];
 
     for cell in cells {
+        budget.check_time()?;
         let is_inside = (top..=bottom).contains(&cell.row) && (left..=right).contains(&cell.column);
         let Some(text) = cell.text.filter(|_| is_inside) else { continue };
         let row = rows[(cell.row - top) as usize].get_or_insert_with(|| vec![None; width as usize]);
@@ -131,4 +142,19 @@ pub fn sheet_rows(cells: Vec<PositionedCell>, bounds: Option<Bounds>, budget: &m
 /// Rows of a sheet that is already text, such as a CSV file.
 pub fn text_rows(rows: Vec<Vec<String>>) -> Vec<Vec<String>> {
     clean_rows(rows.into_iter().map(|row| row.into_iter().map(Some).collect()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn laying_out_a_sheet_past_the_deadline_is_stopped() {
+        let cells = vec![PositionedCell { row: 0, column: 0, text: Some("Servicio".to_owned()) }];
+        let mut budget = CellBudget::with_deadline(Deadline::after(Duration::ZERO));
+
+        assert_eq!(sheet_rows(cells, Some((0, 0, 0, 0)), &mut budget), Err(super::super::deadline::timed_out()));
+    }
 }

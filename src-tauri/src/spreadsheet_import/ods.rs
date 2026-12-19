@@ -324,6 +324,7 @@ impl OdsReader<'_> {
         let mut table = OdsTable { name, cells: Vec::new(), bounds: None, row: 0, row_repeat: 1, column: 0 };
 
         loop {
+            budget.check_time()?;
             let event = self.reader.read_event().map_err(read_error)?;
             let (element, has_content) = match &event {
                 Event::Start(element) => (element, true),

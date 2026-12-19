@@ -7,6 +7,7 @@
 mod agenda;
 mod beepers;
 mod centers;
+mod deadline;
 mod general_format;
 mod grid;
 mod merge;
@@ -23,6 +24,7 @@ use serde_json::{json, Value};
 
 use crate::import_rows::{build_rows_preview, ParsedRows};
 use beepers::{parse_beeper_sheets, BeeperSheet, BeepersParseResult, ParsedBeeperRecord};
+use deadline::Deadline;
 use grid::CellBudget;
 use profile::{detect_sheet_profile, is_beepers_sheet, summarize_detected_format, DetectionConfidence, SheetParser};
 use row::ImportRow;
@@ -73,12 +75,13 @@ impl SpreadsheetNormalization {
 }
 
 /// Normalizes every supported sheet, with no cap on the rows.
-fn normalize_sheets(sheets: &[SheetData]) -> Result<SpreadsheetNormalization, String> {
+fn normalize_sheets(sheets: &[SheetData], deadline: Deadline) -> Result<SpreadsheetNormalization, String> {
     let mut records = Vec::new();
     let mut profiles = Vec::new();
     let mut beeper_sheets = Vec::new();
 
     for sheet in sheets.iter().filter(|sheet| !sheet.rows.is_empty()) {
+        deadline.check()?;
         if is_beepers_sheet(&sheet.slug) {
             beeper_sheets.push(BeeperSheet { name: &sheet.name, rows: &sheet.rows });
             continue;
@@ -103,11 +106,16 @@ fn normalize_sheets(sheets: &[SheetData]) -> Result<SpreadsheetNormalization, St
 
     let (detected_format, detection_confidence) = summarize_detected_format(&profiles);
 
-    Ok(SpreadsheetNormalization { rows: merge::merge_records_by_display_name(records), detected_format, detection_confidence, beepers })
+    Ok(SpreadsheetNormalization { rows: merge::merge_records_by_display_name(records, deadline)?, detected_format, detection_confidence, beepers })
+}
+
+fn normalize_workbook_before(file_name: &str, bytes: &[u8], deadline: Deadline) -> Result<SpreadsheetNormalization, String> {
+    let sheets = workbook::read_workbook_sheets(file_name, bytes, &mut CellBudget::with_deadline(deadline))?;
+    normalize_sheets(&sheets, deadline)
 }
 
 fn normalize_workbook(file_name: &str, bytes: &[u8]) -> Result<SpreadsheetNormalization, String> {
-    normalize_sheets(&workbook::read_workbook_sheets(file_name, bytes)?)
+    normalize_workbook_before(file_name, bytes, Deadline::for_import())
 }
 
 fn check_row_count(normalized: SpreadsheetNormalization) -> Result<SpreadsheetNormalization, String> {
@@ -164,10 +172,11 @@ pub(crate) fn parse_spreadsheet(contents: &[u8], file_name: &str, editor: &str) 
 pub(crate) fn parse_sheet_csv(rows: Vec<Vec<String>>, file_name: &str, editor: &str) -> Result<ParsedRows, String> {
     // Electron held a CSV to the same sheet-area limit as any workbook.
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
-    CellBudget::default().spend((rows.len() as u64).saturating_mul(width as u64))?;
+    let deadline = Deadline::for_import();
+    CellBudget::with_deadline(deadline).spend((rows.len() as u64).saturating_mul(width as u64))?;
     let sheet = SheetData { name: CSV_SHEET_NAME.to_owned(), slug: workbook::sheet_slug(CSV_SHEET_NAME, file_name), rows: grid::text_rows(rows) };
 
-    Ok(rows_preview(&check_row_count(normalize_sheets(&[sheet])?)?, file_name, editor))
+    Ok(rows_preview(&check_row_count(normalize_sheets(&[sheet], deadline)?)?, file_name, editor))
 }
 
 #[cfg(test)]
@@ -203,6 +212,8 @@ mod test_support {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::{
         zip_preflight::test_support::{build_zip, EntrySpec},
         *,
@@ -363,6 +374,20 @@ mod tests {
         let workbook = xlsx_repeating_shared_string(&noise(100_000), 300);
 
         assert_eq!(error_of(normalize_workbook("listado.xlsx", &workbook)), grid::too_much_text());
+    }
+
+    #[test]
+    fn stops_an_import_that_has_run_past_its_deadline() {
+        let workbook = ods(&contact_table("Listado", &contact_rows(3)));
+
+        assert_eq!(error_of(normalize_workbook_before("listado.ods", &workbook, Deadline::after(Duration::ZERO))), deadline::timed_out());
+    }
+
+    #[test]
+    fn stops_a_normalization_that_has_run_past_its_deadline() {
+        let sheet = SheetData { name: "Listado".to_owned(), slug: "listado".to_owned(), rows: vec![vec!["Servicio".to_owned(), "71000".to_owned()]] };
+
+        assert_eq!(normalize_sheets(&[sheet], Deadline::after(Duration::ZERO)).map(|_| ()), Err(deadline::timed_out()));
     }
 
     #[test]

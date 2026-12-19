@@ -92,6 +92,7 @@ fn read_xlsx_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRo
             declared_bounds = declared_range(reader.dimensions());
 
             while let Some(cell) = reader.next_cell().map_err(read_error)? {
+                budget.check_time()?;
                 if cells.len() >= MAX_CELLS {
                     return Err(too_many_cells());
                 }
@@ -113,7 +114,8 @@ fn read_xlsx_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRo
     Ok(sheets)
 }
 
-/// XLS loads every sheet on open; the reader itself enforces the cell limit.
+/// XLS loads every sheet on open, which cannot be interrupted; the reader itself
+/// enforces the cell limit, and laying the cells out checks the deadline.
 fn read_xls_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRows>, String> {
     let mut options = XlsOptions::default();
     options.max_cells = MAX_CELLS;
@@ -161,12 +163,11 @@ fn read_zip_sheets(bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<NamedRow
 
 /// Reads every sheet of the workbook in `bytes`. `file_name` only names sheets
 /// left with a default tab name.
-pub fn read_workbook_sheets(file_name: &str, bytes: &[u8]) -> Result<Vec<SheetData>, String> {
-    let mut budget = CellBudget::default();
+pub fn read_workbook_sheets(file_name: &str, bytes: &[u8], budget: &mut CellBudget) -> Result<Vec<SheetData>, String> {
     let sheets = if is_zip(bytes) {
-        read_zip_sheets(bytes, &mut budget)?
+        read_zip_sheets(bytes, budget)?
     } else if bytes.starts_with(&CFB_SIGNATURE) {
-        read_xls_sheets(bytes, &mut budget)?
+        read_xls_sheets(bytes, budget)?
     } else {
         // Neither container: there is no sheet to offer.
         Vec::new()
@@ -180,11 +181,12 @@ pub fn read_workbook_sheets(file_name: &str, bytes: &[u8]) -> Result<Vec<SheetDa
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf};
+    use std::{fs, path::PathBuf, time::Duration};
 
     use super::*;
+    use crate::spreadsheet_import::deadline::{timed_out, Deadline};
     use crate::spreadsheet_import::grid::too_much_text;
-    use crate::spreadsheet_import::tests::{contact_rows, contact_table, ods, xlsx_repeating_shared_string};
+    use crate::spreadsheet_import::tests::{contact_rows, contact_table, ods, xlsx, xlsx_repeating_shared_string};
 
     fn small_text_budget() -> CellBudget {
         CellBudget::with_text_limit(20)
@@ -210,6 +212,34 @@ mod tests {
         let workbook = fs::read(path).expect("fixture exists");
 
         assert_eq!(read_xls_sheets(&workbook, &mut small_text_budget()).map(|_| ()), Err(too_much_text()));
+    }
+
+    fn expired_budget() -> CellBudget {
+        CellBudget::with_deadline(Deadline::after(Duration::ZERO))
+    }
+
+    #[test]
+    fn an_ods_read_past_its_deadline_is_stopped() {
+        // Rows without cells never reach the grid, so only the reader can stop this.
+        let workbook = ods(&contact_table("Listado", "<table:table-row/><table:table-row/>"));
+
+        assert_eq!(read_zip_sheets(&workbook, &mut expired_budget()).map(|_| ()), Err(timed_out()));
+    }
+
+    #[test]
+    fn an_xlsx_read_past_its_deadline_is_stopped() {
+        // Cells without a value never reach the grid, so only the reader can stop this.
+        let workbook = xlsx(r#"<sheetData><row r="1"><c r="A1"/><c r="B1"/></row></sheetData>"#);
+
+        assert_eq!(read_zip_sheets(&workbook, &mut expired_budget()).map(|_| ()), Err(timed_out()));
+    }
+
+    #[test]
+    fn an_xls_read_past_its_deadline_is_stopped() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/spreadsheet-parity/cells/centers-multiline.xls");
+        let workbook = fs::read(path).expect("fixture exists");
+
+        assert_eq!(read_xls_sheets(&workbook, &mut expired_budget()).map(|_| ()), Err(timed_out()));
     }
 
     #[test]
