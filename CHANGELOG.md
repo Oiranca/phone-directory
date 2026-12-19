@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0] - 2026-12-19
+
+### Added
+
+- Import ODS, XLS and XLSX spreadsheets, and spreadsheet-style CSV files, in the Tauri app through the shared preview and confirmation flow, with Buscas saved on confirmation and a backup before writing.
+- Bound untrusted spreadsheet input: archive structure checks, a byte budget for cell text, a cell cap for CSV, a parse deadline and a pre-scan of legacy XLS string tables.
+
 ## [0.11.0] - 2026-12-19
 
 ### Added
