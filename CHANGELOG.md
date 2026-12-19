@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0] - 2026-12-19
+
+### Added
+
+- Build the Windows USB package of the Tauri app from macOS (`pnpm run release:usb:tauri -- win`): `HospiAgenda.exe` with `WebView2Loader.dll`, a `portable-data` folder with optional validated initial data, a Spanish README, a release manifest and SHA-256 checksums of the program files (never of `portable-data`).
+- Gate the package on the npm dependency audit and on `cargo audit` of `Cargo.lock` (allowlist with expiry, recorded bypass), verify the executable embeds the frontend, and record the package and executable versions, the source commit and branch in the manifest.
+
 ## [0.17.0] - 2026-12-19
 
 ### Security

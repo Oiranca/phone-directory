@@ -1,9 +1,76 @@
 # USB Release Handoff Checklist
 
-This checklist covers the Tauri USB release. The Tauri USB package script is in
-progress; until it lands there is no scripted USB release, and the steps below
-cover the manual workflow and the checks that still apply. Automated checks are
-`pnpm run ci` and `cargo test --manifest-path src-tauri/Cargo.toml`.
+This checklist covers the Tauri USB release. `pnpm run release:usb:tauri -- win`
+builds the Windows package (see below). Automated checks are `pnpm run ci` and
+`cargo test --manifest-path src-tauri/Cargo.toml`; the script runs both.
+
+## Tauri Windows USB package
+
+One command on macOS (or Linux) produces a folder to copy to a USB stick and
+run on Windows by double-clicking `HospiAgenda.exe`:
+
+```bash
+pnpm run release:usb:tauri -- win [--data-dir <managed-data-directory>]
+```
+
+Build requirements (GNU route; no Microsoft SDK or licence involved):
+
+```bash
+brew install mingw-w64
+rustup target add x86_64-pc-windows-gnu
+cargo install cargo-audit --locked
+```
+
+The script checks them first and prints what is missing. It then runs:
+typecheck; the npm dependency audit gate (`scripts/lib/audit-gate.sh`, with the
+documented `SKIP_AUDIT` bypass); the Rust audit gate (`cargo audit` on
+`src-tauri/Cargo.lock`); `pnpm test` and `cargo test`; then
+`pnpm tauri build --no-bundle --target x86_64-pc-windows-gnu`. The build must
+go through the Tauri CLI: a plain `cargo build --release` omits the
+`custom-protocol` feature and the executable would load the dev server URL.
+The script checks that the executable embeds the frontend entry script.
+
+`--data-dir` takes the app-managed directory (`contacts.json` and
+`beepers.json` required, `settings.json` only with both `managedPaths` flags
+true).
+
+Output in `dist-portable/usb-package/`:
+
+```txt
+HospiAgenda.exe              Tauri executable, frontend embedded
+WebView2Loader.dll           required beside the exe (loaded at startup)
+README.txt                   Spanish operator instructions
+RELEASE_MANIFEST.txt         versions, commit, audit results, signing status
+RELEASE_MANIFEST.txt.sha256  SHA-256 of the program files (not portable-data)
+portable-data/               empty, or data/{contacts,beepers,settings}.json
+```
+
+A release executable resolves its data to `portable-data/` beside the exe (a
+release build counts as packaged; debug builds use the OS app-data location).
+
+### Known drift: executable version
+
+The executable's embedded version comes from `src-tauri/tauri.conf.json`. The
+manifest prints it as `Executable version:` next to the package `Version:` and
+adds a note when they differ.
+
+### Not verified (no Windows machine at build time)
+
+Run this on a Windows 10/11 machine before handing the USB over, and report
+the result in #553/#554:
+
+- [ ] `HospiAgenda.exe` launches by double-click from the USB (not only from
+      the local disk), with `WebView2Loader.dll` beside it.
+- [ ] Launch on a machine without Edge WebView2 Runtime (offline: Standalone
+      installer; whether Evergreen works offline is hospital policy, #553):
+      note what the user sees.
+- [ ] Windows SmartScreen / Defender behavior for the unsigned exe from a USB.
+- [ ] Data is written to `portable-data\data\` on the USB (create a contact,
+      close, reopen, confirm the file changed on the stick).
+- [ ] The initial data from `--data-dir` shows up on first launch.
+- [ ] The PowerShell hash loop in the package `README.txt` prints OK for every
+      file.
+- [ ] Windows 7/8 are not supported (the build imports `api-ms-win-crt-*`).
 
 ## Tauri package status
 
@@ -65,9 +132,9 @@ pnpm install --frozen-lockfile
 
 `scripts/lib/audit-gate.sh` (`pnpm audit --json` filtered against
 `scripts/audit-allowlist.json`) exits non-zero when a high- or critical-severity
-advisory is not covered by an unexpired allowlist entry. The Tauri package
-script is expected to source it and record its status line in the release
-manifest:
+advisory is not covered by an unexpired allowlist entry. `release-usb-tauri.sh`
+sources it and records its status line in the release manifest. It covers npm
+dependencies only; Rust crates have their own gate (below).
 
 ```
 Dependency audit: PASSED (allowlist N entries)
@@ -83,12 +150,28 @@ If the gate reports a `NON-ALLOWLISTED` advisory:
 3. Do not use `SKIP_AUDIT=1` unless the advisory is confirmed accepted and a
    reason is recorded.
 
+### Rust crates
+
+`scripts/lib/cargo-audit-gate.sh` runs `cargo audit` on `src-tauri/Cargo.lock`.
+Only vulnerabilities fail the release, unless listed in
+`scripts/cargo-audit-allowlist.json` (`id`, `package`, `reason`, `expires`).
+Unmaintained, unsound and yanked warnings are listed in the manifest and do not
+fail. The manifest records `Rust crates (Cargo.lock): PASSED (...)` or
+`BYPASSED — reason: ...` (`SKIP_CARGO_AUDIT=1` with `SKIP_CARGO_AUDIT_REASON`,
+independent of `SKIP_AUDIT`).
+
 ## 3. Copy to the USB drive
 
-Copy the Tauri executable (or the local macOS `.app` bundle) to the USB root.
+Copy the whole contents of `dist-portable/usb-package/` (or the local macOS
+`.app` bundle) to the USB root.
 `portable-data/` is created beside it on first launch; an initialized drive
 carries `portable-data/data/contacts.json` and `portable-data/data/beepers.json`
 (`settings.json` is optional).
+
+When updating a stick that is already in use, copy over the program files only
+(`HospiAgenda.exe`, `WebView2Loader.dll`, `README.txt`, the manifest and its
+checksum file). **Never overwrite or replace `portable-data/`**: it holds the
+real data, and the package's copy is only the initial seed.
 
 ## 4. Smoke test from USB
 
@@ -127,8 +210,11 @@ If the app does not open:
 
 ### Artifact integrity
 
-There is no checksum manifest yet. Whether the Tauri USB package script
-produces one is decided when that script lands.
+`release-usb-tauri.sh` writes `RELEASE_MANIFEST.txt.sha256`: SHA-256 of the
+program files, excluding `RELEASE_MANIFEST.txt`, the checksum file and
+`portable-data/` (it holds user data that changes on first use). Verify on
+macOS/Linux with `shasum -a 256 -c RELEASE_MANIFEST.txt.sha256` inside the
+package; on Windows use the PowerShell loop in the package `README.txt`.
 
 ### Allowlist review cadence
 

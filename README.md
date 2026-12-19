@@ -45,9 +45,24 @@ The bundle is `src-tauri/target/release/bundle/macos/HospiAgenda.app`. Copy the
 `.app` to the USB root, then double-click `HospiAgenda.app` in Finder. This is
 an unsigned local test bundle, not a distributable release. `portable-data/`
 sits beside the app. The command above generated this bundle on macOS, but it
-does not verify launch from physical USB or create a Windows package. Tauri
-bundling remains disabled in the default config. The scripted Tauri USB
-package is in progress.
+does not verify launch from physical USB. Tauri bundling remains disabled in
+the default config.
+
+Build the Windows USB package from macOS or Linux (needs
+`brew install mingw-w64`, `rustup target add x86_64-pc-windows-gnu` and
+`cargo install cargo-audit --locked`):
+
+```bash
+pnpm run release:usb:tauri -- win [--data-dir <managed-data-directory>]
+```
+
+It writes `dist-portable/usb-package/` with `HospiAgenda.exe`,
+`WebView2Loader.dll`, a Spanish `README.txt`, the manifest with SHA-256
+checksums, and `portable-data/` (empty, or seeded from `--data-dir`). Before
+building it audits npm dependencies (`pnpm audit`) and Rust crates
+(`cargo audit` on `src-tauri/Cargo.lock`); the manifest records both results.
+It has been built but not launched on Windows; the verification checklist is
+in [USB_RELEASE_HANDOFF_CHECKLIST.md](./docs/USB_RELEASE_HANDOFF_CHECKLIST.md#not-verified-no-windows-machine-at-build-time).
 
 The `pnpm tauri:build:raw` executable stores default managed data in
 `portable-data/` beside that executable:
@@ -152,7 +167,7 @@ Equivalent shell helper:
 bash scripts/ci-local.sh
 ```
 
-The Tauri USB package script is in progress. See
+Build the USB package with `pnpm run release:usb:tauri -- win`. See
 [USB_RELEASE_HANDOFF_CHECKLIST.md](./docs/USB_RELEASE_HANDOFF_CHECKLIST.md) for
 the release and operator handoff checklist.
 

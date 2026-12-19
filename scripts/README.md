@@ -4,9 +4,8 @@
 
 `scripts/lib/audit-gate.sh` is a sourceable library; `run_audit_gate` sets
 `AUDIT_STATUS_LINE` for the caller to record. Its tests run in `pnpm run ci`
-(`pnpm run test:audit-gate`); the Tauri USB package script (in progress)
-is meant to source it. The former
-`release-usb.sh` (Electron) has been removed. The gate:
+(`pnpm run test:audit-gate`); `scripts/release-usb-tauri.sh` sources it. The
+gate:
 
 1. Runs `pnpm audit --json` to collect the current advisory list.
 2. Filters out every advisory whose GHSA ID appears in `scripts/audit-allowlist.json` (explicitly accepted risks).
@@ -202,3 +201,15 @@ The generated JSON follows the project dataset shape:
 - structured phones and emails
 - aliases and tags arrays
 - basic audit metadata
+
+## Tauri USB package (`release-usb-tauri.sh`)
+
+`pnpm run release:usb:tauri -- win [--data-dir <dir>]` builds the Windows USB
+package into `dist-portable/usb-package/`. It runs the npm gate above, then the
+Rust gate (`lib/cargo-audit-gate.sh`, `lib/cargo-audit-core.mjs`): `cargo audit`
+on `src-tauri/Cargo.lock`, failing only on vulnerabilities that are not in
+`scripts/cargo-audit-allowlist.json` (`id`, `package`, `reason`, `expires`;
+expired entries abort). Unmaintained, unsound and yanked warnings are listed in
+the manifest. Bypass: `SKIP_CARGO_AUDIT=1 SKIP_CARGO_AUDIT_REASON="<why>"`,
+independent of `SKIP_AUDIT`. `--data-dir` is validated by
+`lib/validate-initial-data.mjs`. Tests: `pnpm run test:usb-script`.
