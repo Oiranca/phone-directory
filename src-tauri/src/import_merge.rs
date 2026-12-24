@@ -118,6 +118,7 @@ fn present(value: Option<&Value>) -> Option<&Value> {
 pub(crate) fn stable_merge_keys(record: &Value) -> Vec<String> {
     let mut phones: Vec<String> = list_at(record, "/contactMethods/phones").iter().map(|phone| normalized_phone(string_at(phone, "/number"))).filter(|number| !number.is_empty()).collect();
     phones.sort();
+    phones.dedup();
     let mut emails: Vec<String> = list_at(record, "/contactMethods/emails").iter().map(|email| lowered(string_at(email, "/address"))).filter(|address| !address.is_empty()).collect();
     emails.sort();
     let record_type = lowered(string_at(record, "/type"));
@@ -1066,6 +1067,14 @@ mod tests {
         let incoming = agenda_record("cnt_csv_0001", "other-id", "Atención al usuario", "service", None, &["111"]);
 
         assert_eq!(merge(vec![stored], &[incoming], &[]).created_count, 1);
+    }
+
+    #[test]
+    fn a_number_repeated_in_a_phone_list_does_not_change_the_phone_set() {
+        let stored = agenda_record("cnt_old", "agenda-1-x", "Atención al paciente", "service", None, &["111", "222", "111"]);
+        let incoming = agenda_record("cnt_csv_0001", "other-id", "Atención al paciente", "other", Some("A"), &["222", "111"]);
+
+        assert_eq!(merge(vec![stored], &[incoming], &[(0, MergePolicy::Overwrite)]).created_count, 0);
     }
 
     #[test]
