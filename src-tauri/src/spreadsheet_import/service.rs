@@ -284,6 +284,32 @@ mod tests {
 
     const NONE: Vec<String> = Vec::new();
 
+    fn parser<'a>(department: &'a str, section: &str) -> ServiceSheetParser<'a> {
+        ServiceSheetParser {
+            sheet_name: "sheet",
+            slug: "quirofanos",
+            department,
+            area: FALLBACK_AREA,
+            current_section: section.to_owned(),
+            previous_row_mentioned_social_media: false,
+            records: Vec::new(),
+        }
+    }
+
+    // The department is now title-cased properly, so a section that repeats the
+    // sheet's name in that casing is recognised as repeating it: no section note,
+    // and the row's own label becomes its service.
+    #[test]
+    fn a_section_equal_to_the_title_cased_department_is_not_a_distinct_section() {
+        let repeated = parser("Quirófanos", "Quirófanos");
+        assert_eq!(repeated.distinct_section(), None);
+        assert_eq!(repeated.base_record("Mostrador", &["x"]).service, "Mostrador");
+
+        let other = parser("Quirófanos", "Planta 2");
+        assert_eq!(other.distinct_section(), Some("Planta 2"));
+        assert_eq!(other.base_record("Mostrador", &["x"]).service, "Planta 2");
+    }
+
     #[test]
     fn resolve_service_row_label_matches_electron() {
         assert_eq!(inputs_differing_from_electron("resolveServiceRowLabel", |input| json!(resolve_service_row_label(&input.split('|').map(clean).collect::<Vec<_>>()))), NONE);

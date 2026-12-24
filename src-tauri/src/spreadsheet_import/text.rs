@@ -355,6 +355,11 @@ pub fn is_meaningful_service_label(value: &str) -> bool {
         && !normalized.starts_with(|c: char| c.is_ascii_digit())
 }
 
+/// A combining accent, which belongs to the letter before it ("o" + U+0301).
+fn is_combining_mark(c: char) -> bool {
+    ('\u{0300}'..='\u{036F}').contains(&c)
+}
+
 /// Words a sheet name writes in capitals and a label keeps that way.
 const LABEL_ACRONYMS: [&str; 2] = ["UMI", "CCEE"];
 
@@ -389,7 +394,7 @@ pub fn prettify_label(value: &str) -> String {
     };
 
     for c in spaced.chars() {
-        if c.is_alphanumeric() || c == '_' {
+        if c.is_alphanumeric() || is_combining_mark(c) {
             word.push(c);
         } else {
             flush(&mut word, &mut pretty);
@@ -512,6 +517,8 @@ mod tests {
             ("rehabilitación", "Rehabilitación"),
             ("umi", "UMI"),
             ("CCEE_5ª", "CCEE 5ª"),
+            ("Quiro\u{301}fanos", "Quiro\u{301}fanos"),
+            ("QUIRO\u{301}FANOS", "Quiro\u{301}fanos"),
             ("Hospitales de Día", "Hospitales De Día"),
         ] {
             assert_eq!(prettify_label(input), expected, "{input}");

@@ -387,3 +387,43 @@ pub fn summarize_detected_format(profiles: &[SheetProfile]) -> (&'static str, De
 
     (if is_single_format { first_format.unwrap_or(FORMAT_MIXED) } else { FORMAT_MIXED }, confidence)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn department_of(tab: &str) -> String {
+        let sheet = SheetData { name: tab.to_owned(), slug: normalize_ascii(tab), rows: Vec::new(), shifted_start: false };
+        derive_department(&sheet, 0)
+    }
+
+    // The departments the Agenda's service filters (DIRECTORY_INDEX_ITEMS) list
+    // are these outputs; the renderer test keeps its fixture in step with them.
+    #[test]
+    fn tab_names_become_the_departments_the_service_filters_list() {
+        for (tab, department) in [
+            ("Telefonos_emergencias", "Telefonos Emergencias"),
+            ("Corporativos", "Corporativos"),
+            ("Plantas_Hospitalización", "Plantas Hospitalización"),
+            ("Trabajadores_Sociales", "Trabajadores Sociales"),
+            ("Quirófanos", "Quirófanos"),
+            ("Atención_Al_Usuario", "Atención Al Usuario"),
+            ("Adm_Citas_CCEE_Mañana", "Adm Citas CCEE Mañana"),
+            ("Adm_Citas_CCEE_Tarde", "Adm Citas CCEE Tarde"),
+            ("Citas_Varios_Servicios", "Citas Varios Servicios"),
+            ("CCEE_5ª", "CCEE 5ª"),
+            ("CCEE_5_Bloque_Central", "CCEE 5 Bloque Central"),
+            ("CCEE_2_A_Izquierda", "CCEE 2 A Izquierda"),
+            ("Supervisores_por_planta", "Supervisores Por Planta"),
+            ("Supervisores_por_servicios", "Supervisores Por Servicios"),
+            ("Direcciones_y_subdirecciones", "Direcciones Y Subdirecciones"),
+            ("Rehabilitación", "Rehabilitación"),
+            ("Laboratorios", "Laboratorios"),
+            ("Almacenes", "Almacenes"),
+            ("Sindicatos", "Sindicatos"),
+            ("Telecomunicaciones", "Telecomunicaciones"),
+        ] {
+            assert_eq!(department_of(tab), department, "{tab}");
+        }
+    }
+}

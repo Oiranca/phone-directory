@@ -8,6 +8,8 @@ export interface DirectoryIndexItem {
   slug: string;
   /** Departments whose contacts the modal lists, compared normalised (case, accents, spacing). */
   departments: readonly string[];
+  /** Extra `service` values that list a record with no department here, besides the label and the departments. */
+  serviceAliases?: readonly string[];
 }
 
 /** URL search parameter that opens a service's modal on the Agenda page. */
@@ -26,7 +28,7 @@ const toSlug = (label: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 
-const sortByLabel = (entries: Array<Pick<DirectoryIndexItem, "label" | "departments">>): readonly DirectoryIndexItem[] =>
+const sortByLabel = (entries: Array<Pick<DirectoryIndexItem, "label" | "departments" | "serviceAliases">>): readonly DirectoryIndexItem[] =>
   entries
     .map((entry) => ({ ...entry, slug: toSlug(entry.label) }))
     .sort((a, b) => collator.compare(a.label, b.label));
@@ -43,13 +45,15 @@ const sortByLabel = (entries: Array<Pick<DirectoryIndexItem, "label" | "departme
 // merely mention a service does not belong to it.
 //
 // A record with no department (older imports) is listed by its `service` field
-// instead, when that equals the service's label or one of its departments.
+// instead, when that equals the service's label, one of its departments or one
+// of its `serviceAliases` (older spellings of the service, e.g. "Radiodiagnóstico").
 //
 // Where an index option is not a tab name, the mapping is the conservative one:
 // "Supervisores" is the supervisors' tabs, "Citas" the appointment tabs, and
 // "Emergencias" the emergency-phones tab. "Supervisores-as" is the department
-// older imports gave the supervisors. "Geriatría" has no tab in that file, so
-// it lists nothing until one exists.
+// older imports gave the supervisors. "Geriatría" is a real service with no tab
+// in that file: it lists the department-less contacts whose service is
+// "Geriatría", and the tab's contacts once one exists.
 export const DIRECTORY_INDEX_ITEMS: readonly DirectoryIndexItem[] = sortByLabel([
   { label: "Admisión central", departments: ["Admisión Central"] },
   { label: "Almacenes", departments: ["Almacenes"] },
@@ -60,11 +64,11 @@ export const DIRECTORY_INDEX_ITEMS: readonly DirectoryIndexItem[] = sortByLabel(
   { label: "Direcciones y subdirecciones", departments: ["Direcciones Y Subdirecciones"] },
   { label: "Emergencias", departments: ["Telefonos Emergencias"] },
   { label: "Geriatría", departments: ["Geriatría"] },
-  { label: "Hospitales de día", departments: ["Hospitales de día"] },
+  { label: "Hospitales de día", departments: ["Hospitales de día"], serviceAliases: ["Hospital de día"] },
   { label: "Laboratorios", departments: ["Laboratorios"] },
   { label: "Plantas Hospitalización", departments: ["Plantas Hospitalización"] },
   { label: "Quirófanos", departments: ["Quirófanos"] },
-  { label: "Rayos", departments: ["Rayos"] },
+  { label: "Rayos", departments: ["Rayos"], serviceAliases: ["Radiodiagnóstico"] },
   { label: "Rehabilitación", departments: ["Rehabilitación"] },
   { label: "Secretarías", departments: ["Secretarías"] },
   { label: "Sindicatos", departments: ["Sindicatos"] },
@@ -75,18 +79,30 @@ export const DIRECTORY_INDEX_ITEMS: readonly DirectoryIndexItem[] = sortByLabel(
   { label: "Urgencias", departments: ["Urgencias"] }
 ]);
 
+// The normalised names of each item, computed once: its departments, and the
+// names a record with no department may carry in `service`.
+const departmentNames = new WeakMap<DirectoryIndexItem, ReadonlySet<string>>();
+const serviceNames = new WeakMap<DirectoryIndexItem, ReadonlySet<string>>();
+
+const namesOf = (cache: WeakMap<DirectoryIndexItem, ReadonlySet<string>>, item: DirectoryIndexItem, names: readonly string[]) => {
+  let normalised = cache.get(item);
+  if (!normalised) {
+    normalised = new Set(names.map(normalizeSearchQuery));
+    cache.set(item, normalised);
+  }
+  return normalised;
+};
+
 /**
  * True when the record belongs to the service. A record with a department is
  * decided by that department alone. Older stored records have none, so they
  * fall back to their `service` field, which must equal (normalised, never a
- * substring) the service's label or one of its departments.
+ * substring) the service's label, one of its departments or one of its aliases.
  */
 export const isInServiceDepartments = (record: ContactRecord, item: DirectoryIndexItem): boolean => {
   const department = normalizeSearchQuery(record.organization.department ?? "");
-  const matches = (names: readonly string[], value: string) => names.some((name) => normalizeSearchQuery(name) === value);
-
-  if (department !== "") return matches(item.departments, department);
+  if (department !== "") return namesOf(departmentNames, item, item.departments).has(department);
 
   const service = normalizeSearchQuery(record.organization.service ?? "");
-  return matches([item.label, ...item.departments], service);
+  return namesOf(serviceNames, item, [item.label, ...item.departments, ...(item.serviceAliases ?? [])]).has(service);
 };

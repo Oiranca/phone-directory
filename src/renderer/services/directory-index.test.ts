@@ -46,17 +46,21 @@ describe("DIRECTORY_INDEX_ITEMS", () => {
   });
 });
 
-// Departments the importer gives the contacts of the agenda file's tabs (a tab's
-// name, title-cased, without underscores). "Supervisores-as" is the department
-// older imports gave the supervisors.
+// Departments the importer gives the contacts of the agenda file's tabs: the
+// outputs pinned by `tab_names_become_the_departments_the_service_filters_list`
+// (profile.rs) and the named service sheets of SERVICE_SHEETS.
 const IMPORTED_DEPARTMENTS = [
-  "Telefonos Emergencias", "Corporativos", "Plantas HospitalizacióN", "Urgencias", "Trabajadores Sociales",
-  "QuiróFanos", "Admisión Central", "Almacenes", "Rayos", "AtencióN Al Usuario", "Hospitales de día", "Umi",
-  "Secretarías", "Sindicatos", "Telecomunicaciones", "Adm Citas Ccee MañAna", "Adm Citas Ccee Tarde",
-  "Citas Varios Servicios", "Ccee 2 A Izquierda", "Ccee 2 Bloque Central", "Ccee 5ª", "Ccee 5 Bloque Central",
-  "Supervisores Por Planta", "Supervisores Por Servicios", "Supervisores-as", "Direcciones Y Subdirecciones",
-  "RehabilitacióN", "Laboratorios", "Polivalente", "Juan Carlos 1º", "Salud Mental", "Centros de salud"
+  "Telefonos Emergencias", "Corporativos", "Plantas Hospitalización", "Trabajadores Sociales", "Quirófanos",
+  "Atención Al Usuario", "Adm Citas CCEE Mañana", "Adm Citas CCEE Tarde", "Citas Varios Servicios", "CCEE 5ª",
+  "CCEE 5 Bloque Central", "Supervisores Por Planta", "Supervisores Por Servicios", "Direcciones Y Subdirecciones",
+  "Rehabilitación", "Laboratorios", "Almacenes", "Sindicatos", "Telecomunicaciones", "Admisión Central", "Rayos",
+  "Secretarías", "Urgencias", "Hospitales de día", "UMI",
+  // Not services of their own: other zones and the second-floor consultations.
+  "CCEE 2 A Izquierda", "CCEE 2 Bloque Central", "Polivalente", "Juan Carlos 1º", "Salud Mental", "Centros de salud"
 ].map(normalizeSearchQuery);
+
+// Spellings older imports stored, which the filters must keep matching.
+const LEGACY_DEPARTMENT_SPELLINGS = ["QuiróFanos", "Umi", "RehabilitacióN", "AtencióN Al Usuario", "Adm Citas Ccee MañAna", "Supervisores-as"];
 
 const recordInDepartment = (id: string, department: string): ContactRecord => ({
   id,
@@ -98,6 +102,13 @@ describe("DIRECTORY_INDEX_ITEMS departments", () => {
     expect(isInServiceDepartments(recordInDepartment("e", "Telefonos Emergencias"), byLabel("Emergencias"))).toBe(true);
   });
 
+  it("keeps matching the spellings older imports stored", () => {
+    const listed = (department: string) =>
+      DIRECTORY_INDEX_ITEMS.filter((item) => isInServiceDepartments(recordInDepartment("l", department), item)).map((item) => item.label);
+
+    for (const department of LEGACY_DEPARTMENT_SPELLINGS) expect(listed(department), department).toHaveLength(1);
+  });
+
   it("lists every supervisors' tab under Supervisores", () => {
     const supervisores = DIRECTORY_INDEX_ITEMS.find((item) => item.label === "Supervisores")!;
 
@@ -131,6 +142,19 @@ describe("DIRECTORY_INDEX_ITEMS departments", () => {
     it("lets a department outrank the service", () => {
       expect(isInServiceDepartments(withService("QUIRÓFANOS", "Urgencias"), byLabel("Quirófanos"))).toBe(false);
       expect(isInServiceDepartments(withService("QUIRÓFANOS", "Urgencias"), byLabel("Urgencias"))).toBe(true);
+    });
+
+    it("lists Geriatría by its service name although it has no tab", () => {
+      expect(isInServiceDepartments(withService("GERIATRÍA"), byLabel("Geriatría"))).toBe(true);
+    });
+
+    it("lists an older spelling of the service by its alias, and only whole and without a department", () => {
+      expect(isInServiceDepartments(withService("HOSPITAL DE DÍA"), byLabel("Hospitales de día"))).toBe(true);
+      expect(isInServiceDepartments(withService("RADIODIAGNÓSTICO"), byLabel("Rayos"))).toBe(true);
+      expect(isInServiceDepartments(withService("Radiodiagnóstico infantil"), byLabel("Rayos"))).toBe(false);
+      expect(isInServiceDepartments(withService("RADIODIAGNÓSTICO", "Urgencias"), byLabel("Rayos"))).toBe(false);
+      expect(isInServiceDepartments(withService("RADIODIAGNÓSTICO"), byLabel("Urgencias"))).toBe(false);
+      expect(isInServiceDepartments(withService(undefined, "Radiodiagnóstico"), byLabel("Rayos"))).toBe(false);
     });
 
     it("matches nothing without a service either", () => {
