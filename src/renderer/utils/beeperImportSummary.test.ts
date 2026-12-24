@@ -43,6 +43,6 @@ describe("describeBeeperImport", () => {
 
   it("says the stored buscas cannot be read and promises no completion when their count is unavailable", () => {
     expect(describeBeeperImport({ parsedBeepersCellCount: 2, incomingBeeperRecordCount: 2, currentBeeperRecordCount: null }))
-      .toBe(`Los buscas guardados no se pueden leer; los buscas del archivo podrían no guardarse. ${KEPT}`);
+      .toBe(`Los buscas guardados no se pueden leer; los buscas del archivo (2) podrían no guardarse.`);
   });
 });

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConflictRecordSummary, CsvImportPreview, CsvImportPreviewWithConflicts } from "../../../shared/types/contact";
-import { CsvImportPreviewPanel } from "./CsvImportPreviewPanel";
+import { CsvImportPreviewPanel, DIFFERING_FIELD_LABELS } from "./CsvImportPreviewPanel";
 
 const basePreview: CsvImportPreviewWithConflicts = {
   importToken: "test-token",
@@ -745,8 +745,50 @@ describe("CsvImportPreviewPanel", () => {
       });
 
       expect(
-        screen.getByText(/Distinto en: departamento, notas, tipo de teléfono\./)
+        screen.getByText(/^Distinto en: departamento, notas, tipo de teléfono\.$/)
       ).toBeInTheDocument();
+    });
+
+    it("names every field the backend can report in Spanish and never shows a raw key", () => {
+      const rustKeys = ["displayName", "notes", "department", "service", "area", "specialty", "role", "schedule", "center", "building", "floor", "room", "locationText", "sector", "section", "customFields", "phoneKind"];
+      renderPanel({
+        ...customFieldsOnlyConflictPreview,
+        conflictedRecords: [
+          { ...customFieldsOnlyConflictPreview.conflictedRecords[0]!, customFieldsOnlyDiff: false, differingFields: rustKeys }
+        ]
+      });
+
+      const line = screen.getByText(/^Distinto en:/).textContent ?? "";
+      const labels = line.replace(/^Distinto en: /, "").replace(/\.$/, "").split(", ");
+      expect(labels).toHaveLength(rustKeys.length);
+      expect(new Set(labels).size).toBe(rustKeys.length);
+      for (const key of rustKeys) {
+        expect(DIFFERING_FIELD_LABELS[key]).toBeTruthy();
+        if (DIFFERING_FIELD_LABELS[key] !== key) expect(line).not.toContain(key);
+      }
+    });
+
+    it("leaves a custom-field-only difference to its own note", () => {
+      renderPanel({
+        ...customFieldsOnlyConflictPreview,
+        conflictedRecords: [
+          { ...customFieldsOnlyConflictPreview.conflictedRecords[0]!, customFieldsOnlyDiff: true, differingFields: ["customFields"] }
+        ]
+      });
+
+      expect(screen.queryByText(/Distinto en:/)).not.toBeInTheDocument();
+      expect(screen.getByText(/la diferencia está en un campo personalizado/i)).toBeInTheDocument();
+    });
+
+    it("shows the differing-fields line whatever policy the card has", () => {
+      renderPanel({
+        ...customFieldsOnlyConflictPreview,
+        conflictedRecords: [
+          { ...customFieldsOnlyConflictPreview.conflictedRecords[0]!, customFieldsOnlyDiff: false, differingFields: ["notes"], selectedPolicy: "overwrite" }
+        ]
+      });
+
+      expect(screen.getByText("Distinto en: notas.")).toBeInTheDocument();
     });
 
     it("shows no differing-fields line when nothing differs", () => {
@@ -777,7 +819,7 @@ describe("CsvImportPreviewPanel", () => {
     it("tells that Combinar also adds buscas", () => {
       renderPanel(customFieldsOnlyConflictPreview);
 
-      expect(screen.getByText(/teléfonos, correos, buscas, etiquetas y campos personalizados se añaden/i)).toBeInTheDocument();
+      expect(screen.getByText(/teléfonos, correos, etiquetas y campos personalizados se añaden; de los buscas se añaden los que falten y se conservan los guardados/i)).toBeInTheDocument();
     });
 
     it("does not show the notice for a regular conflict without customFieldsOnlyDiff", () => {
@@ -2193,7 +2235,7 @@ describe("CsvImportPreviewPanel", () => {
 
       expect(
         screen.getByText(
-          "Rellena los campos vacíos del contacto existente con los datos del archivo; los valores ya guardados se conservan. Los teléfonos, correos, buscas, etiquetas y campos personalizados se añaden."
+          "Rellena los campos vacíos del contacto existente con los datos del archivo; los valores ya guardados se conservan. Los teléfonos, correos, etiquetas y campos personalizados se añaden; de los buscas se añaden los que falten y se conservan los guardados."
         )
       ).toBeInTheDocument();
     });
@@ -2233,7 +2275,7 @@ describe("CsvImportPreviewPanel", () => {
       const descEl = document.getElementById(descId!);
       expect(descEl).toBeInTheDocument();
       expect(descEl).toHaveTextContent(
-        "Rellena los campos vacíos del contacto existente con los datos del archivo; los valores ya guardados se conservan. Los teléfonos, correos, buscas, etiquetas y campos personalizados se añaden."
+        "Rellena los campos vacíos del contacto existente con los datos del archivo; los valores ya guardados se conservan. Los teléfonos, correos, etiquetas y campos personalizados se añaden; de los buscas se añaden los que falten y se conservan los guardados."
       );
     });
   });

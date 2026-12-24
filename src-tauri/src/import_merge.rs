@@ -507,8 +507,14 @@ fn phone_key(phone: &Value) -> String {
     if number.is_empty() { number } else { format!("{number}|{}", normalized_phone(string_at(phone, "/extension"))) }
 }
 
+/// A pager is keyed on its digits when its code is plain numeric text ("22-22"
+/// equals "2222"), and on the trimmed lowercase text when it has letters or no
+/// digits ("A12" differs from "B12", "S/N" is kept). Only a blank code has an
+/// empty key, and blank codes are never added.
 fn beeper_key(beeper: &Value) -> String {
-    normalized_phone(string_at(beeper, "/number"))
+    let text = lowered(string_at(beeper, "/number"));
+    let digits = normalized_phone(&text);
+    if digits.is_empty() || text.chars().any(char::is_alphabetic) { text } else { digits }
 }
 
 fn email_key(email: &Value) -> String {
@@ -521,11 +527,11 @@ fn social_key(social: &Value) -> String {
 
 /// The stored entries followed by the imported ones the stored list lacks.
 fn with_missing_entries(stored: &[Value], imported: &[Value], key: fn(&Value) -> String) -> Vec<Value> {
-    let known: HashSet<String> = stored.iter().map(key).collect();
-    let missing = imported.iter().filter(|entry| {
+    let mut known: HashSet<String> = stored.iter().map(key).collect();
+    let missing: Vec<&Value> = imported.iter().filter(|entry| {
         let key = key(entry);
-        !key.is_empty() && !known.contains(&key)
-    });
+        !key.is_empty() && known.insert(key)
+    }).collect();
     stored.iter().chain(missing).cloned().collect()
 }
 
@@ -673,10 +679,6 @@ pub(crate) fn merge_imported_records(
             MergePolicy::MergeFields => {
                 let merged = merge_record_fields(&records[match_index], record, timestamp, editor);
                 if same_content(&records[match_index], &merged) && same_beepers(&records[match_index], &merged) {
-                    // A conflict the user can see is not also "unchanged".
-                    if selected.is_none() {
-                        outcome.unchanged_count += 1;
-                    }
                     continue;
                 }
                 merged
@@ -1236,6 +1238,35 @@ mod tests {
         let second = merge_imported_records(&first.contacts, &imported, "Marta", NOW, &HashMap::new()).unwrap();
         assert_eq!(counts(&second), (0, 0, 1));
         assert_eq!(second.contacts["records"], first.contacts["records"]);
+    }
+
+    #[test]
+    fn a_pager_code_without_digits_or_with_letters_is_kept_and_compared_as_written() {
+        let stored = with(record("cnt_a", "Ana", "111"), "/beepers", json!([{ "number": "A12" }, { "number": "22-22" }]));
+        let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/beepers", json!([{ "number": " a12 " }, { "number": "B12" }, { "number": "S/N" }, { "number": "2222" }]))];
+
+        let outcome = merge(vec![stored], &imported, &[]);
+
+        let numbers: Vec<&str> = outcome.contacts["records"][0]["beepers"].as_array().unwrap().iter().map(|b| b["number"].as_str().unwrap()).collect();
+        assert_eq!(numbers, ["A12", "22-22", "B12", "S/N"]);
+    }
+
+    #[test]
+    fn a_blank_pager_number_is_never_added() {
+        let stored = with(record("cnt_a", "Ana", "111"), "/beepers", json!([{ "number": "1111" }]));
+        let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/beepers", json!([{ "number": "  " }]))];
+
+        assert_eq!(counts(&merge(vec![stored], &imported, &[])), (0, 0, 1));
+    }
+
+    #[test]
+    fn a_pager_repeated_inside_the_file_is_added_once() {
+        let stored = with(record("cnt_a", "Ana", "111"), "/beepers", json!([{ "number": "1111" }]));
+        let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/beepers", json!([{ "number": "2222" }, { "number": "22-22" }]))];
+
+        let outcome = merge(vec![stored], &imported, &[]);
+
+        assert_eq!(outcome.contacts["records"][0]["beepers"].as_array().unwrap().len(), 2);
     }
 
     #[test]

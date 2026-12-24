@@ -22,8 +22,13 @@ export const describeBeeperImport = (counts: BeeperImportCounts): string => {
     current === 0
       ? `No hay buscas guardados; ${incoming === 1 ? "se importará" : "se importarán"} ${fromFile} del archivo.`
       : current == null
-        ? "Los buscas guardados no se pueden leer; los buscas del archivo podrían no guardarse."
+        ? `Los buscas guardados no se pueden leer; los buscas del archivo (${incoming}) podrían no guardarse.`
         : update;
+
+  // Nothing can be said about the stored buscas when they cannot be read.
+  if (current == null) {
+    return lead;
+  }
 
   const sentences = [lead];
   if (repeated > 0) {

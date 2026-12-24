@@ -53,9 +53,8 @@ const POLICY_LABELS: Record<MergePolicy, string> = {
   "merge-fields": "Combinar"
 };
 
-/** What the backend applies to a conflict nobody decided; the preview sends it as each conflict's selectedPolicy. */
 /** Spanish names of the fields the backend reports in `differingFields`. */
-const DIFFERING_FIELD_LABELS: Record<string, string> = {
+export const DIFFERING_FIELD_LABELS: Record<string, string> = {
   displayName: "nombre",
   notes: "notas",
   department: "departamento",
@@ -67,7 +66,7 @@ const DIFFERING_FIELD_LABELS: Record<string, string> = {
   center: "centro",
   building: "edificio",
   floor: "planta",
-  room: "habitación",
+  room: "hab.",
   locationText: "ubicación",
   sector: "sector",
   section: "sección",
@@ -75,6 +74,13 @@ const DIFFERING_FIELD_LABELS: Record<string, string> = {
   phoneKind: "tipo de teléfono",
 };
 
+/** The labels of the differing fields; a custom field is left to its own note when it is the only difference. */
+const differingLabels = (conflict: ConflictedImportRecord): string[] =>
+  (conflict.differingFields ?? [])
+    .filter((field) => !(field === "customFields" && conflict.customFieldsOnlyDiff))
+    .map((field) => DIFFERING_FIELD_LABELS[field] ?? field);
+
+/** What the backend applies to a conflict nobody decided; the preview sends it as each conflict's selectedPolicy. */
 const DEFAULT_POLICY: MergePolicy = "merge-fields";
 
 /** Plain-language consequence descriptions shown below each policy label. */
@@ -82,7 +88,7 @@ const POLICY_DESCRIPTIONS: Record<MergePolicy, string> = {
   skip: "La fila del CSV no se importa; el contacto existente no cambia.",
   overwrite: "El contacto existente se reemplaza con los datos del CSV. Los datos actuales se perderán.",
   "merge-fields":
-    "Rellena los campos vacíos del contacto existente con los datos del archivo; los valores ya guardados se conservan. Los teléfonos, correos, buscas, etiquetas y campos personalizados se añaden."
+    "Rellena los campos vacíos del contacto existente con los datos del archivo; los valores ya guardados se conservan. Los teléfonos, correos, etiquetas y campos personalizados se añaden; de los buscas se añaden los que falten y se conservan los guardados."
 };
 
 /** Maximum rows rendered in the DOM at one time for the preview row table. */
@@ -793,9 +799,9 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
                       <p className="text-xs font-semibold text-amber-800">
                         {matchSignal}
                       </p>
-                      {conflict.differingFields && conflict.differingFields.length > 0 && (
+                      {differingLabels(conflict).length > 0 && (
                         <p className="mt-0.5 text-xs text-amber-700">
-                          Distinto en: {conflict.differingFields.map((field) => DIFFERING_FIELD_LABELS[field] ?? field).join(", ")}. Combinar conserva el valor guardado.
+                          Distinto en: {differingLabels(conflict).join(", ")}.
                         </p>
                       )}
                       {conflict.customFieldsOnlyDiff && (
