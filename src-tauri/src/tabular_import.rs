@@ -854,7 +854,7 @@ mod tests {
     #[test]
     fn importing_a_file_twice_under_the_default_leaves_the_second_pass_with_nothing_to_do() {
         let workspace = workspace();
-        let rows = ["moved-7,service,Ana,Urgencias,111,Nota", "uci-2,person,Luis,UCI,222,"];
+        let rows = ["moved-7,service,Ana,UCI,111,Nota", "uci-2,person,Luis,UCI,222,"];
         let (_, first_preview) = workspace.previewed(&rows);
         workspace.confirm(&token(&first_preview), &json!([])).unwrap();
         let after_first = workspace.stored_records();
@@ -862,8 +862,28 @@ mod tests {
         let (_, second_preview) = workspace.previewed(&rows);
 
         assert_eq!((second_preview["createdCount"].clone(), second_preview["conflictCount"].clone(), second_preview["updatedCount"].clone(), second_preview["unchangedCount"].clone()), (json!(0), json!(0), json!(0), json!(2)));
-        workspace.confirm(&token(&second_preview), &json!([])).unwrap();
+        let second = workspace.confirm(&token(&second_preview), &json!([])).unwrap();
+        assert_eq!(second["conflictPolicyCounts"], json!({}));
         assert_eq!(workspace.stored_records(), after_first);
+    }
+
+    #[test]
+    fn a_differing_value_is_shown_kept_by_default_and_stops_being_a_conflict_once_overwritten() {
+        let workspace = workspace();
+        let rows = ["uci-1,person,Ana,Urgencias,111,"];
+        let (_, first) = workspace.previewed(&rows);
+        assert_eq!((first["conflictCount"].clone(), first["conflictedRecords"][0]["selectedPolicy"].clone()), (json!(1), json!("merge-fields")));
+
+        let kept = workspace.confirm(&token(&first), &json!([])).unwrap();
+
+        assert_eq!(kept["conflictPolicyCounts"], json!({ "merge-fields": 1 }));
+        assert_eq!(workspace.stored_records()[0]["organization"]["department"], "UCI");
+        let (_, again) = workspace.previewed(&rows);
+        assert_eq!(again["conflictCount"], 1);
+        workspace.confirm(&token(&again), &overwrite(0)).unwrap();
+        assert_eq!(workspace.stored_records()[0]["organization"]["department"], "Urgencias");
+        let (_, last) = workspace.previewed(&rows);
+        assert_eq!((last["conflictCount"].clone(), last["unchangedCount"].clone()), (json!(0), json!(1)));
     }
 
     #[test]
