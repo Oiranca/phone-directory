@@ -1266,7 +1266,8 @@ describe("DataManagementSection (Configuración data section)", () => {
       expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeDisabled();
       await waitFor(() => expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeEnabled());
-      expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeEnabled();
+      // Cerrar re-enables inside a transition, Confirmar by a plain update, so it can land later.
+      await waitFor(() => expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeEnabled());
       expect(window.hospitalDirectory.resolveCsvImportCounts).toHaveBeenCalledTimes(1);
     });
 
