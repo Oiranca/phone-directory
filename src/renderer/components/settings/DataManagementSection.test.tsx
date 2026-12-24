@@ -635,13 +635,13 @@ describe("DataManagementSection (Configuración data section)", () => {
   it("appends the backend technical detail to the backup list load error", async () => {
     window.hospitalDirectory.listBackups = vi
       .fn()
-      .mockRejectedValue("operación: listar copias de seguridad; tipo de error: PermissionDenied; código del sistema: 5");
+      .mockRejectedValue("operación: listar copias de seguridad; tipo de error: permiso denegado (PermissionDenied); código del sistema: 5");
 
     renderPage();
 
     expect(
       await screen.findByText(
-        "No se pudo cargar la lista de copias de seguridad. Inténtalo de nuevo. Detalle técnico: operación: listar copias de seguridad; tipo de error: PermissionDenied; código del sistema: 5"
+        "No se pudo cargar la lista de copias de seguridad. Inténtalo de nuevo. Detalle técnico: operación: listar copias de seguridad; tipo de error: permiso denegado (PermissionDenied); código del sistema: 5"
       )
     ).toBeInTheDocument();
   });
@@ -661,7 +661,7 @@ describe("DataManagementSection (Configuración data section)", () => {
     renderPage();
 
     expect(await screen.findByText("Datos e importación")).toBeInTheDocument();
-    window.hospitalDirectory.listBackups = vi.fn().mockRejectedValue(new Error("broken refresh"));
+    window.hospitalDirectory.listBackups = vi.fn().mockRejectedValue("broken refresh");
 
     fireEvent.click(screen.getByRole("button", { name: "Actualizar" }));
 

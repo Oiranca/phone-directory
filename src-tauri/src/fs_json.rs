@@ -55,9 +55,10 @@ impl FileAccessError {
             "verify path" => "verificar ruta",
             _ => "acceso al sistema de archivos",
         };
+        let kind = kind_label(self.kind);
         match self.raw_os_error {
-            Some(code) => format!("operación: {operation}; tipo de error: {:?}; código del sistema: {code}", self.kind),
-            None => format!("operación: {operation}; tipo de error: {:?}", self.kind),
+            Some(code) => format!("operación: {operation}; tipo de error: {kind}; código del sistema: {code}"),
+            None => format!("operación: {operation}; tipo de error: {kind}"),
         }
     }
 
@@ -88,6 +89,24 @@ impl fmt::Display for FileAccessError {
 }
 
 impl std::error::Error for FileAccessError {}
+
+/// Spanish name of an I/O kind with the raw Rust identifier kept for diagnosis.
+fn kind_label(kind: io::ErrorKind) -> String {
+    let name = match kind {
+        io::ErrorKind::PermissionDenied => "permiso denegado",
+        io::ErrorKind::NotFound => "no encontrado",
+        io::ErrorKind::AlreadyExists => "ya existe",
+        io::ErrorKind::InvalidInput => "entrada no válida",
+        io::ErrorKind::InvalidData => "datos no válidos",
+        io::ErrorKind::ReadOnlyFilesystem => "sistema de archivos de solo lectura",
+        io::ErrorKind::TimedOut => "tiempo de espera agotado",
+        io::ErrorKind::Interrupted => "operación interrumpida",
+        io::ErrorKind::WouldBlock => "recurso ocupado",
+        io::ErrorKind::UnexpectedEof => "fin de archivo inesperado",
+        _ => "otro",
+    };
+    format!("{name} ({kind:?})")
+}
 
 pub type FileAccessResult<T> = Result<T, FileAccessError>;
 

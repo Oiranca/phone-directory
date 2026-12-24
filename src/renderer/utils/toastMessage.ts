@@ -17,3 +17,10 @@ export const toCompactToastMessage = (error: unknown, fallback: string) => {
 
   return sanitized || fallback;
 };
+
+// Tauri rejects invoke() and listen() with a plain string, not an Error.
+export const rejectionText = (error: unknown): string => {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  return "";
+};

@@ -872,7 +872,8 @@ fn export_dataset_at_paths(paths: &ManagedPaths, path: &Path) -> Result<serde_js
 
 #[tauri::command]
 fn list_backups(app: tauri::AppHandle) -> Result<Vec<serde_json::Value>, String> {
-    list_backups_at_paths(&current_managed_paths(&app)?)
+    let paths = current_managed_paths(&app).map_err(|_| "no se pudo resolver la carpeta de datos".to_owned())?;
+    list_backups_at_paths(&paths)
 }
 
 fn list_backups_at_paths(paths: &ManagedPaths) -> Result<Vec<serde_json::Value>, String> {

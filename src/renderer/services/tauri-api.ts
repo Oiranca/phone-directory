@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { HospitalDirectoryApi } from "../../shared/ipc/api.js";
 import type { AutoBackupFailureEvent } from "../../shared/types/contact.js";
+import { rejectionText } from "../utils/toastMessage.js";
 
 type InvokeMethod = Exclude<keyof HospitalDirectoryApi, "onAutoBackupFailure">;
 
@@ -54,9 +55,7 @@ const AUTO_BACKUP_FAILURE_EVENT = "auto_backup_failure";
 const START_AUTO_BACKUP_COMMAND = "start_auto_backup";
 
 const automaticBackupFailure = (error: unknown): AutoBackupFailureEvent => {
-  // Tauri rejects an invoke or listen call with a plain string, not an Error.
-  const reason = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  return { message: reason.trim() || "Automatic backup scheduler is unavailable." };
+  return { message: rejectionText(error).trim() || "El programador de copias de seguridad automáticas no está disponible." };
 };
 
 const defaultTransport: TauriTransport = {

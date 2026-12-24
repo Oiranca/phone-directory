@@ -379,14 +379,35 @@ mod tests {
     fn technical_detail_names_operation_kind_and_raw_os_code_but_no_path_name() {
         let error = BackupError::File(file_error("list backups", Path::new("/home/alice-secret/backups/alice-secret.json"), io::Error::from_raw_os_error(13)));
 
-        assert_eq!(error.technical_detail(), "operación: listar copias de seguridad; tipo de error: PermissionDenied; código del sistema: 13");
+        assert_eq!(error.technical_detail(), "operación: listar copias de seguridad; tipo de error: permiso denegado (PermissionDenied); código del sistema: 13");
+    }
+
+    #[test]
+    fn technical_detail_names_common_kinds_in_spanish_with_the_raw_identifier() {
+        let label = |kind: io::ErrorKind| BackupError::File(file_error("list backups", Path::new("x"), io::Error::from(kind))).technical_detail();
+
+        for (kind, expected) in [
+            (io::ErrorKind::PermissionDenied, "permiso denegado (PermissionDenied)"),
+            (io::ErrorKind::NotFound, "no encontrado (NotFound)"),
+            (io::ErrorKind::AlreadyExists, "ya existe (AlreadyExists)"),
+            (io::ErrorKind::InvalidInput, "entrada no válida (InvalidInput)"),
+            (io::ErrorKind::InvalidData, "datos no válidos (InvalidData)"),
+            (io::ErrorKind::ReadOnlyFilesystem, "sistema de archivos de solo lectura (ReadOnlyFilesystem)"),
+            (io::ErrorKind::TimedOut, "tiempo de espera agotado (TimedOut)"),
+            (io::ErrorKind::Interrupted, "operación interrumpida (Interrupted)"),
+            (io::ErrorKind::WouldBlock, "recurso ocupado (WouldBlock)"),
+            (io::ErrorKind::UnexpectedEof, "fin de archivo inesperado (UnexpectedEof)"),
+            (io::ErrorKind::BrokenPipe, "otro (BrokenPipe)"),
+        ] {
+            assert_eq!(label(kind), format!("operación: listar copias de seguridad; tipo de error: {expected}"));
+        }
     }
 
     #[test]
     fn technical_detail_omits_the_os_code_when_there_is_none() {
         let error = BackupError::File(file_error("list backups", Path::new("/home/alice-secret"), io::Error::from(io::ErrorKind::InvalidInput)));
 
-        assert_eq!(error.technical_detail(), "operación: listar copias de seguridad; tipo de error: InvalidInput");
+        assert_eq!(error.technical_detail(), "operación: listar copias de seguridad; tipo de error: entrada no válida (InvalidInput)");
     }
 
     #[test]
@@ -394,7 +415,7 @@ mod tests {
         let file = file_error("open directory", Path::new("/home/alice-secret"), io::Error::from_raw_os_error(13));
         let error = BackupError::Contacts(crate::contacts_settings::ContactsSettingsError::File(file));
 
-        assert_eq!(error.technical_detail(), "operación: abrir directorio; tipo de error: PermissionDenied; código del sistema: 13");
+        assert_eq!(error.technical_detail(), "operación: abrir directorio; tipo de error: permiso denegado (PermissionDenied); código del sistema: 13");
     }
 
     #[test]

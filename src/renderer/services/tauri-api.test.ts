@@ -189,6 +189,6 @@ describe("createTauriHospitalDirectoryApi", () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(listener).toHaveBeenCalledWith({ message: "Automatic backup scheduler is unavailable." });
+    expect(listener).toHaveBeenCalledWith({ message: "El programador de copias de seguridad automáticas no está disponible." });
   });
 });

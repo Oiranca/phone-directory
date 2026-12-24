@@ -7,7 +7,7 @@ import { ImportBackupNotice } from "./ImportBackupNotice";
 import { LoadingStatus } from "../feedback/LoadingStatus";
 import { useToast } from "../feedback/ToastRegion";
 import { useAppStore } from "../../store/useAppStore";
-import { toCompactToastMessage } from "../../utils/toastMessage";
+import { rejectionText, toCompactToastMessage } from "../../utils/toastMessage";
 import { describeBeeperImport } from "../../utils/beeperImportSummary";
 import { useFocusOnMount } from "../../hooks/useFocusOnMount";
 
@@ -24,10 +24,10 @@ const formatTimestamp = (value: string) => {
   }).format(date);
 };
 
-// Tauri rejects an invoke with a plain string, not an Error. The backend puts the failing
-// operation, I/O kind and OS code there, so it is shown to let a screenshot diagnose the failure.
+// The backend rejects with a Spanish string naming the failing operation, I/O kind and OS code,
+// so a screenshot can diagnose the failure. An Error (English JS text) is never shown.
 const withTechnicalDetail = (message: string, error: unknown) => {
-  const detail = (error instanceof Error ? error.message : typeof error === "string" ? error : "").trim();
+  const detail = typeof error === "string" ? rejectionText(error).trim() : "";
   return detail ? `${message} Detalle técnico: ${detail}` : message;
 };
 
