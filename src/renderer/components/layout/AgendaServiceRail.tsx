@@ -7,7 +7,7 @@ import { DIRECTORY_INDEX_ITEMS, SERVICE_LINK_STATE, SERVICE_SEARCH_PARAM } from 
 const linkClasses =
   "focus-ring block rounded-md px-2 py-1 text-xs leading-snug break-words transition-colors";
 const activeClasses = "bg-white/10 font-semibold text-white underline underline-offset-2";
-const inactiveClasses = "text-white/60 hover:text-white";
+const inactiveClasses = "text-slate-200 hover:text-white";
 const disabledClasses = "cursor-not-allowed text-white/40";
 
 const itemIds = DIRECTORY_INDEX_ITEMS.map((item) => item.slug);
