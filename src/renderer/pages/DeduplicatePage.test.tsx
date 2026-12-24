@@ -44,6 +44,8 @@ const mockDetectDuplicates = vi.fn().mockResolvedValue({
 });
 
 const mockMergeContacts = vi.fn().mockResolvedValue(survivorRecord);
+const mockPreviewNameMerge = vi.fn();
+const mockConfirmNameMerge = vi.fn();
 
 const renderPage = () =>
   render(
@@ -54,13 +56,18 @@ const renderPage = () =>
     </ToastProvider>
   );
 
+/** The page's loading panel; the merge section has its own, empty status line. */
+const loadingStatus = () => screen.getAllByRole("status").find((element) => element.getAttribute("aria-busy") === "true")!;
+
 describe("DeduplicatePage", () => {
   beforeEach(() => {
     Object.defineProperty(window, "hospitalDirectory", {
       configurable: true,
       value: {
         detectDuplicates: mockDetectDuplicates,
-        mergeContacts: mockMergeContacts
+        mergeContacts: mockMergeContacts,
+        previewNameMerge: mockPreviewNameMerge,
+        confirmNameMerge: mockConfirmNameMerge
       }
     });
   });
@@ -77,6 +84,53 @@ describe("DeduplicatePage", () => {
     expect(await screen.findAllByText("Admisión General")).toHaveLength(2);
     expect(screen.getByText("Similitud 90%")).toBeInTheDocument();
     expect(screen.getByText("Nombre idéntico")).toBeInTheDocument();
+  });
+
+  it("offers the merge by name and service above the pairs", async () => {
+    renderPage();
+
+    expect(await screen.findByRole("button", { name: "Unir por nombre, servicio y departamento" })).toBeInTheDocument();
+    expect(await screen.findAllByText("Admisión General")).toHaveLength(2);
+  });
+
+  it("reloads the duplicate pairs after merging by name", async () => {
+    mockPreviewNameMerge.mockResolvedValue({ groupCount: 1, removedCount: 1, addedPhoneCount: 1, differingGroupCount: 0, differingGroups: [], fingerprint: "abc" });
+    mockConfirmNameMerge.mockResolvedValue({ groupCount: 1, removedCount: 1, addedPhoneCount: 1, differingGroupCount: 0, contacts: defaultContacts });
+    HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close = function close() { this.removeAttribute("open"); };
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Unir por nombre, servicio y departamento" }));
+    const dialog = await screen.findByRole("dialog");
+    mockDetectDuplicates.mockClear();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Unir" }));
+
+    await waitFor(() => expect(mockDetectDuplicates).toHaveBeenCalledTimes(1));
+  });
+
+  describe.each([
+    { dismissed: ["cnt_0001:cnt_0002"], shown: true },
+    { dismissed: [] as string[], shown: false }
+  ])("merge dialog with dismissed pairs $dismissed", ({ dismissed, shown }) => {
+    afterEach(() => {
+      useAppStore.setState({ settings: null });
+    });
+
+    it(`${shown ? "mentions" : "does not mention"} the pairs marked as different`, async () => {
+      const path = "/data/contacts.json";
+      useAppStore.setState({ settings: { ...defaultSettings(path, "/backups") } });
+      localStorage.setItem(buildStorageKey(path), JSON.stringify(dismissed));
+      mockPreviewNameMerge.mockResolvedValue({ groupCount: 1, removedCount: 1, addedPhoneCount: 1, differingGroupCount: 0, differingGroups: [], fingerprint: "abc" });
+      HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute("open", ""); };
+      HTMLDialogElement.prototype.close = function close() { this.removeAttribute("open"); };
+      renderPage();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Unir por nombre, servicio y departamento" }));
+      const dialog = await screen.findByRole("dialog");
+
+      const sentence = within(dialog).queryByText("Los contactos marcados como distintos también se unen si coinciden en nombre, servicio y departamento.");
+      expect(sentence !== null).toBe(shown);
+    });
   });
 
   it("renders department and phone number for each record", async () => {
@@ -857,7 +911,7 @@ describe("DeduplicatePage", () => {
 
       renderPage();
 
-      const statusSection = screen.getByRole("status");
+      const statusSection = loadingStatus();
       expect(statusSection).toHaveAttribute("aria-busy", "true");
 
       // Cleanup: resolve the promise to avoid hanging
@@ -877,7 +931,7 @@ describe("DeduplicatePage", () => {
 
       renderPage();
 
-      const statusSection = screen.getByRole("status");
+      const statusSection = loadingStatus();
       const spinner = statusSection.querySelector('svg.animate-spin');
       expect(spinner).not.toBeNull();
 

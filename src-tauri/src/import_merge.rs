@@ -58,6 +58,7 @@ enum ConflictType {
     ExternalId,
     Phone,
     Email,
+    NameService,
 }
 
 impl ConflictType {
@@ -66,6 +67,7 @@ impl ConflictType {
             Self::ExternalId => "external-id-match",
             Self::Phone => "phone-match",
             Self::Email => "email-match",
+            Self::NameService => "name-service-match",
         }
     }
 
@@ -74,12 +76,15 @@ impl ConflictType {
             Self::ExternalId => "conflict_reason.external_id",
             Self::Phone => "conflict_reason.phone_match",
             Self::Email => "conflict_reason.email_match",
+            Self::NameService => "conflict_reason.name_service",
         }
     }
 
     /// A key built from phones, or from phones and emails, counts as a phone match.
     fn of_stable_key(stable_key: &str) -> Self {
-        if stable_key.contains("emails:") && !stable_key.contains("phones:") { Self::Email } else { Self::Phone }
+        if stable_key.starts_with(NAME_SERVICE_KEY_PREFIX) {
+            Self::NameService
+        } else if stable_key.contains("emails:") && !stable_key.contains("phones:") { Self::Email } else { Self::Phone }
     }
 }
 
@@ -89,6 +94,9 @@ pub(crate) struct MergeOutcome {
     pub updated_count: usize,
     pub unchanged_count: usize,
     pub policy_counts: Map<String, Value>,
+    /// Per row: the stored card it reached and whether it updated one (the preview's twin, for tests).
+    #[cfg(test)]
+    pub trace: Vec<(Option<usize>, bool)>,
 }
 
 fn string_at<'a>(value: &'a Value, pointer: &str) -> &'a str {
@@ -112,9 +120,14 @@ fn present(value: Option<&Value>) -> Option<&Value> {
     value.filter(|value| !value.is_null())
 }
 
+/// Starts the key built from name, service and department, and nothing else:
+/// the other keys start with a record type or with `name:`. It is how
+/// `ConflictType::of_stable_key` tells that key apart.
+const NAME_SERVICE_KEY_PREFIX: &str = "name-service:";
+
 /// The keys under which a record is considered the same contact as another:
 /// its type, placement and phones or emails, or its name (compared without
-/// case, accents or extra spaces) and phones.
+/// case, accents or extra spaces) and phones, or its name, service and department.
 ///
 /// The name key leaves out the type, the department and the placement: those
 /// change between imports of the same sheet, and the same name with the same
@@ -143,13 +156,35 @@ pub(crate) fn stable_merge_keys(record: &Value) -> Vec<String> {
             keys.push(by_name);
         }
     }
+    // Last, so a phone or email match always wins.
+    keys.extend(name_service_key(record));
     keys
+}
+
+/// The key under which the same name, service and department identify one
+/// contact whatever its phones: a file may list a service's numbers on several
+/// rows, or leave out its placement. The department is part of the identity, as
+/// in the spreadsheet importer, so one role in two department books stays two
+/// contacts; an empty department is a value of its own (empty matches empty,
+/// never a filled one). `None` when the record has no name, only the generic
+/// placeholder name, no service or no phones.
+pub(crate) fn name_service_key(record: &Value) -> Option<String> {
+    let display_name = normalize_display_name(string_at(record, "/displayName"));
+    let service = normalize_display_name(string_at(record, "/organization/service"));
+    let has_phones = list_at(record, "/contactMethods/phones").iter().any(|phone| !normalized_phone(string_at(phone, "/number")).is_empty());
+    if display_name.is_empty() || display_name == GENERIC_AGENDA_DISPLAY_NAME || service.is_empty() || !has_phones {
+        return None;
+    }
+    let department = normalize_display_name(string_at(record, "/organization/department"));
+    Some(format!("{NAME_SERVICE_KEY_PREFIX}{display_name}|service:{service}|department:{department}"))
 }
 
 /// The first record index for each external id and stable key.
 #[derive(Default)]
 struct MatchIndexes {
     by_external_id: HashMap<String, usize>,
+    /// The ids of the cards merged into a stored one; an external id of its own wins over them.
+    by_merged_source_id: HashMap<String, usize>,
     by_stable_key: HashMap<String, usize>,
 }
 
@@ -166,6 +201,9 @@ impl MatchIndexes {
         if let Some(id) = external_id(record) {
             self.by_external_id.entry(id.to_owned()).or_insert(index);
         }
+        for id in list_at(record, "/mergedSourceIds").iter().filter_map(Value::as_str).filter(|id| !id.is_empty()) {
+            self.by_merged_source_id.entry(id.to_owned()).or_insert(index);
+        }
         for key in stable_merge_keys(record) {
             self.by_stable_key.entry(key).or_insert(index);
         }
@@ -173,7 +211,7 @@ impl MatchIndexes {
 
     fn find(&self, record: &Value) -> Option<usize> {
         external_id(record)
-            .and_then(|id| self.by_external_id.get(id))
+            .and_then(|id| self.by_external_id.get(id).or_else(|| self.by_merged_source_id.get(id)))
             .or_else(|| stable_merge_keys(record).iter().find_map(|key| self.by_stable_key.get(key)))
             .copied()
     }
@@ -302,7 +340,7 @@ const LOCATION_FIELDS: [&str; 7] = ["center", "building", "floor", "room", "text
 /// nothing), the generic placeholder name and the kind "other" (the importers
 /// fill those in when the sheet has nothing), and the external id and type
 /// (not what a user reads; merging keeps the stored ones).
-fn kept_differences(existing: &Value, imported: &Value) -> Vec<&'static str> {
+pub(crate) fn kept_differences(existing: &Value, imported: &Value) -> Vec<&'static str> {
     let differs_at = |pointer: &str| texts_differ(existing.pointer(pointer), imported.pointer(pointer));
     let mut named = Vec::new();
     if compared_text(imported.get("displayName")).is_some_and(|name| name != GENERIC_AGENDA_DISPLAY_NAME) && differs_at("/displayName") {
@@ -389,7 +427,7 @@ fn shared_contact_value(conflict_type: ConflictType, imported: &Value, existing:
     let (pointer, field, normalize): (&str, &str, fn(&str) -> String) = match conflict_type {
         ConflictType::Phone => ("/contactMethods/phones", "/number", normalized_phone),
         ConflictType::Email => ("/contactMethods/emails", "/address", lowered),
-        ConflictType::ExternalId => return None,
+        ConflictType::ExternalId | ConflictType::NameService => return None,
     };
     let existing_values: HashSet<String> = list_at(existing, pointer).iter().map(|entry| normalize(string_at(entry, field))).filter(|value| !value.is_empty()).collect();
     list_at(imported, pointer).iter().map(|entry| string_at(entry, field)).find(|value| existing_values.contains(&normalize(value))).map(str::to_owned)
@@ -402,19 +440,57 @@ struct StoredMatch {
     conflict_type: ConflictType,
 }
 
+/// What an imported row collided with, for the conflict entry.
+struct ConflictOrigin {
+    /// The matching record's index among the stored records, or the index of
+    /// the first imported row of the card the rows joined.
+    index: usize,
+    /// `"existing"` for a stored record, `"import"` for rows of the same file.
+    source: &'static str,
+    conflict_type: ConflictType,
+    matched_by: ConflictType,
+}
+
+fn conflict_entry(import_index: usize, imported: &Value, existing: &Value, origin: &ConflictOrigin, kept: Vec<&'static str>) -> Value {
+    json!({
+        "recordIndex": import_index,
+        "importedRecord": conflict_summary(imported),
+        "matchingRecord": conflict_summary(existing),
+        "matchingRecordIndex": origin.index,
+        "matchingRecordSource": origin.source,
+        "conflictType": origin.conflict_type.as_str(),
+        "conflictReasonKey": origin.matched_by.reason_key(),
+        "selectedPolicy": DEFAULT_POLICY.as_str(),
+        "differingFields": kept,
+        "customFieldsOnlyDiff": differs_only_in_custom_fields(existing, imported),
+    })
+}
+
 /// Lists the imported records that match a stored record and differ from it.
 ///
-/// A row that only matches an earlier row of the same file is not a conflict:
-/// nothing it collides with exists yet. Each row's keys are still indexed, as
-/// `None` or as the stored record the row matched, so a later row can reach
-/// that stored record through them.
+/// A row that only matches an earlier row of the same file by phone or email
+/// is not a conflict: nothing it collides with exists yet. One that joins an
+/// earlier row by name, service and department is, when it gives a differing
+/// value the joined card keeps. The rows that match no stored record are
+/// indexed as the merge indexes the cards it creates (a joined row adds the
+/// keys of the merged card, not its own), so a later row reaches the same
+/// card here as in the merge. What every row indexes is the card it reached or
+/// made as the default merge leaves it (the stored values win), never its own
+/// keys: `None` for a card of the file, the stored record otherwise.
 pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Value> {
+    detect_conflicts_reaching(stored, imported).0
+}
+
+/// The conflicts, and for each row the stored card it reaches (`None`: a new
+/// card, in the file or not).
+fn detect_conflicts_reaching(stored: &[Value], imported: &[Value]) -> (Vec<Value>, Vec<Option<usize>>) {
+    let mut reaching = Vec::with_capacity(imported.len());
     let stored_indexes = MatchIndexes::of(stored);
-    let mut by_external_id: HashMap<String, Option<StoredMatch>> = stored_indexes
-        .by_external_id
-        .into_iter()
-        .map(|(id, record_index)| (id, Some(StoredMatch { record_index, conflict_type: ConflictType::ExternalId })))
-        .collect();
+    // The ids of merged cards are looked up after the stored external ids, as `MatchIndexes::find` does.
+    let mut by_external_id: HashMap<String, Option<StoredMatch>> = HashMap::new();
+    for (id, record_index) in stored_indexes.by_external_id.into_iter().chain(stored_indexes.by_merged_source_id) {
+        by_external_id.entry(id).or_insert(Some(StoredMatch { record_index, conflict_type: ConflictType::ExternalId }));
+    }
     let mut by_stable_key: HashMap<String, Option<StoredMatch>> = stored_indexes
         .by_stable_key
         .into_iter()
@@ -424,46 +500,85 @@ pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Valu
         })
         .collect();
 
+    // The cards the rows that match no stored record make: the index of each
+    // card's first row and the card the rows joined to it make by default.
+    let mut file_cards = MatchIndexes::default();
+    let mut file_card_rows: Vec<(usize, Value)> = Vec::new();
     let mut conflicts = Vec::new();
+    // The stored cards as the default merge leaves them after the rows that joined them.
+    let mut working: Vec<Value> = stored.to_vec();
     for (import_index, record) in imported.iter().enumerate() {
         let stable_keys = stable_merge_keys(record);
-        let by_id = external_id(record).and_then(|id| by_external_id.get(id).copied().flatten());
-        let by_key = || stable_keys.iter().find_map(|key| by_stable_key.get(key).copied().flatten());
-        let matched = by_id.map(|found| (found, ConflictType::ExternalId)).or_else(|| by_key().map(|found| (found, found.conflict_type)));
+        // One lookup, as `MatchIndexes::find`: the first id or key that is known decides, and a
+        // card of the file (`None`) stops the search as much as a stored one.
+        let matched = match external_id(record).and_then(|id| by_external_id.get(id).copied()) {
+            Some(hit) => hit.map(|found| (found, ConflictType::ExternalId)),
+            None => stable_keys.iter().find_map(|key| by_stable_key.get(key).copied()).and_then(|hit| hit.map(|found| (found, found.conflict_type))),
+        };
+        reaching.push(matched.map(|(found, _)| found.record_index));
 
+        let mut in_file_card: Option<Value> = None;
         if let Some((found, matched_by)) = matched {
             let existing = &stored[found.record_index];
             let kept = kept_differences(existing, record);
-            if !merge_changes_nothing(existing, record) || !kept.is_empty() {
-                let mut conflict = json!({
-                    "recordIndex": import_index,
-                    "importedRecord": conflict_summary(record),
-                    "matchingRecord": conflict_summary(existing),
-                    "matchingRecordIndex": found.record_index,
-                    "matchingRecordSource": "existing",
-                    "conflictType": found.conflict_type.as_str(),
-                    "conflictReasonKey": matched_by.reason_key(),
-                    "selectedPolicy": DEFAULT_POLICY.as_str(),
-                    "differingFields": kept,
-                    "customFieldsOnlyDiff": differs_only_in_custom_fields(existing, record),
-                });
+            // As the merge decides: against the card an earlier row changed, or as stored.
+            let changes_nothing = merge_changes_nothing(&working[found.record_index], record) || merge_changes_nothing(existing, record);
+            if !changes_nothing || !kept.is_empty() {
+                let origin = ConflictOrigin { index: found.record_index, source: "existing", conflict_type: found.conflict_type, matched_by };
+                let mut conflict = conflict_entry(import_index, record, existing, &origin, kept);
                 if let Some(value) = shared_contact_value(matched_by, record, existing) {
                     conflict["matchingFieldValue"] = Value::String(value);
                 }
                 conflicts.push(conflict);
             }
+        } else {
+            match file_cards.find(record) {
+                Some(slot) => {
+                    let (first_index, joined) = &file_card_rows[slot];
+                    // A row that joins an earlier row of the file by name and
+                    // service loses the fields that differ from it, so they
+                    // are named here and the second import, which meets the
+                    // stored card, says the same.
+                    let joins_by_name_and_service = stable_keys.last().filter(|key| key.starts_with(NAME_SERVICE_KEY_PREFIX)).is_some_and(|key| file_cards.by_stable_key.get(key) == Some(&slot));
+                    if joins_by_name_and_service {
+                        let kept = kept_differences(joined, record);
+                        if !kept.is_empty() {
+                            let origin = ConflictOrigin { index: *first_index, source: "import", conflict_type: ConflictType::NameService, matched_by: ConflictType::NameService };
+                            conflicts.push(conflict_entry(import_index, record, joined, &origin, kept));
+                        }
+                    }
+                    let merged = merge_record_fields(joined, record, "", "");
+                    file_cards.add(&merged, slot);
+                    file_card_rows[slot].1 = merged.clone();
+                    in_file_card = Some(merged);
+                }
+                None => {
+                    file_cards.add(record, file_card_rows.len());
+                    file_card_rows.push((import_index, record.clone()));
+                }
+            }
         }
 
         let reached = matched.map(|(found, _)| found);
-        if let Some(id) = external_id(record) {
+        // What the merge indexes: the card a row joined, with the stored values winning, not the
+        // row itself. A policy other than the default (Overwrite, Skip) is not simulated.
+        let indexed = match matched {
+            Some((found, _)) => {
+                let merged = merge_record_fields(&working[found.record_index], record, "", "");
+                working[found.record_index] = merged.clone();
+                merged
+            }
+            None => in_file_card.unwrap_or_else(|| record.clone()),
+        };
+        if let Some(id) = external_id(&indexed) {
             by_external_id.entry(id.to_owned()).or_insert(reached);
         }
-        for key in stable_keys {
+        for key in stable_merge_keys(&indexed) {
             let conflict_type = ConflictType::of_stable_key(&key);
             by_stable_key.entry(key).or_insert(reached.map(|found| StoredMatch { conflict_type, ..found }));
         }
     }
-    conflicts
+    (conflicts, reaching)
 }
 
 /// Checks the shape of the selections the renderer sent.
@@ -502,7 +617,7 @@ fn keep_first_primary(entries: &mut [Value]) {
     }
 }
 
-fn phone_key(phone: &Value) -> String {
+pub(crate) fn phone_key(phone: &Value) -> String {
     let number = normalized_phone(string_at(phone, "/number"));
     if number.is_empty() { number } else { format!("{number}|{}", normalized_phone(string_at(phone, "/extension"))) }
 }
@@ -519,11 +634,11 @@ fn beeper_key(beeper: &Value) -> String {
     if digits.is_empty() || text.chars().any(char::is_alphabetic) { text } else { digits }
 }
 
-fn email_key(email: &Value) -> String {
+pub(crate) fn email_key(email: &Value) -> String {
     lowered(string_at(email, "/address"))
 }
 
-fn social_key(social: &Value) -> String {
+pub(crate) fn social_key(social: &Value) -> String {
     format!("{}|{}|{}", string_at(social, "/platform"), lowered(string_at(social, "/handle")), lowered(string_at(social, "/url")))
 }
 
@@ -567,7 +682,7 @@ fn filled(value: Option<&Value>) -> Option<&Value> {
     present(value).filter(|value| value.as_str().is_none_or(|text| !js_trim(text).is_empty()))
 }
 
-fn fill_missing(target: &mut Value, source: &Value, fields: &[&str]) {
+pub(crate) fn fill_missing(target: &mut Value, source: &Value, fields: &[&str]) {
     for field in fields {
         if filled(target.get(*field)).is_none() {
             if let Some(value) = filled(source.get(*field)) {
@@ -579,13 +694,22 @@ fn fill_missing(target: &mut Value, source: &Value, fields: &[&str]) {
 
 /// Fills the gaps of the stored record from the imported one. Stored values
 /// win, and so do the stored beepers: the file only adds the ones missing.
-fn merge_record_fields(current: &Value, imported: &Value, timestamp: &str, editor: &str) -> Value {
+pub(crate) fn merge_record_fields(current: &Value, imported: &Value, timestamp: &str, editor: &str) -> Value {
+    merge_record_fields_labelling(current, imported, timestamp, editor, true)
+}
+
+/// `merge_record_fields`, where `renumber_added_phones` says whether the phones
+/// the file adds are labelled "Número N" (an import) or keep the label they have
+/// (cards already stored).
+pub(crate) fn merge_record_fields_labelling(current: &Value, imported: &Value, timestamp: &str, editor: &str, renumber_added_phones: bool) -> Value {
     let imported_phones = dedupe_phones(list_at(imported, "/contactMethods/phones").to_vec());
     let phones = dedupe_phones(list_at(current, "/contactMethods/phones").to_vec());
     let stored_phone_count = phones.len();
     let mut phones = with_missing_entries(&phones, &imported_phones, phone_key, false);
-    for (index, phone) in phones.iter_mut().enumerate().skip(stored_phone_count) {
-        phone["label"] = Value::String(format!("Número {}", index + 1));
+    if renumber_added_phones {
+        for (index, phone) in phones.iter_mut().enumerate().skip(stored_phone_count) {
+            phone["label"] = Value::String(format!("Número {}", index + 1));
+        }
     }
     let mut emails = with_missing_entries(list_at(current, "/contactMethods/emails"), list_at(imported, "/contactMethods/emails"), email_key, false);
     let mut socials = with_missing_entries(list_at(current, "/contactMethods/socials"), list_at(imported, "/contactMethods/socials"), social_key, false);
@@ -625,6 +749,22 @@ fn overwritten_record(current: &Value, imported: &Value, timestamp: &str, editor
     if list_at(imported, "/beepers").is_empty() {
         record["beepers"] = current["beepers"].clone();
     }
+    // The ids the card was known by stay known, so a later file still finds it.
+    let mut known: Vec<Value> = list_at(current, "/mergedSourceIds").to_vec();
+    for id in list_at(imported, "/mergedSourceIds").iter().cloned().chain(current.get("externalId").cloned()) {
+        if !id.as_str().is_none_or(str::is_empty) && !known.contains(&id) {
+            known.push(id);
+        }
+    }
+    // The row's own id is the card's external id now, not a former one.
+    known.retain(|id| imported.get("externalId") != Some(id));
+    if known.is_empty() {
+        if let Some(fields) = record.as_object_mut() {
+            fields.remove("mergedSourceIds");
+        }
+    } else {
+        record["mergedSourceIds"] = Value::Array(known);
+    }
     touch(&mut record, timestamp, editor);
     record
 }
@@ -644,10 +784,29 @@ pub(crate) fn merge_imported_records(
     let stored = current["records"].as_array().ok_or_else(|| "contacts dataset is invalid".to_owned())?;
     let mut records = stored.clone();
     let mut indexes = MatchIndexes::of(&records);
-    let mut outcome = MergeOutcome { contacts: Value::Null, created_count: 0, updated_count: 0, unchanged_count: 0, policy_counts: Map::new() };
+    let mut outcome = MergeOutcome {
+        contacts: Value::Null,
+        created_count: 0,
+        updated_count: 0,
+        unchanged_count: 0,
+        policy_counts: Map::new(),
+        #[cfg(test)]
+        trace: Vec::new(),
+    };
+    #[cfg(test)]
+    let mut pending: Option<(Option<usize>, usize)> = None;
 
     for (import_index, record) in imported.iter().enumerate() {
-        let Some(match_index) = indexes.find(record) else {
+        #[cfg(test)]
+        if let Some((reached, before)) = pending.take() {
+            outcome.trace.push((reached, outcome.updated_count > before));
+        }
+        let found = indexes.find(record);
+        #[cfg(test)]
+        {
+            pending = Some((found.filter(|index| *index < stored.len()), outcome.updated_count));
+        }
+        let Some(match_index) = found else {
             let mut created = record.clone();
             created["id"] = Value::String(crate::record_id(&records)?);
             created["audit"] = json!({ "createdAt": timestamp, "updatedAt": timestamp, "createdBy": editor, "updatedBy": editor });
@@ -693,6 +852,10 @@ pub(crate) fn merge_imported_records(
         outcome.updated_count += 1;
     }
 
+    #[cfg(test)]
+    if let Some((reached, before)) = pending.take() {
+        outcome.trace.push((reached, outcome.updated_count > before));
+    }
     let mut contacts = current.clone();
     contacts["records"] = Value::Array(records);
     crate::rebuild_metadata(&mut contacts, editor, timestamp)?;
@@ -775,6 +938,220 @@ mod tests {
     #[test]
     fn a_record_without_phones_or_emails_has_no_stable_key() {
         assert!(stable_merge_keys(&with(record("a", "Ana", "1"), "/contactMethods/phones", json!([]))).is_empty());
+    }
+
+    #[test]
+    fn a_row_with_the_id_of_a_merged_card_finds_the_surviving_card_even_when_renamed() {
+        let survivor = with(with(record("cnt_a", "Admisión", "111"), "/externalId", json!("ext-a")), "/mergedSourceIds", json!(["ext-b"]));
+        let renamed = with(record("file-b", "Admisión central", "999"), "/externalId", json!("ext-b"));
+
+        let outcome = merge(vec![survivor], &[renamed], &[]);
+
+        assert_eq!(counts(&outcome).0, 0);
+        assert_eq!(outcome.contacts["records"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_external_id_of_a_stored_card_wins_over_a_merged_source_id() {
+        let listing = with(record("cnt_a", "Admisión", "111"), "/mergedSourceIds", json!(["ext-x"]));
+        let owner = with(record("cnt_b", "Urgencias", "222"), "/externalId", json!("ext-x"));
+        let row = with(record("file", "Otro nombre", "333"), "/externalId", json!("ext-x"));
+
+        let outcome = merge(vec![listing, owner], &[row], &[]);
+
+        let phones = |index: usize| outcome.contacts["records"][index]["contactMethods"]["phones"].as_array().unwrap().len();
+        assert_eq!((phones(0), phones(1)), (1, 2));
+    }
+
+    #[test]
+    fn an_empty_merged_source_id_list_changes_no_matching() {
+        let stored = with(record("cnt_a", "Admisión", "111"), "/mergedSourceIds", json!([]));
+        let row = with(record("file", "Otro nombre", "333"), "/externalId", json!("ext-x"));
+
+        assert_eq!(counts(&merge(vec![stored], &[row], &[])).0, 1);
+    }
+
+    #[test]
+    fn the_preview_reports_a_conflict_for_a_row_the_merge_reaches_through_a_merged_source_id() {
+        let survivor = with(with(record("cnt_a", "Admisión", "111"), "/externalId", json!("ext-a")), "/mergedSourceIds", json!(["ext-b"]));
+        let renamed = with(record("file-b", "Admisión central", "999"), "/externalId", json!("ext-b"));
+
+        let conflicts = detect_conflicts(std::slice::from_ref(&survivor), std::slice::from_ref(&renamed));
+        let outcome = merge(vec![survivor], &[renamed], &[]);
+
+        assert_eq!((conflicts.len(), counts(&outcome).1), (1, 1));
+    }
+
+    #[test]
+    fn overwrite_keeps_the_merged_source_ids_and_records_the_replaced_external_id() {
+        let stored = with(with(record("cnt_a", "Admisión", "111"), "/externalId", json!("ext-a")), "/mergedSourceIds", json!(["ext-b"]));
+        let row = with(with(record("file", "Admisión central", "111"), "/externalId", json!("ext-c")), "/mergedSourceIds", json!(["ext-d", "ext-b"]));
+
+        let outcome = merge(vec![stored], &[row.clone()], &[(0, MergePolicy::Overwrite)]);
+
+        let saved = &outcome.contacts["records"][0];
+        assert_eq!((saved["externalId"].clone(), saved["mergedSourceIds"].clone()), (json!("ext-c"), json!(["ext-b", "ext-d", "ext-a"])));
+        let again = merge_imported_records(&outcome.contacts, &[row, with(record("file-a", "Admisión", "111"), "/externalId", json!("ext-a"))], "Marta", NOW, &HashMap::new()).unwrap();
+        assert_eq!(again.created_count, 0);
+    }
+
+    #[test]
+    fn the_preview_names_the_card_whose_external_id_matches_before_one_listing_it_as_merged() {
+        let listing = with(record("cnt_a", "Admisión", "111"), "/mergedSourceIds", json!(["ext-x"]));
+        let owner = with(record("cnt_b", "Urgencias", "222"), "/externalId", json!("ext-x"));
+        let row = with(record("file", "Otro nombre", "333"), "/externalId", json!("ext-x"));
+
+        let conflicts = detect_conflicts(&[listing, owner], &[row]);
+
+        assert_eq!(conflicts.iter().map(|conflict| conflict["matchingRecordIndex"].clone()).collect::<Vec<_>>(), [json!(1)]);
+    }
+
+    #[test]
+    fn overwriting_through_the_same_external_id_adds_no_merged_source_id() {
+        let stored = with(record("cnt_a", "Admisión", "111"), "/externalId", json!("ext-a"));
+        let row = with(record("file", "Admisión central", "222"), "/externalId", json!("ext-a"));
+
+        let outcome = merge(vec![stored], &[row], &[(0, MergePolicy::Overwrite)]);
+
+        assert!(outcome.contacts["records"][0].get("mergedSourceIds").is_none());
+    }
+
+    #[test]
+    fn overwriting_through_a_merged_source_id_swaps_it_with_the_replaced_external_id() {
+        let stored = with(with(record("cnt_a", "Admisión", "111"), "/externalId", json!("ext-a")), "/mergedSourceIds", json!(["ext-b"]));
+        let row = with(record("file", "Admisión central", "222"), "/externalId", json!("ext-b"));
+
+        let outcome = merge(vec![stored], &[row], &[(0, MergePolicy::Overwrite)]);
+
+        let saved = &outcome.contacts["records"][0];
+        assert_eq!((saved["externalId"].clone(), saved["mergedSourceIds"].clone()), (json!("ext-b"), json!(["ext-a"])));
+    }
+
+    #[test]
+    fn overwriting_leaves_no_merged_source_ids_field_when_none_remain() {
+        for row_ids in [json!(["ext-a"]), json!([])] {
+            let stored = with(record("cnt_a", "Admisión", "111"), "/externalId", json!("ext-a"));
+            let row = with(with(record("file", "Admisión central", "222"), "/externalId", json!("ext-a")), "/mergedSourceIds", row_ids);
+
+            let outcome = merge(vec![stored], &[row], &[(0, MergePolicy::Overwrite)]);
+
+            assert!(outcome.contacts["records"][0].get("mergedSourceIds").is_none());
+        }
+    }
+
+    #[test]
+    fn a_later_row_reaches_the_stored_card_through_the_keys_the_merge_indexes_not_the_ones_of_the_row_that_joined_it() {
+        let named = |id: &str, name: &str, service: &str, phone: &str| with(with(record(id, name, phone), "/organization/service", json!(service)), "/type", json!("service"));
+        let stored = with(named("cnt_s", "Alfa", "SECRETARÍA", "111"), "/externalId", json!("ext-cnt_s"));
+        let row_one = with(named("file-1", "Beta", "ADMISIÓN", "333"), "/externalId", json!("ext-cnt_s"));
+        let row_two = with(named("file-2", "Beta", "ADMISIÓN", "222"), "/externalId", json!("other"));
+
+        let preview: Vec<Value> = detect_conflicts(std::slice::from_ref(&stored), &[row_one.clone(), row_two.clone()]).iter().map(|conflict| conflict["recordIndex"].clone()).collect();
+        let outcome = merge(vec![stored], &[row_one, row_two], &[]);
+
+        assert_eq!((outcome.created_count, preview), (1, vec![json!(0)]));
+    }
+
+    fn service_card(id: &str, service: &str, phones: &[&str]) -> Value {
+        let entries: Vec<Value> = phones.iter().enumerate().map(|(index, number)| json!({ "id": format!("{id}_{index}"), "label": format!("Número {}", index + 1), "number": number, "kind": "other", "isPrimary": false })).collect();
+        with(with(record(id, "Admisión", "0"), "/organization/service", json!(service)), "/contactMethods/phones", json!(entries))
+    }
+
+    /// The conflicts the preview lists and the contacts the merge creates must agree on which rows join a stored card.
+    fn preview_and_merge(stored: Vec<Value>, rows: Vec<Value>) -> (Vec<Value>, usize) {
+        let preview = detect_conflicts(&stored, &rows).iter().map(|conflict| conflict["recordIndex"].clone()).collect();
+        (preview, merge(stored, &rows, &[]).created_count)
+    }
+
+    #[test]
+    fn a_row_of_another_service_does_not_reach_the_stored_card_through_the_keys_of_a_row_that_joined_it() {
+        let stored = service_card("cnt_s", "URG", &["1", "2"]);
+        let (preview, created) = preview_and_merge(vec![stored], vec![service_card("f1", "URG", &["1"]), service_card("f2", "CITAS", &["1"])]);
+
+        assert_eq!((preview.contains(&json!(1)), created), (false, 1));
+    }
+
+    #[test]
+    fn the_phones_several_rows_add_to_a_stored_card_are_all_reachable_by_a_later_row() {
+        let stored = service_card("cnt_s", "URG", &["1"]);
+        let rows = vec![service_card("f1", "URG", &["2"]), service_card("f2", "URG", &["3"]), service_card("f3", "CITAS", &["1", "2", "3"])];
+
+        let (preview, created) = preview_and_merge(vec![stored], rows);
+
+        assert_eq!((preview.contains(&json!(2)), created), (true, 0));
+    }
+
+    #[test]
+    fn a_row_that_creates_a_file_card_stops_the_search_before_a_later_key_reaches_a_stored_card() {
+        let stored = service_card("cnt_s", "SY", &["9"]);
+        let rows = vec![service_card("f0", "", &["1"]), service_card("f1", "SY", &["1"])];
+
+        let (preview, created) = preview_and_merge(vec![stored], rows);
+
+        assert_eq!((preview.contains(&json!(1)), created), (false, 1));
+    }
+
+    #[test]
+    fn a_row_that_joins_a_file_card_leaves_the_keys_of_the_merged_card_not_its_own() {
+        let card = |id: &str, service: &str, department: &str, phone: &str, external_id: Option<&str>| {
+            let card = with(service_card(id, service, &[phone]), "/organization/department", json!(department));
+            external_id.map_or(card.clone(), |external_id| with(card, "/externalId", json!(external_id)))
+        };
+        let stored = card("cnt_s", "SY", "UCI", "1", None);
+        // The first row creates a card, the second joins it by id (the card keeps service SY and no
+        // department), and the third reaches the stored card by name, service and department, not the file card.
+        let rows = vec![card("f1", "SY", "", "2", Some("e2")), card("f2", "SZ", "UCI", "3", Some("e2")), card("f3", "SY", "UCI", "3", None)];
+
+        let (preview, created) = preview_and_merge(vec![stored], rows);
+
+        assert_eq!((preview.contains(&json!(2)), created), (true, 1));
+    }
+
+    /// Small deterministic generator, so the parity test needs no dependency and always runs the same cases.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((self.0 >> 33) as usize) % bound
+        }
+    }
+
+    fn random_card(random: &mut Lcg, id: &str, external_ids: bool) -> Value {
+        let service = ["", "SY", "SZ"][random.below(3)];
+        let phone_count = 1 + random.below(2);
+        let phones: Vec<String> = (0..phone_count).map(|_| (1 + random.below(3)).to_string()).collect();
+        let phones: Vec<&str> = phones.iter().map(String::as_str).collect();
+        let mut card = with(service_card(id, service, &phones), "/displayName", json!(["Admisión", "Citas"][random.below(2)]));
+        card = with(card, "/organization/department", json!(["", "UCI"][random.below(2)]));
+        if external_ids && random.below(2) == 0 {
+            card = with(card, "/externalId", json!(format!("e{}", random.below(3))));
+        }
+        card
+    }
+
+    /// The preview and the default merge must reach the same stored card for every row, and a row
+    /// that updates a stored card must be a conflict.
+    #[test]
+    fn the_preview_reaches_the_same_stored_cards_as_the_default_merge() {
+        let mut random = Lcg(0x5eed);
+        let mut divergences = Vec::new();
+        for case in 0..3_000 {
+            let external_ids = case % 2 == 0;
+            let stored: Vec<Value> = (0..1 + random.below(3)).map(|index| random_card(&mut random, &format!("cnt_{index}"), external_ids)).collect();
+            let rows: Vec<Value> = (0..1 + random.below(4)).map(|index| random_card(&mut random, &format!("file_{index}"), external_ids)).collect();
+
+            let (conflicts, reaching) = detect_conflicts_reaching(&stored, &rows);
+            let outcome = merge(stored.clone(), &rows, &[]);
+
+            let listed = |row: usize| conflicts.iter().any(|conflict| conflict["recordIndex"] == row);
+            let diverges = outcome.trace.iter().enumerate().any(|(row, (reached, updated))| reaching[row] != *reached || (*updated && reached.is_some() && !listed(row)));
+            if diverges {
+                divergences.push(case);
+            }
+        }
+
+        assert_eq!(divergences.len(), 0, "diverging cases: {:?}", &divergences[..divergences.len().min(5)]);
     }
 
     #[test]
@@ -893,17 +1270,18 @@ mod tests {
     }
 
     #[test]
-    fn a_row_matching_an_earlier_row_resolves_through_it_to_the_stored_record() {
+    fn a_row_reachable_only_if_an_earlier_row_overwrites_the_stored_record_is_a_new_contact_by_default() {
         let stored = with(record("cnt_a", "Ana", "111"), "/externalId", json!("uci-1"));
         let first = with(with(record("cnt_csv_0001", "Ana", "111"), "/externalId", json!("uci-1")), "/contactMethods/phones/0/number", json!("555"));
         let second = with(record("cnt_csv_0002", "Ana", "555"), "/notes", json!("Otra"));
+        let rows = [first, second];
 
-        let conflicts = detect_conflicts(&[stored], &[first, second]);
-
-        assert_eq!(conflicts.len(), 2);
-        assert_eq!(conflicts[1]["recordIndex"], 1);
-        assert_eq!(conflicts[1]["matchingRecord"]["id"], "cnt_a");
-        assert_eq!(conflicts[1]["conflictType"], "phone-match");
+        // The default merge gives the card the phones 111 and 555, which row 2 alone does not match.
+        let conflicts = detect_conflicts(std::slice::from_ref(&stored), &rows);
+        assert_eq!(conflicts.iter().map(|conflict| conflict["recordIndex"].clone()).collect::<Vec<_>>(), [json!(0)]);
+        assert_eq!(merge(vec![stored.clone()], &rows, &[]).created_count, 1);
+        // Overwriting row 1 makes the card hold 555 only, which row 2 then reaches: a choice the preview does not simulate.
+        assert_eq!(merge(vec![stored], &rows, &[(0, MergePolicy::Overwrite)]).created_count, 0);
     }
 
     #[test]
@@ -1029,8 +1407,9 @@ mod tests {
     fn two_rows_targeting_one_record_each_apply_their_own_policy() {
         let stored = record("cnt_a", "Ana", "111");
         let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/notes", json!("Primera")), with(record("cnt_csv_0002", "Ana", "111"), "/notes", json!("Primera"))];
+        // The default merge fills the notes with row 1, so row 2 changes nothing and is no conflict.
         let conflicts = detect_conflicts(std::slice::from_ref(&stored), &imported);
-        assert_eq!(conflicts.len(), 2);
+        assert_eq!(conflicts.len(), 1);
 
         let both = merge(vec![stored.clone()], &imported, &[(0, MergePolicy::Overwrite), (1, MergePolicy::Overwrite)]);
         assert_eq!(counts(&both), (0, 2, 0));
@@ -1056,7 +1435,9 @@ mod tests {
     fn the_policy_of_an_earlier_row_decides_whether_a_later_row_updates_or_creates() {
         let stored = with(record("cnt_a", "Ana", "111"), "/externalId", json!("uci-1"));
         let imported = [with(record("cnt_csv_0001", "Berta", "222"), "/externalId", json!("uci-1")), record("cnt_csv_0002", "Berta", "222")];
-        assert_eq!(detect_conflicts(std::slice::from_ref(&stored), &imported).len(), 2);
+        // Under the default merge row 2 does not reach the card (it holds 111 and 222), so only row 1 is listed.
+        assert_eq!(detect_conflicts(std::slice::from_ref(&stored), &imported).len(), 1);
+        assert_eq!(merge(vec![stored.clone()], &imported, &[]).created_count, 1);
 
         let overwritten = merge(vec![stored.clone()], &imported, &[(0, MergePolicy::Overwrite), (1, MergePolicy::Overwrite)]);
         assert_eq!(counts(&overwritten), (0, 2, 0));
@@ -1430,13 +1811,26 @@ mod tests {
         assert_eq!(merge(vec![stored], &[incoming], &[(0, MergePolicy::Overwrite)]).created_count, 0);
     }
 
+    /// `agenda_record` gives the contact its name as its service, which is what
+    /// the agenda import does for a row with a blank name, so a file row with
+    /// the same name, the same (empty) department and any phone set joins it.
     #[test]
-    fn the_same_name_with_another_phone_set_is_a_new_contact() {
-        for phones in [&["79425"][..], &["70319"][..], &["70319", "11111"][..], &["79425", "70319", "11111"][..], &["79425", "11111"][..]] {
-            let incoming = agenda_record("cnt_csv_0001", "a-a-370", "ANTICOAGULACIÓN", "service", Some("A"), phones);
+    fn the_same_name_with_another_phone_set_joins_the_stored_contact_when_the_service_is_the_name() {
+        for phones in [&["79425"][..], &["70319", "11111"][..], &["11111"][..]] {
+            let incoming = agenda_record("cnt_csv_0001", "a-a-370", "ANTICOAGULACIÓN", "service", None, phones);
 
-            assert_eq!(merge(vec![legacy_anticoagulation()], &[incoming], &[]).created_count, 1, "{phones:?} matched");
+            let outcome = merge(vec![legacy_anticoagulation()], &[incoming], &[]);
+
+            assert_eq!((outcome.created_count, record_count(&outcome)), (0, 1), "{phones:?} did not join");
+            assert!(phone_numbers(&outcome, 0).starts_with(&["79425".to_owned(), "70319".to_owned()]), "{phones:?} lost a stored phone");
         }
+    }
+
+    #[test]
+    fn the_same_name_with_another_phone_set_is_a_new_contact_when_the_service_differs() {
+        let incoming = with(agenda_record("cnt_csv_0001", "a-a-370", "ANTICOAGULACIÓN", "service", Some("A"), &["11111"]), "/organization/service", json!("Hematología"));
+
+        assert_eq!(merge(vec![legacy_anticoagulation()], &[incoming], &[]).created_count, 1);
     }
 
     #[test]
@@ -1444,6 +1838,243 @@ mod tests {
         let incoming = agenda_record("cnt_csv_0001", "a-a-370", "A Coruña", "service", Some("A"), &["79425", "70319"]);
 
         assert_eq!(merge(vec![legacy_anticoagulation()], &[incoming], &[]).created_count, 1);
+    }
+
+    /// A card whose name and service are given apart, unlike `agenda_record`, which makes them one text.
+    fn card(id: &str, name: &str, service: &str, phones: &[&str]) -> Value {
+        with(agenda_record(id, &format!("ext-{id}"), name, "other", None, phones), "/organization/service", json!(service))
+    }
+
+    fn phone_numbers(outcome: &MergeOutcome, index: usize) -> Vec<String> {
+        outcome.contacts["records"][index]["contactMethods"]["phones"].as_array().unwrap().iter().map(|phone| phone["number"].as_str().unwrap().to_owned()).collect()
+    }
+
+    fn record_count(outcome: &MergeOutcome) -> usize {
+        outcome.contacts["records"].as_array().unwrap().len()
+    }
+
+    #[test]
+    fn the_same_name_and_service_with_another_phone_set_joins_the_stored_contact() {
+        let stored = card("cnt_old", "Hospital X - Secretaría", "SECRETARÍA", &["111", "222"]);
+        let incoming = card("cnt_csv_0001", "Hospital X - Secretaría", "SECRETARÍA", &["333"]);
+
+        let outcome = merge(vec![stored], &[incoming], &[]);
+
+        assert_eq!((counts(&outcome), record_count(&outcome)), ((0, 1, 0), 1));
+        assert_eq!(phone_numbers(&outcome, 0), ["111", "222", "333"]);
+        assert_eq!(outcome.contacts["records"][0]["id"], "cnt_old");
+    }
+
+    #[test]
+    fn the_same_name_with_another_service_is_another_contact() {
+        let stored = card("cnt_old", "Hospital X - Secretaría", "SECRETARÍA", &["111"]);
+        let incoming = card("cnt_csv_0001", "Hospital X - Secretaría", "ADMISIÓN", &["333"]);
+
+        assert_eq!(merge(vec![stored], &[incoming], &[]).created_count, 1);
+    }
+
+    #[test]
+    fn the_same_name_without_a_service_is_not_joined_by_name() {
+        let stored = card("cnt_old", "Hospital X - Secretaría", "", &["111"]);
+        let incoming = card("cnt_csv_0001", "Hospital X - Secretaría", "  ", &["333"]);
+
+        assert_eq!(merge(vec![stored], &[incoming], &[]).created_count, 1);
+    }
+
+    #[test]
+    fn the_generic_placeholder_name_is_never_joined_even_with_the_same_service() {
+        let stored = card("cnt_old", "Facultativo/a", "UCI", &["111"]);
+        let incoming = card("cnt_csv_0001", "FACULTATIVO/A", "UCI", &["333"]);
+
+        assert_eq!(merge(vec![stored], &[incoming], &[]).created_count, 1);
+    }
+
+    #[test]
+    fn name_and_service_match_across_case_accents_and_spacing() {
+        let stored = card("cnt_old", "Atención al paciente", "Secretaría", &["111"]);
+        let incoming = card("cnt_csv_0001", "ATENCIO\u{301}N  al Paciente", " SECRETARIA ", &["333"]);
+
+        let outcome = merge(vec![stored], &[incoming], &[]);
+
+        assert_eq!((outcome.created_count, record_count(&outcome)), (0, 1));
+    }
+
+    /// Accepted: when two stored contacts share a name and a service, the one
+    /// stored first receives the phones and the other is left as it was.
+    #[test]
+    fn when_two_stored_contacts_match_the_first_one_receives_the_phones() {
+        let first = card("cnt_a", "Hospital X - Secretaría", "SECRETARÍA", &["111"]);
+        let second = card("cnt_b", "Hospital X - Secretaría", "SECRETARÍA", &["222"]);
+        let incoming = card("cnt_csv_0001", "Hospital X - Secretaría", "SECRETARÍA", &["333"]);
+
+        let outcome = merge(vec![first, second], &[incoming], &[]);
+
+        assert_eq!((outcome.created_count, record_count(&outcome)), (0, 2));
+        assert_eq!(phone_numbers(&outcome, 0), ["111", "333"]);
+        assert_eq!(phone_numbers(&outcome, 1), ["222"]);
+    }
+
+    #[test]
+    fn three_rows_of_one_file_with_the_same_name_and_service_become_one_contact_and_a_second_import_changes_nothing() {
+        let rows = [
+            card("cnt_csv_0000", "Hospital X - Secretaría", "SECRETARÍA", &["111"]),
+            card("cnt_csv_0001", "Hospital X - Secretaría", "SECRETARÍA", &["222", "333"]),
+            card("cnt_csv_0002", "Hospital X - Secretaría", "SECRETARÍA", &["444"]),
+        ];
+
+        let first = merge(vec![], &rows, &[]);
+        let second = merge_imported_records(&first.contacts, &rows, "Marta", NOW, &HashMap::new()).unwrap();
+
+        assert_eq!((counts(&first), record_count(&first)), ((1, 2, 0), 1));
+        assert_eq!(phone_numbers(&first, 0), ["111", "222", "333", "444"]);
+        assert_eq!((counts(&second), record_count(&second)), ((0, 0, 3), 1));
+        assert_eq!(second.contacts["records"], first.contacts["records"]);
+    }
+
+    fn secretariat(id: &str, phone: &str, building: &str, floor: &str) -> Value {
+        with(card(id, "Hospital X - Secretaría", "SECRETARÍA", &[phone]), "/location", json!({ "building": building, "floor": floor }))
+    }
+
+    /// The first import names what the second one names, and both keep the first row's placement.
+    #[test]
+    fn rows_of_one_file_joined_by_name_and_service_name_the_placement_they_lose_and_the_second_import_says_the_same() {
+        let rows = [secretariat("cnt_csv_0000", "111", "A", "1"), secretariat("cnt_csv_0001", "222", "B", "2")];
+
+        let first_conflicts = detect_conflicts(&[], &rows);
+        let first = merge(vec![], &rows, &[]);
+        let second_conflicts = detect_conflicts(first.contacts["records"].as_array().unwrap(), &rows);
+        let second = merge_imported_records(&first.contacts, &rows, "Marta", NOW, &HashMap::new()).unwrap();
+
+        assert_eq!((counts(&first), record_count(&first)), ((1, 1, 0), 1));
+        assert_eq!(first.contacts["records"][0]["location"], json!({ "building": "A", "floor": "1" }));
+        for (conflicts, source) in [(&first_conflicts, "import"), (&second_conflicts, "existing")] {
+            assert_eq!(conflicts.len(), 1);
+            assert_eq!((conflicts[0]["recordIndex"].clone(), conflicts[0]["matchingRecordSource"].clone()), (json!(1), json!(source)));
+            assert_eq!(conflicts[0]["conflictType"], "name-service-match");
+            assert_eq!(conflicts[0]["differingFields"], json!(["building", "floor"]));
+        }
+        assert_eq!(second.contacts["records"], first.contacts["records"]);
+    }
+
+    #[test]
+    fn rows_of_one_file_joined_by_name_and_service_that_differ_only_in_phones_are_no_conflict() {
+        let rows = [secretariat("cnt_csv_0000", "111", "A", "1"), secretariat("cnt_csv_0001", "222", "A", "1")];
+
+        assert!(detect_conflicts(&[], &rows).is_empty());
+    }
+
+    #[test]
+    fn a_third_row_is_compared_with_what_the_earlier_rows_already_gave() {
+        let blank = with(card("cnt_csv_0000", "Hospital X - Secretaría", "SECRETARÍA", &["111"]), "/location", json!({ "building": "A" }));
+        let rows = [blank, secretariat("cnt_csv_0001", "222", "A", "1"), secretariat("cnt_csv_0002", "333", "A", "2")];
+
+        let conflicts = detect_conflicts(&[], &rows);
+
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!((conflicts[0]["recordIndex"].clone(), conflicts[0]["differingFields"].clone()), (json!(2), json!(["floor"])));
+    }
+
+    /// The row's name differs from the first row's, so the merge joins it by phones and
+    /// never indexes its own name and service: the third row is a new card, not a join.
+    #[test]
+    fn a_row_joined_by_phones_does_not_make_a_later_row_join_it_by_name_and_service() {
+        let first = with(card("cnt_csv_0000", "Alfa", "SECRETARÍA", &["111"]), "/location", json!({ "building": "A" }));
+        let joined_by_phones = with(card("cnt_csv_0001", "Beta", "SECRETARÍA", &["111"]), "/location", json!({ "building": "A" }));
+        let later = with(card("cnt_csv_0002", "Beta", "SECRETARÍA", &["222"]), "/location", json!({ "building": "B" }));
+        let rows = [first, joined_by_phones, later];
+
+        let conflicts = detect_conflicts(&[], &rows);
+        let outcome = merge(vec![], &rows, &[]);
+
+        assert!(conflicts.is_empty());
+        assert_eq!((outcome.created_count, record_count(&outcome)), (2, 2));
+    }
+
+    /// Accepted: rows sharing the whole phone set are labelled by the name-service key in
+    /// the first import (the stored card does not exist yet) and by the phone key in the second.
+    #[test]
+    fn rows_sharing_every_phone_and_differing_in_placement_change_label_between_the_first_and_second_import() {
+        let rows = [secretariat("cnt_csv_0000", "111", "A", "1"), secretariat("cnt_csv_0001", "111", "B", "2")];
+
+        let first_conflicts = detect_conflicts(&[], &rows);
+        let first = merge(vec![], &rows, &[]);
+        let second_conflicts = detect_conflicts(first.contacts["records"].as_array().unwrap(), &rows);
+
+        assert_eq!((first_conflicts.len(), second_conflicts.len()), (1, 1));
+        assert_eq!((first_conflicts[0]["conflictType"].clone(), second_conflicts[0]["conflictType"].clone()), (json!("name-service-match"), json!("phone-match")));
+        for conflict in [&first_conflicts[0], &second_conflicts[0]] {
+            assert_eq!((conflict["recordIndex"].clone(), conflict["differingFields"].clone()), (json!(1), json!(["building", "floor"])));
+        }
+    }
+
+    fn in_department(record: Value, department: &str) -> Value {
+        if department.is_empty() { record } else { with(record, "/organization/department", json!(department)) }
+    }
+
+    #[test]
+    fn one_role_in_two_departments_stays_two_contacts_in_a_file_and_against_a_stored_card() {
+        let secretariat = |id: &str, department: &str, phone: &str| in_department(card(id, "Secretaría", "SECRETARÍA", &[phone]), department);
+
+        let within_file = merge(vec![], &[secretariat("cnt_csv_0000", "Cardiología", "111"), secretariat("cnt_csv_0001", "Neumología", "222")], &[]);
+        let against_stored = merge(vec![secretariat("cnt_old", "Cardiología", "111")], &[secretariat("cnt_csv_0000", "Neumología", "222")], &[]);
+
+        assert_eq!((within_file.created_count, record_count(&within_file)), (2, 2));
+        assert_eq!((against_stored.created_count, record_count(&against_stored)), (1, 2));
+    }
+
+    #[test]
+    fn the_same_department_joins_whatever_its_case_and_accents() {
+        let stored = in_department(card("cnt_old", "Secretaría", "SECRETARÍA", &["111"]), "Cardiología");
+        let incoming = in_department(card("cnt_csv_0000", "Secretaría", "SECRETARÍA", &["222"]), "CARDIOLOGIA");
+
+        let outcome = merge(vec![stored], &[incoming], &[]);
+
+        assert_eq!((outcome.created_count, record_count(&outcome)), (0, 1));
+        assert_eq!(phone_numbers(&outcome, 0), ["111", "222"]);
+    }
+
+    #[test]
+    fn an_empty_department_matches_only_an_empty_one() {
+        let secretariat = |id: &str, department: &str, phone: &str| in_department(card(id, "Secretaría", "SECRETARÍA", &[phone]), department);
+
+        let both_empty = merge(vec![secretariat("cnt_old", "", "111")], &[secretariat("cnt_csv_0000", "", "222")], &[]);
+        let stored_empty = merge(vec![secretariat("cnt_old", "", "111")], &[secretariat("cnt_csv_0000", "Cardiología", "222")], &[]);
+        let incoming_empty = merge(vec![secretariat("cnt_old", "Cardiología", "111")], &[secretariat("cnt_csv_0000", "", "222")], &[]);
+
+        assert_eq!((both_empty.created_count, record_count(&both_empty)), (0, 1));
+        assert_eq!(stored_empty.created_count, 1);
+        assert_eq!(incoming_empty.created_count, 1);
+    }
+
+    #[test]
+    fn a_name_and_service_match_names_the_building_and_floor_that_differ_and_keeps_the_stored_ones() {
+        let stored = with(card("cnt_old", "Hospital X - Secretaría", "SECRETARÍA", &["111"]), "/location", json!({ "building": "A", "floor": "1" }));
+        let incoming = with(card("cnt_csv_0001", "Hospital X - Secretaría", "SECRETARÍA", &["222"]), "/location", json!({ "building": "B", "floor": "2" }));
+
+        let conflicts = detect_conflicts(std::slice::from_ref(&stored), std::slice::from_ref(&incoming));
+        let outcome = merge(vec![stored], &[incoming], &[]);
+
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0]["conflictType"], "name-service-match");
+        assert_eq!(conflicts[0]["conflictReasonKey"], "conflict_reason.name_service");
+        assert_eq!(conflicts[0]["differingFields"], json!(["building", "floor"]));
+        assert!(conflicts[0].get("matchingFieldValue").is_none());
+        assert_eq!(outcome.contacts["records"][0]["location"], json!({ "building": "A", "floor": "1" }));
+        assert_eq!(phone_numbers(&outcome, 0), ["111", "222"]);
+    }
+
+    #[test]
+    fn the_name_and_service_key_comes_last_and_only_with_a_name_a_service_and_phones() {
+        let with_service = |record: Value| with(record, "/organization/service", json!(" Secretaría "));
+
+        assert_eq!(
+            stable_merge_keys(&with_service(record("a", "Ana Pérez", "922"))),
+            vec!["person|uci|secretaría||phones:922", "name:ana perez|phones:922", "name-service:ana perez|service:secretaria|department:uci"]
+        );
+        assert_eq!(stable_merge_keys(&with_service(record("a", "Facultativo/a", "922"))).len(), 1);
+        assert_eq!(stable_merge_keys(&with_service(record("a", "Ana", "922"))).iter().filter(|key| key.contains("|service:")).count(), 1);
+        assert!(stable_merge_keys(&with(with_service(record("a", "Ana", "922")), "/contactMethods/phones", json!([]))).is_empty());
+        assert!(stable_merge_keys(&with(record("a", "Ana", "922"), "/organization/service", json!("  "))).iter().all(|key| !key.contains("|service:")));
     }
 
     fn agenda_fixture(first_row: usize, reversed: bool) -> Vec<Value> {

@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.20.0] - 2026-12-24
+
+### Added
+
+- A bulk action on the Duplicados page merges stored contacts that share name, service and department. It shows a preview with the counts and the data that differs, takes a backup first, checks that the data did not change since the preview, and writes nothing when there is nothing to merge.
+
+### Changed
+
+- Contacts with the same name, service and department are now the same contact on import even when their phone sets differ: the phones are combined, and differing placement or other filled fields show as conflicts that default to Combinar.
+- An empty department only matches an empty one. Contacts without a service or phones, and the placeholder name, never join by name.
+- Rows of one file that join by name and service now report differing placement as a conflict.
+- A card is also matched through the id of a contact that was merged into it earlier.
+- Overwrite keeps the ids of the replaced contact, so a later import cannot recreate it.
+- A file row with the same name and phones as a contact that was merged into another, but a different service, is treated as a new contact.
+- The service links of the Agenda left rail are brighter and slightly larger.
+
 ## [0.19.0] - 2026-12-24
 
 ### Changed

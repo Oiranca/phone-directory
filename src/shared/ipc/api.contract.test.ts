@@ -67,6 +67,8 @@ const API_METHOD_MAP: Record<keyof HospitalDirectoryApi, true> = {
   setBeeperTeamMembers:  true,
   detectDuplicates:      true,
   mergeContacts:         true,
+  previewNameMerge:      true,
+  confirmNameMerge:      true,
   onAutoBackupFailure:   true
 };
 
@@ -182,6 +184,8 @@ describe("Renderer mock helper — typed as HospitalDirectoryApi", () => {
       setBeeperTeamMembers: vi.fn(),
       detectDuplicates:    vi.fn(),
       mergeContacts:       vi.fn(),
+      previewNameMerge:    vi.fn(),
+      confirmNameMerge:    vi.fn(),
       onAutoBackupFailure: vi.fn().mockReturnValue(() => undefined)
     };
 

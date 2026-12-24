@@ -1036,6 +1036,32 @@ mod tests {
     }
 
     #[test]
+    fn rows_with_the_same_name_and_service_become_one_contact_in_the_preview_and_the_confirmation_and_a_second_import_changes_nothing() {
+        let workspace = workspace();
+        let source = workspace.directory.join("services.csv");
+        let rows = ["x-1,service,Hospital X - Secretaría,SECRETARÍA,301,", "x-2,service,Hospital X - Secretaría,SECRETARÍA,302,", "x-3,service,Hospital X - Secretaría,SECRETARÍA,303,", "x-4,service,Hospital X - Secretaría,ADMISIÓN,401,"];
+        fs::write(&source, format!("externalId,type,displayName,service,phone1Number,notes\n{}\n", rows.join("\n"))).unwrap();
+        let preview = workspace.preview(&source).unwrap();
+
+        let result = workspace.confirm(&token(&preview), &json!([])).unwrap();
+
+        assert_eq!((preview["createdCount"].clone(), preview["updatedCount"].clone(), preview["unchangedCount"].clone()), (json!(2), json!(2), json!(0)));
+        assert_eq!((result["createdCount"].clone(), result["updatedCount"].clone()), (json!(2), json!(2)));
+        assert_eq!(preview["mergedRecordCount"], json!(3));
+        let stored = workspace.stored_records();
+        let phones: Vec<usize> = stored.iter().map(|record| record["contactMethods"]["phones"].as_array().unwrap().len()).collect();
+        assert_eq!(phones, [1, 3, 1]);
+
+        let again = workspace.preview(&source).unwrap();
+        let before = workspace.contacts_bytes();
+        let repeated = workspace.confirm(&token(&again), &json!([])).unwrap();
+
+        assert_eq!((again["createdCount"].clone(), again["updatedCount"].clone(), again["unchangedCount"].clone()), (json!(0), json!(0), json!(4)));
+        assert_eq!((repeated["createdCount"].clone(), repeated["updatedCount"].clone()), (json!(0), json!(0)));
+        assert_eq!(workspace.contacts_bytes(), before);
+    }
+
+    #[test]
     fn malformed_policies_are_refused_and_do_not_consume_the_token() {
         let workspace = workspace();
         let (_, preview) = workspace.previewed(&[CONFLICTING_ROW]);

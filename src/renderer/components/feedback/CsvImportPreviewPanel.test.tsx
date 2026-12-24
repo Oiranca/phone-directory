@@ -1020,6 +1020,32 @@ describe("CsvImportPreviewPanel", () => {
       expect(screen.queryByText(/Teléfono coincidente:/)).not.toBeInTheDocument();
     });
 
+    it("labels a name-service-match conflict as the same name and service, with no matching value", () => {
+      renderPanel({
+        ...basePreview,
+        fileName: "name-service-conflict.csv",
+        totalRowCount: 1,
+        validRowCount: 1,
+        recordCount: 1,
+        mergedRecordCount: 1,
+        updatedCount: 1,
+        conflictCount: 1,
+        conflictedRecords: [
+          {
+            recordIndex: 0,
+            importedRecord: { beepers: [], id: "import-ns-1", displayName: "Secretaría", phones: [{ number: "302", kind: "other" }], emails: [], socials: [] },
+            matchingRecord: { beepers: [], id: "existing-ns-1", displayName: "Secretaría", phones: [{ number: "301", kind: "other" }], emails: [], socials: [] },
+            matchingRecordIndex: 0,
+            matchingRecordSource: "existing",
+            conflictType: "name-service-match",
+            conflictReasonKey: "conflict_reason.name_service"
+          }
+        ]
+      });
+
+      expect(screen.getByText("Mismo nombre y servicio")).toBeInTheDocument();
+    });
+
     it("renders email-match conflict with highlighted email on both sides", () => {
       renderPanel({
         ...basePreview,

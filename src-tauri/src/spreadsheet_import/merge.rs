@@ -17,6 +17,13 @@ const NO_VALID_PHONES_WARNING: &str = "[AVISO: registro combinado sin teléfonos
 /// Two rows are one contact only when name, service and location all match. An
 /// Agenda row (the only kind with a blank area) must also match on department,
 /// so the same role listed in two department books stays two contacts.
+///
+/// This is the rule inside one import. Against the stored contacts the rule is
+/// `crate::import_merge::stable_merge_keys`: it joins on name, service and
+/// department alone, so a file without a building or a floor still reaches the
+/// stored card, but it also needs a phone and a name other than the generic
+/// one, and it compares the department for every row, not only Agenda rows.
+/// A change here needs the same change there.
 fn merge_identity_key(record: &ImportRow) -> Option<String> {
     let display_name = normalize_display_name(&record.display_name);
 
