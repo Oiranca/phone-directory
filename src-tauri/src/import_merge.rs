@@ -11,7 +11,7 @@ use crate::{
     import_rows::js_trim,
     json_import::{dedupe_phones, label_phones_sequentially, strip_legacy_phone_flags},
     normalized_phone,
-    spreadsheet_import::normalize_display_name,
+    spreadsheet_import::{normalize_display_name, GENERIC_AGENDA_DISPLAY_NAME},
 };
 
 pub(crate) const INVALID_POLICIES: &str = "Las políticas de conflicto no tienen un formato válido.";
@@ -99,12 +99,6 @@ fn lowered(value: &str) -> String {
     js_trim(value).to_lowercase()
 }
 
-/// A name as it is compared between an import and the stored data: case,
-/// accents, composed or decomposed letters and runs of spaces do not count.
-fn matching_name(display_name: &str) -> String {
-    normalize_display_name(display_name)
-}
-
 fn external_id(record: &Value) -> Option<&str> {
     record["externalId"].as_str().filter(|id| !id.is_empty())
 }
@@ -115,7 +109,8 @@ fn present(value: Option<&Value>) -> Option<&Value> {
 }
 
 /// The keys under which a record is considered the same contact as another:
-/// its type, placement and phones or emails, or its name and phones.
+/// its type, placement and phones or emails, or its name (compared without
+/// case, accents or extra spaces) and phones.
 ///
 /// The name key leaves out the type, the department and the placement: those
 /// change between imports of the same sheet, and the same name with the same
@@ -126,7 +121,7 @@ pub(crate) fn stable_merge_keys(record: &Value) -> Vec<String> {
     let mut emails: Vec<String> = list_at(record, "/contactMethods/emails").iter().map(|email| lowered(string_at(email, "/address"))).filter(|address| !address.is_empty()).collect();
     emails.sort();
     let record_type = lowered(string_at(record, "/type"));
-    let display_name = matching_name(string_at(record, "/displayName"));
+    let display_name = normalize_display_name(string_at(record, "/displayName"));
     let base = [record_type.clone(), lowered(string_at(record, "/organization/department")), lowered(string_at(record, "/organization/service")), lowered(string_at(record, "/location/text"))].join("|");
 
     let mut keys = Vec::new();
@@ -136,7 +131,8 @@ pub(crate) fn stable_merge_keys(record: &Value) -> Vec<String> {
     if !emails.is_empty() {
         keys.push(format!("{base}|emails:{}", emails.join(",")));
     }
-    if !display_name.is_empty() && !phones.is_empty() {
+    // A placeholder name shared by unrelated contacts is never an identity.
+    if !display_name.is_empty() && display_name != GENERIC_AGENDA_DISPLAY_NAME && !phones.is_empty() {
         let by_name = format!("name:{display_name}|phones:{}", phones.join(","));
         if !keys.contains(&by_name) {
             keys.push(by_name);
@@ -671,10 +667,28 @@ mod tests {
     }
 
     #[test]
-    fn a_matching_name_only_normalizes_it_and_never_drops_a_leading_word() {
-        assert_eq!(matching_name("  A Coruña   Salud "), "a coruna salud");
-        assert_eq!(matching_name("A. Coruña"), "a. coruna");
-        assert_eq!(matching_name("ANTICOAGULACIÓN"), matching_name("Anticoagulacio\u{301}n"));
+    fn the_name_key_keeps_a_leading_word_and_ignores_case_accents_and_spacing() {
+        let name_key = |name: &str| stable_merge_keys(&record("a", name, "111")).pop().unwrap();
+
+        assert_eq!(name_key("  A Coruña   Salud "), "name:a coruna salud|phones:111");
+        assert_eq!(name_key("A. Coruña"), "name:a. coruna|phones:111");
+        assert_eq!(name_key("ANTICOAGULACIÓN"), name_key("Anticoagulacio\u{301}n"));
+    }
+
+    #[test]
+    fn the_generic_placeholder_name_has_no_name_key() {
+        let keys = stable_merge_keys(&record("a", "Facultativo/a", "111"));
+
+        assert!(keys.iter().all(|key| !key.starts_with("name:")));
+        assert_eq!(keys.len(), 1);
+    }
+
+    #[test]
+    fn two_placeholder_rows_with_the_same_phones_are_not_merged_by_name() {
+        let stored = agenda_record("cnt_old", "agenda-1-x", "Facultativo/a", "other", Some("UCI"), &["111"]);
+        let incoming = agenda_record("cnt_csv_0001", "agenda-9-y", "FACULTATIVO/A", "other", Some("Urgencias"), &["111"]);
+
+        assert_eq!(merge(vec![stored], &[incoming], &[]).created_count, 1);
     }
 
     #[test]
@@ -1082,14 +1096,27 @@ mod tests {
     }
 
     #[test]
-    fn importing_the_same_file_twice_creates_nothing_the_second_time() {
-        let file = agenda_fixture(1, false);
+    fn importing_the_same_rows_again_creates_nothing_even_when_their_type_department_and_position_changed() {
+        let first = merge(vec![], &agenda_fixture(1, false), &[]);
+        let changed: Vec<Value> = agenda_fixture(7, true).into_iter().map(|record| with(with(record, "/type", json!("service")), "/organization/department", json!("B"))).collect();
 
-        let first = merge(vec![], &file, &[]);
-        let second = merge_imported_records(&first.contacts, &file, "Marta", NOW, &HashMap::new()).unwrap();
+        let second = merge_imported_records(&first.contacts, &changed, "Marta", NOW, &(0..3).map(|index| (index, MergePolicy::Overwrite)).collect()).unwrap();
 
         assert_eq!(counts(&first), (3, 0, 0));
         assert_eq!((second.created_count, second.contacts["records"].as_array().unwrap().len()), (0, 3));
+    }
+
+    /// Accepted: inside one file the later row replaces the earlier one when
+    /// both share a name and a phone set, whatever their type or department.
+    #[test]
+    fn two_rows_of_one_file_with_the_same_name_and_phones_become_one_contact() {
+        let earlier = agenda_record("cnt_csv_0000", "a-1-x", "URGENCIAS", "service", Some("A"), &["222"]);
+        let later = agenda_record("cnt_csv_0001", "b-2-x", "Urgencias", "other", Some("B"), &["222"]);
+
+        let outcome = merge(vec![], &[earlier, later], &[(1, MergePolicy::Overwrite)]);
+
+        assert_eq!((outcome.created_count, outcome.updated_count), (1, 1));
+        assert_eq!(outcome.contacts["records"][0]["type"], "other");
     }
 
     #[test]
