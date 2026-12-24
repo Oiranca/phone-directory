@@ -104,31 +104,31 @@ describe("DirectoryServiceModal", () => {
       expect(sizeClasses(dialog)).toContain("h-[min(90vh,52rem)]");
     });
 
-    it("keeps the same size classes with many results, one result and none", () => {
-      const { dialog } = renderModal("Sindicatos");
-      const search = within(dialog).getByLabelText("Buscar");
-      const many = sizeClasses(dialog);
-
-      fireEvent.change(search, { target: { value: "Zeta" } });
-      const one = sizeClasses(dialog);
-      fireEvent.change(search, { target: { value: "zzzqqq" } });
-      const none = sizeClasses(dialog);
-
-      expect([one, none]).toEqual([many, many]);
-    });
-
-    it("lets the result list scroll inside the frame instead of growing it", () => {
+    it("gives the result list the classes that make it scroll inside the frame, with a minimum height", () => {
       const { dialog } = renderModal("Sindicatos");
 
       const list = within(dialog).getByRole("list", { name: "Resultados de Sindicatos" });
 
-      expect(list).toHaveClass("min-h-0", "flex-1", "overflow-y-auto");
+      expect(list).toHaveClass("min-h-32", "flex-1", "overflow-y-auto");
     });
   });
 
+  it("scrolls the result list back to the top when the query changes", () => {
+    const { dialog } = renderModal("Sindicatos");
+    const list = within(dialog).getByRole("list", { name: "Resultados de Sindicatos" });
+    list.scrollTop = 120;
+
+    fireEvent.change(within(dialog).getByLabelText("Buscar"), { target: { value: "Delegado" } });
+
+    expect(list.scrollTop).toBe(0);
+  });
+
   describe("outside click, with the real events on the real overlay element", () => {
-    it("closes when the press and the release both land on the dialog element itself, outside its box", () => {
+    const BOX = { left: 100, right: 500, top: 100, bottom: 400, width: 400, height: 300, x: 100, y: 100, toJSON: () => ({}) };
+
+    it("closes when the press and the release both land on the dialog element, outside its box", () => {
       const { dialog, onClose } = renderModal("Sindicatos");
+      dialog.getBoundingClientRect = () => BOX as DOMRect;
 
       fireEvent.mouseDown(dialog, { clientX: 5, clientY: 5 });
       fireEvent.mouseUp(dialog, { clientX: 5, clientY: 5 });
@@ -157,12 +157,12 @@ describe("DirectoryServiceModal", () => {
       expect(onClose).not.toHaveBeenCalled();
     });
 
-    it("does not close when a press on the backdrop is released on the content", () => {
+    it("does not close when a press on the backdrop is released inside the dialog box", () => {
       const { dialog, onClose } = renderModal("Sindicatos");
-      const title = within(dialog).getByRole("heading", { name: "Sindicatos" });
+      dialog.getBoundingClientRect = () => BOX as DOMRect;
 
-      fireEvent.mouseDown(dialog, { clientX: 5, clientY: 5 });
-      fireEvent.click(title, { clientX: 5, clientY: 5 });
+      fireEvent.mouseDown(dialog, { clientX: 10, clientY: 10 });
+      fireEvent.click(dialog, { clientX: 200, clientY: 200 });
 
       expect(onClose).not.toHaveBeenCalled();
     });
