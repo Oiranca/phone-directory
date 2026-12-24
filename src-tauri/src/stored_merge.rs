@@ -4,7 +4,10 @@
 //! A preview reads and reports; only the confirmation writes, and only for the
 //! contacts file it previewed.
 
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Mutex,
+};
 
 use serde_json::{json, Map, Value};
 
@@ -12,11 +15,15 @@ use crate::{
     audit_log::AuditLog,
     backups,
     data_paths::ManagedPaths,
-    import_merge::{fill_missing, kept_differences, merge_record_fields, name_service_key},
+    import_merge::{fill_missing, kept_differences, merge_record_fields_labelling, name_service_key},
+    spreadsheet_import::normalize_display_name,
     json_import::sha256_hex,
 };
 
 const STALE_CONTACTS: &str = "Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.";
+const READ_FAILED: &str = "No se pudieron leer los contactos guardados. No se ha cambiado nada.";
+const BACKUP_FAILED: &str = "No se pudo crear la copia de seguridad. No se ha cambiado nada.";
+const WRITE_FAILED: &str = "No se pudieron guardar los contactos. La copia de seguridad se hizo justo antes.";
 const INVALID_DATASET: &str = "Los contactos guardados no tienen un formato válido.";
 
 /// Groups of two or more stored records with the same name-service key, as
@@ -83,6 +90,57 @@ fn absorb(survivor: &mut Value, discarded: &Value) {
     }
 }
 
+fn text_of(value: Option<&Value>) -> String {
+    value.and_then(Value::as_str).map(normalize_display_name).unwrap_or_default()
+}
+
+/// Both texts are filled in and say different things.
+fn texts_differ(kept: Option<&Value>, other: Option<&Value>) -> bool {
+    let (kept, other) = (text_of(kept), text_of(other));
+    !kept.is_empty() && !other.is_empty() && kept != other
+}
+
+/// The filled values of the discarded card that the survivor's own values hide,
+/// beyond the ones `kept_differences` names: the type and the person and source data.
+fn hidden_differences(survivor: &Value, discarded: &Value) -> Vec<&'static str> {
+    let group_differs = |field: &str| {
+        discarded.get(field).and_then(Value::as_object).is_some_and(|other| other.iter().any(|(key, value)| texts_differ(survivor.get(field).and_then(|kept| kept.get(key)), Some(value))))
+    };
+    let mut named = Vec::new();
+    if texts_differ(survivor.get("type"), discarded.get("type")) {
+        named.push("type");
+    }
+    named.extend(["person", "source"].into_iter().filter(|field| group_differs(field)));
+    named
+}
+
+/// A label that says nothing the phone's position does not: blank or "Número N".
+fn is_generic_label(label: &str) -> bool {
+    let label = label.trim();
+    label.is_empty() || label.strip_prefix("Número ").is_some_and(|number| !number.is_empty() && number.chars().all(|digit| digit.is_ascii_digit()))
+}
+
+/// Gives the phones a card gained (from `first_added` on) their own ids and, when their label is
+/// generic, the number of their position, so a card never holds two phones with
+/// the same id or label "Número 1" twice.
+fn tidy_phones(record: &mut Value, first_added: usize) {
+    let Some(phones) = record.pointer_mut("/contactMethods/phones").and_then(Value::as_array_mut) else { return };
+    let mut ids: HashSet<String> = HashSet::new();
+    for (index, phone) in phones.iter_mut().enumerate() {
+        let mut id = phone["id"].as_str().unwrap_or_default().to_owned();
+        let mut suffix = 1;
+        while id.is_empty() || ids.contains(&id) {
+            id = format!("{}_{suffix}", phone["id"].as_str().unwrap_or("ph"));
+            suffix += 1;
+        }
+        ids.insert(id.clone());
+        phone["id"] = Value::String(id);
+        if index >= first_added && is_generic_label(phone["label"].as_str().unwrap_or_default()) {
+            phone["label"] = Value::String(format!("Número {}", index + 1));
+        }
+    }
+}
+
 fn merge_stored_duplicates(current: &Value, editor: &str, timestamp: &str) -> Result<Merged, String> {
     let records = current["records"].as_array().ok_or_else(|| INVALID_DATASET.to_owned())?;
     let groups = duplicate_groups(records);
@@ -94,15 +152,20 @@ fn merge_stored_duplicates(current: &Value, editor: &str, timestamp: &str) -> Re
         let phones_before = phone_count(&survivor);
         let mut lost_fields: Vec<&'static str> = Vec::new();
         for &index in &group[1..] {
-            for field in kept_differences(&survivor, &records[index]) {
+            for field in kept_differences(&survivor, &records[index]).into_iter().chain(hidden_differences(&survivor, &records[index])) {
                 if !lost_fields.contains(&field) {
                     lost_fields.push(field);
                 }
             }
-            survivor = merge_record_fields(&survivor, &records[index], timestamp, editor);
+            survivor = merge_record_fields_labelling(&survivor, &records[index], timestamp, editor, false);
             absorb(&mut survivor, &records[index]);
             discarded[index] = true;
         }
+        // The phones of an active card must not end up on an inactive one.
+        if group.iter().any(|&index| records[index]["status"] == "active") {
+            survivor["status"] = json!("active");
+        }
+        tidy_phones(&mut survivor, phones_before);
         merged.removed_count += group.len() - 1;
         merged.added_phone_count += phone_count(&survivor).saturating_sub(phones_before);
         if !lost_fields.is_empty() {
@@ -114,7 +177,7 @@ fn merge_stored_duplicates(current: &Value, editor: &str, timestamp: &str) -> Re
     let mut contacts = current.clone();
     contacts["records"] = Value::Array(kept);
     if merged.group_count > 0 {
-        crate::rebuild_metadata(&mut contacts, editor, timestamp)?;
+        crate::rebuild_metadata(&mut contacts, editor, timestamp).map_err(|_| INVALID_DATASET.to_owned())?;
     }
     merged.contacts = contacts;
     Ok(merged)
@@ -135,7 +198,7 @@ fn counts(merged: &Merged) -> Value {
 
 /// What merging would do, without writing anything.
 pub fn preview(paths: &ManagedPaths) -> Result<Value, String> {
-    let contacts = crate::contacts_settings::read_configured_contacts(paths).map_err(|error| error.to_string())?;
+    let contacts = crate::contacts_settings::read_configured_contacts(paths).map_err(|_| READ_FAILED.to_owned())?;
     let merged = merge_stored_duplicates(&contacts, "", "")?;
     let mut result = counts(&merged);
     result["differingGroups"] = merged.lossy_groups.iter().map(|group| json!({ "displayName": group.survivor_name, "cardCount": group.card_count, "fields": group.fields })).collect();
@@ -152,11 +215,11 @@ pub struct Confirmed {
 /// changed since gets an error and nothing is written; one with nothing to
 /// merge is left alone, with no backup.
 pub fn confirm(paths: &ManagedPaths, expected_fingerprint: &str, audit_log: &Mutex<AuditLog>) -> Result<Confirmed, String> {
-    let contacts = crate::contacts_settings::read_configured_contacts(paths).map_err(|error| error.to_string())?;
+    let contacts = crate::contacts_settings::read_configured_contacts(paths).map_err(|_| READ_FAILED.to_owned())?;
     if fingerprint(&contacts)? != expected_fingerprint {
         return Err(STALE_CONTACTS.to_owned());
     }
-    let settings = crate::contacts_settings::read_managed_settings(paths).map_err(|error| error.to_string())?;
+    let settings = crate::contacts_settings::read_managed_settings(paths).map_err(|_| READ_FAILED.to_owned())?;
     let editor = crate::editor_name(&settings);
     let timestamp = crate::contact_timestamp();
     let merged = merge_stored_duplicates(&contacts, editor, &timestamp)?;
@@ -165,8 +228,8 @@ pub fn confirm(paths: &ManagedPaths, expected_fingerprint: &str, audit_log: &Mut
         result["contacts"] = contacts;
         return Ok(Confirmed { result, wrote: false });
     }
-    backups::create_backup(paths).map_err(|error| error.to_string())?;
-    crate::write_configured_contacts(paths, &merged.contacts)?;
+    backups::create_backup(paths).map_err(|_| BACKUP_FAILED.to_owned())?;
+    crate::write_configured_contacts(paths, &merged.contacts).map_err(|_| WRITE_FAILED.to_owned())?;
     if let Ok(mut log) = audit_log.lock() {
         let _ = log.append(paths, json!({
             "timestamp": timestamp, "editor": editor, "action": "bulk-merge",
@@ -177,7 +240,7 @@ pub fn confirm(paths: &ManagedPaths, expected_fingerprint: &str, audit_log: &Mut
             },
         }));
     }
-    result["contacts"] = crate::contacts_settings::read_configured_contacts(paths).map_err(|error| error.to_string())?;
+    result["contacts"] = crate::contacts_settings::read_configured_contacts(paths).map_err(|_| READ_FAILED.to_owned())?;
     Ok(Confirmed { result, wrote: true })
 }
 
@@ -469,5 +532,105 @@ mod tests {
         let names: Vec<Value> = workspace.preview()["differingGroups"].as_array().unwrap().iter().map(|group| group["displayName"].clone()).collect();
 
         assert_eq!(names, [json!("Alfa"), json!("Beta")]);
+    }
+
+    #[test]
+    fn a_confirmed_merge_leaves_exactly_one_audit_entry() {
+        let workspace = workspace(vec![card("a", "Admisión", "Urgencias", "HJC", &["111"]), card("b", "Admisión", "Urgencias", "HJC", &["222"])]);
+        workspace.confirm_previewed();
+
+        let entries = workspace.audit_log.lock().unwrap().read_entries(&workspace.paths).unwrap();
+
+        assert_eq!(entries.iter().map(|entry| entry["action"].as_str().unwrap()).collect::<Vec<_>>(), ["bulk-merge"]);
+    }
+
+    #[test]
+    fn an_active_card_makes_the_merged_card_active() {
+        let inactive = with(card("a", "Admisión", "Urgencias", "HJC", &["111"]), "/status", json!("inactive"));
+        let workspace = workspace(vec![inactive, card("b", "Admisión", "Urgencias", "HJC", &["222"])]);
+        workspace.confirm_previewed();
+
+        assert_eq!(workspace.records()[0]["status"], "active");
+    }
+
+    #[test]
+    fn a_group_of_inactive_cards_stays_inactive() {
+        let inactive = |id: &str, phone: &str| with(card(id, "Admisión", "Urgencias", "HJC", &[phone]), "/status", json!("inactive"));
+        let workspace = workspace(vec![inactive("a", "111"), inactive("b", "222")]);
+        workspace.confirm_previewed();
+
+        assert_eq!(workspace.records()[0]["status"], "inactive");
+    }
+
+    #[test]
+    fn an_added_phone_keeps_its_own_label_and_kind() {
+        let other = with(with(card("b", "Admisión", "Urgencias", "HJC", &["222"]), "/contactMethods/phones/0/label", json!("Fax")), "/contactMethods/phones/0/kind", json!("fax"));
+        let workspace = workspace(vec![card("a", "Admisión", "Urgencias", "HJC", &["111"]), other]);
+        workspace.confirm_previewed();
+
+        let phones = workspace.records()[0]["contactMethods"]["phones"].clone();
+        assert_eq!((phones[1]["label"].clone(), phones[1]["kind"].clone()), (json!("Fax"), json!("fax")));
+    }
+
+    #[test]
+    fn an_added_phone_with_a_generic_label_is_numbered_after_the_survivor_phones() {
+        let workspace = workspace(vec![card("a", "Admisión", "Urgencias", "HJC", &["111"]), card("b", "Admisión", "Urgencias", "HJC", &["222"])]);
+        workspace.confirm_previewed();
+
+        let phones = workspace.records()[0]["contactMethods"]["phones"].clone();
+        assert_eq!((phones[0]["label"].clone(), phones[1]["label"].clone()), (json!("Número 1"), json!("Número 2")));
+    }
+
+    #[test]
+    fn added_phones_never_share_an_id_with_the_survivor_phones() {
+        let same_id = with(card("b", "Admisión", "Urgencias", "HJC", &["222"]), "/contactMethods/phones/0/id", json!("a_p0"));
+        let workspace = workspace(vec![card("a", "Admisión", "Urgencias", "HJC", &["111"]), same_id]);
+        workspace.confirm_previewed();
+
+        let ids: Vec<Value> = workspace.records()[0]["contactMethods"]["phones"].as_array().unwrap().iter().map(|phone| phone["id"].clone()).collect();
+        assert_ne!(ids[0], ids[1]);
+    }
+
+    #[test]
+    fn a_different_type_is_listed_as_a_lost_field() {
+        let other = with(card("b", "Admisión", "Urgencias", "HJC", &["222"]), "/type", json!("department"));
+        let workspace = workspace(vec![card("a", "Admisión", "Urgencias", "HJC", &["111"]), other]);
+
+        assert_eq!(workspace.preview()["differingGroups"][0]["fields"], json!(["type"]));
+        workspace.confirm_previewed();
+        assert_eq!(workspace.records()[0]["type"], "service");
+    }
+
+    #[test]
+    fn a_different_person_or_source_value_is_listed_as_a_lost_field() {
+        let first = with(with(card("a", "Admisión", "Urgencias", "HJC", &["111"]), "/person", json!({ "firstName": "Ana" })), "/source", json!({ "sheetSlug": "uno" }));
+        let second = with(with(card("b", "Admisión", "Urgencias", "HJC", &["222"]), "/person", json!({ "firstName": "Eva", "lastName": "Sosa" })), "/source", json!({ "sheetSlug": "dos", "sheetRow": "4" }));
+        let workspace = workspace(vec![first, second]);
+
+        assert_eq!(workspace.preview()["differingGroups"][0]["fields"], json!(["person", "source"]));
+        workspace.confirm_previewed();
+        let survivor = &workspace.records()[0];
+        assert_eq!((survivor["person"].clone(), survivor["source"].clone()), (json!({ "firstName": "Ana", "lastName": "Sosa" }), json!({ "sheetSlug": "uno", "sheetRow": "4" })));
+    }
+
+    #[test]
+    fn a_person_value_only_the_discarded_card_has_is_not_a_lost_field() {
+        let second = with(card("b", "Admisión", "Urgencias", "HJC", &["222"]), "/person", json!({ "firstName": "Eva" }));
+        let workspace = workspace(vec![card("a", "Admisión", "Urgencias", "HJC", &["111"]), second]);
+
+        assert_eq!(workspace.preview()["differingGroupCount"], 0);
+    }
+
+    #[test]
+    fn importing_the_same_rows_after_the_merge_creates_nothing() {
+        let first = with(card("a", "Admisión", "Urgencias", "HJC", &["111"]), "/externalId", json!("ext-a"));
+        let second = with(card("b", "Admisión", "Urgencias", "HJC", &["222"]), "/externalId", json!("ext-b"));
+        let workspace = workspace(vec![first.clone(), second.clone()]);
+        workspace.confirm_previewed();
+
+        let stored: Value = serde_json::from_slice(&workspace.bytes()).unwrap();
+        let outcome = crate::import_merge::merge_imported_records(&stored, &[first, second], "Marta", "2026-03-01T10:00:00.000Z", &HashMap::new()).unwrap();
+
+        assert_eq!(outcome.created_count, 0);
     }
 }

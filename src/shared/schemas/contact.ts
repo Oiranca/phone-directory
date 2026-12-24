@@ -326,7 +326,7 @@ export const editableCustomFieldSchema = z.object({
   value: z.string().trim().min(1, "El valor del campo es obligatorio.")
 });
 
-export const auditActionSchema = z.enum(["create", "update", "delete", "bulk-import", "dataset-replace", "restore-from-backup", "reset"]);
+export const auditActionSchema = z.enum(["create", "update", "delete", "bulk-import", "bulk-merge", "dataset-replace", "restore-from-backup", "reset"]);
 
 export const auditLogEntrySchema = z.object({
   timestamp: isoDateTimeString,

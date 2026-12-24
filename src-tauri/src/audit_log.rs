@@ -15,11 +15,12 @@ use crate::{
 };
 
 const ROTATION_THRESHOLD_ENTRIES: usize = 5_000;
-const AUDIT_ACTIONS: [&str; 7] = [
+const AUDIT_ACTIONS: [&str; 8] = [
     "create",
     "update",
     "delete",
     "bulk-import",
+    "bulk-merge",
     "dataset-replace",
     "restore-from-backup",
     "reset",

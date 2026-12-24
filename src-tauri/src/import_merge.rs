@@ -180,6 +180,8 @@ pub(crate) fn name_service_key(record: &Value) -> Option<String> {
 #[derive(Default)]
 struct MatchIndexes {
     by_external_id: HashMap<String, usize>,
+    /// The ids of the cards merged into a stored one; an external id of its own wins over them.
+    by_merged_source_id: HashMap<String, usize>,
     by_stable_key: HashMap<String, usize>,
 }
 
@@ -196,6 +198,9 @@ impl MatchIndexes {
         if let Some(id) = external_id(record) {
             self.by_external_id.entry(id.to_owned()).or_insert(index);
         }
+        for id in list_at(record, "/mergedSourceIds").iter().filter_map(Value::as_str).filter(|id| !id.is_empty()) {
+            self.by_merged_source_id.entry(id.to_owned()).or_insert(index);
+        }
         for key in stable_merge_keys(record) {
             self.by_stable_key.entry(key).or_insert(index);
         }
@@ -203,7 +208,7 @@ impl MatchIndexes {
 
     fn find(&self, record: &Value) -> Option<usize> {
         external_id(record)
-            .and_then(|id| self.by_external_id.get(id))
+            .and_then(|id| self.by_external_id.get(id).or_else(|| self.by_merged_source_id.get(id)))
             .or_else(|| stable_merge_keys(record).iter().find_map(|key| self.by_stable_key.get(key)))
             .copied()
     }
@@ -570,7 +575,7 @@ pub(crate) fn resolve_policies(conflicts: &[Value], selections: &[PolicySelectio
     Ok(policies)
 }
 
-pub(crate) fn touch(record: &mut Value, timestamp: &str, editor: &str) {
+fn touch(record: &mut Value, timestamp: &str, editor: &str) {
     record["audit"]["updatedAt"] = Value::String(timestamp.to_owned());
     record["audit"]["updatedBy"] = Value::String(editor.to_owned());
 }
@@ -643,7 +648,7 @@ fn union_of_strings(stored: &[Value], imported: &[Value]) -> Value {
 }
 
 /// A value that says something: not absent, null or blank text.
-pub(crate) fn filled(value: Option<&Value>) -> Option<&Value> {
+fn filled(value: Option<&Value>) -> Option<&Value> {
     present(value).filter(|value| value.as_str().is_none_or(|text| !js_trim(text).is_empty()))
 }
 
@@ -660,12 +665,21 @@ pub(crate) fn fill_missing(target: &mut Value, source: &Value, fields: &[&str]) 
 /// Fills the gaps of the stored record from the imported one. Stored values
 /// win, and so do the stored beepers: the file only adds the ones missing.
 pub(crate) fn merge_record_fields(current: &Value, imported: &Value, timestamp: &str, editor: &str) -> Value {
+    merge_record_fields_labelling(current, imported, timestamp, editor, true)
+}
+
+/// `merge_record_fields`, where `renumber_added_phones` says whether the phones
+/// the file adds are labelled "Número N" (an import) or keep the label they have
+/// (cards already stored).
+pub(crate) fn merge_record_fields_labelling(current: &Value, imported: &Value, timestamp: &str, editor: &str, renumber_added_phones: bool) -> Value {
     let imported_phones = dedupe_phones(list_at(imported, "/contactMethods/phones").to_vec());
     let phones = dedupe_phones(list_at(current, "/contactMethods/phones").to_vec());
     let stored_phone_count = phones.len();
     let mut phones = with_missing_entries(&phones, &imported_phones, phone_key, false);
-    for (index, phone) in phones.iter_mut().enumerate().skip(stored_phone_count) {
-        phone["label"] = Value::String(format!("Número {}", index + 1));
+    if renumber_added_phones {
+        for (index, phone) in phones.iter_mut().enumerate().skip(stored_phone_count) {
+            phone["label"] = Value::String(format!("Número {}", index + 1));
+        }
     }
     let mut emails = with_missing_entries(list_at(current, "/contactMethods/emails"), list_at(imported, "/contactMethods/emails"), email_key, false);
     let mut socials = with_missing_entries(list_at(current, "/contactMethods/socials"), list_at(imported, "/contactMethods/socials"), social_key, false);
@@ -855,6 +869,37 @@ mod tests {
     #[test]
     fn a_record_without_phones_or_emails_has_no_stable_key() {
         assert!(stable_merge_keys(&with(record("a", "Ana", "1"), "/contactMethods/phones", json!([]))).is_empty());
+    }
+
+    #[test]
+    fn a_row_with_the_id_of_a_merged_card_finds_the_surviving_card_even_when_renamed() {
+        let survivor = with(with(record("cnt_a", "Admisión", "111"), "/externalId", json!("ext-a")), "/mergedSourceIds", json!(["ext-b"]));
+        let renamed = with(record("file-b", "Admisión central", "999"), "/externalId", json!("ext-b"));
+
+        let outcome = merge(vec![survivor], &[renamed], &[]);
+
+        assert_eq!(counts(&outcome).0, 0);
+        assert_eq!(outcome.contacts["records"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_external_id_of_a_stored_card_wins_over_a_merged_source_id() {
+        let listing = with(record("cnt_a", "Admisión", "111"), "/mergedSourceIds", json!(["ext-x"]));
+        let owner = with(record("cnt_b", "Urgencias", "222"), "/externalId", json!("ext-x"));
+        let row = with(record("file", "Otro nombre", "333"), "/externalId", json!("ext-x"));
+
+        let outcome = merge(vec![listing, owner], &[row], &[]);
+
+        let phones = |index: usize| outcome.contacts["records"][index]["contactMethods"]["phones"].as_array().unwrap().len();
+        assert_eq!((phones(0), phones(1)), (1, 2));
+    }
+
+    #[test]
+    fn an_empty_merged_source_id_list_changes_no_matching() {
+        let stored = with(record("cnt_a", "Admisión", "111"), "/mergedSourceIds", json!([]));
+        let row = with(record("file", "Otro nombre", "333"), "/externalId", json!("ext-x"));
+
+        assert_eq!(counts(&merge(vec![stored], &[row], &[])).0, 1);
     }
 
     #[test]
