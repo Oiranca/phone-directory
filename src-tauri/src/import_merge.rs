@@ -722,12 +722,17 @@ fn overwritten_record(current: &Value, imported: &Value, timestamp: &str, editor
     // The ids the card was known by stay known, so a later file still finds it.
     let mut known: Vec<Value> = list_at(current, "/mergedSourceIds").to_vec();
     for id in list_at(imported, "/mergedSourceIds").iter().cloned().chain(current.get("externalId").cloned()) {
-        let replaced_by_the_row = id.as_str().is_none_or(str::is_empty) || imported.get("externalId") == Some(&id);
-        if !replaced_by_the_row && !known.contains(&id) {
+        if !id.as_str().is_none_or(str::is_empty) && !known.contains(&id) {
             known.push(id);
         }
     }
-    if !known.is_empty() {
+    // The row's own id is the card's external id now, not a former one.
+    known.retain(|id| imported.get("externalId") != Some(id));
+    if known.is_empty() {
+        if let Some(fields) = record.as_object_mut() {
+            fields.remove("mergedSourceIds");
+        }
+    } else {
         record["mergedSourceIds"] = Value::Array(known);
     }
     touch(&mut record, timestamp, editor);
@@ -935,6 +940,38 @@ mod tests {
         assert_eq!((saved["externalId"].clone(), saved["mergedSourceIds"].clone()), (json!("ext-c"), json!(["ext-b", "ext-d", "ext-a"])));
         let again = merge_imported_records(&outcome.contacts, &[row, with(record("file-a", "Admisión", "111"), "/externalId", json!("ext-a"))], "Marta", NOW, &HashMap::new()).unwrap();
         assert_eq!(again.created_count, 0);
+    }
+
+    #[test]
+    fn the_preview_names_the_card_whose_external_id_matches_before_one_listing_it_as_merged() {
+        let listing = with(record("cnt_a", "Admisión", "111"), "/mergedSourceIds", json!(["ext-x"]));
+        let owner = with(record("cnt_b", "Urgencias", "222"), "/externalId", json!("ext-x"));
+        let row = with(record("file", "Otro nombre", "333"), "/externalId", json!("ext-x"));
+
+        let conflicts = detect_conflicts(&[listing, owner], &[row]);
+
+        assert_eq!(conflicts.iter().map(|conflict| conflict["matchingRecordIndex"].clone()).collect::<Vec<_>>(), [json!(1)]);
+    }
+
+    #[test]
+    fn overwriting_through_the_same_external_id_adds_no_merged_source_id() {
+        let stored = with(record("cnt_a", "Admisión", "111"), "/externalId", json!("ext-a"));
+        let row = with(record("file", "Admisión central", "222"), "/externalId", json!("ext-a"));
+
+        let outcome = merge(vec![stored], &[row], &[(0, MergePolicy::Overwrite)]);
+
+        assert!(outcome.contacts["records"][0].get("mergedSourceIds").is_none());
+    }
+
+    #[test]
+    fn overwriting_through_a_merged_source_id_swaps_it_with_the_replaced_external_id() {
+        let stored = with(with(record("cnt_a", "Admisión", "111"), "/externalId", json!("ext-a")), "/mergedSourceIds", json!(["ext-b"]));
+        let row = with(record("file", "Admisión central", "222"), "/externalId", json!("ext-b"));
+
+        let outcome = merge(vec![stored], &[row], &[(0, MergePolicy::Overwrite)]);
+
+        let saved = &outcome.contacts["records"][0];
+        assert_eq!((saved["externalId"].clone(), saved["mergedSourceIds"].clone()), (json!("ext-b"), json!(["ext-a"])));
     }
 
     #[test]

@@ -20,11 +20,11 @@ use crate::{
     json_import::sha256_hex,
 };
 
-pub(crate) const STALE_CONTACTS: &str = "Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.";
-pub(crate) const READ_FAILED: &str = "No se pudieron leer los contactos guardados. No se ha cambiado nada.";
-pub(crate) const BACKUP_FAILED: &str = "No se pudo crear la copia de seguridad. No se ha cambiado nada.";
-pub(crate) const WRITE_FAILED: &str = "No se pudieron guardar los contactos. La copia de seguridad se hizo justo antes.";
-pub(crate) const INVALID_DATASET: &str = "Los contactos guardados no tienen un formato válido.";
+const STALE_CONTACTS: &str = "Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.";
+const READ_FAILED: &str = "No se pudieron leer los contactos guardados. No se ha cambiado nada.";
+const BACKUP_FAILED: &str = "No se pudo crear la copia de seguridad. No se ha cambiado nada.";
+const WRITE_FAILED: &str = "No se pudieron guardar los contactos. La copia de seguridad se hizo justo antes.";
+const INVALID_DATASET: &str = "Los contactos guardados no tienen un formato válido.";
 
 /// Groups of two or more stored records with the same name-service key, as
 /// record indexes. The first index of a group is the survivor; groups are in
@@ -131,7 +131,8 @@ fn is_generic_label(label: &str) -> bool {
 /// the same id or label "Número 1" twice.
 fn tidy_phones(record: &mut Value, first_added: usize) {
     let Some(phones) = record.pointer_mut("/contactMethods/phones").and_then(Value::as_array_mut) else { return };
-    // A discarded phone that was the only primary one may have been dropped as a repeat.
+    // A merged card always has exactly one primary phone: when none is left (the only primary
+    // one was a repeat of a survivor phone) the first is promoted. The import does not promote.
     if !phones.is_empty() && !phones.iter().any(|phone| phone["isPrimary"] == Value::Bool(true)) {
         phones[0]["isPrimary"] = Value::Bool(true);
     }
