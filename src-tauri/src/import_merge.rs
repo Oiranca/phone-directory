@@ -543,7 +543,18 @@ pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Valu
         if let Some(id) = external_id(record) {
             by_external_id.entry(id.to_owned()).or_insert(reached);
         }
-        for key in stable_keys {
+        // A row that joined a stored card also makes the keys of the card the default
+        // merge builds: the stored name, service and department win, so the row's own
+        // name-service key is not one of them. Its phone and email keys stay, which is
+        // what an Overwrite would make; that policy is otherwise not simulated.
+        let indexed_keys: Vec<String> = match matched {
+            Some((found, _)) => {
+                let merged = merge_record_fields(&stored[found.record_index], record, "", "");
+                stable_keys.into_iter().filter(|key| !key.starts_with(NAME_SERVICE_KEY_PREFIX)).chain(stable_merge_keys(&merged)).collect()
+            }
+            None => stable_keys,
+        };
+        for key in indexed_keys {
             let conflict_type = ConflictType::of_stable_key(&key);
             by_stable_key.entry(key).or_insert(reached.map(|found| StoredMatch { conflict_type, ..found }));
         }
@@ -984,6 +995,19 @@ mod tests {
 
             assert!(outcome.contacts["records"][0].get("mergedSourceIds").is_none());
         }
+    }
+
+    #[test]
+    fn a_later_row_reaches_the_stored_card_through_the_keys_the_merge_indexes_not_the_ones_of_the_row_that_joined_it() {
+        let named = |id: &str, name: &str, service: &str, phone: &str| with(with(record(id, name, phone), "/organization/service", json!(service)), "/type", json!("service"));
+        let stored = with(named("cnt_s", "Alfa", "SECRETARÍA", "111"), "/externalId", json!("ext-cnt_s"));
+        let row_one = with(named("file-1", "Beta", "ADMISIÓN", "333"), "/externalId", json!("ext-cnt_s"));
+        let row_two = with(named("file-2", "Beta", "ADMISIÓN", "222"), "/externalId", json!("other"));
+
+        let preview: Vec<Value> = detect_conflicts(std::slice::from_ref(&stored), &[row_one.clone(), row_two.clone()]).iter().map(|conflict| conflict["recordIndex"].clone()).collect();
+        let outcome = merge(vec![stored], &[row_one, row_two], &[]);
+
+        assert_eq!((outcome.created_count, preview), (1, vec![json!(0)]));
     }
 
     #[test]
