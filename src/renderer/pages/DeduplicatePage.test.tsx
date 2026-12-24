@@ -56,6 +56,9 @@ const renderPage = () =>
     </ToastProvider>
   );
 
+/** The page's loading panel; the merge section has its own, empty status line. */
+const loadingStatus = () => screen.getAllByRole("status").find((element) => element.getAttribute("aria-busy") === "true")!;
+
 describe("DeduplicatePage", () => {
   beforeEach(() => {
     Object.defineProperty(window, "hospitalDirectory", {
@@ -883,7 +886,7 @@ describe("DeduplicatePage", () => {
 
       renderPage();
 
-      const statusSection = screen.getByRole("status");
+      const statusSection = loadingStatus();
       expect(statusSection).toHaveAttribute("aria-busy", "true");
 
       // Cleanup: resolve the promise to avoid hanging
@@ -903,7 +906,7 @@ describe("DeduplicatePage", () => {
 
       renderPage();
 
-      const statusSection = screen.getByRole("status");
+      const statusSection = loadingStatus();
       const spinner = statusSection.querySelector('svg.animate-spin');
       expect(spinner).not.toBeNull();
 

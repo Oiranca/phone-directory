@@ -20,11 +20,12 @@ const plainPreview: NameMergePreview = { ...preview, differingGroupCount: 0, dif
 const previewNameMerge = vi.fn();
 const confirmNameMerge = vi.fn();
 const onMerged = vi.fn();
+const hasDismissedPairs = vi.fn(() => false);
 
 const renderSection = () =>
   render(
     <ToastProvider>
-      <NameMergeSection onMerged={onMerged} />
+      <NameMergeSection onMerged={onMerged} hasDismissedPairs={hasDismissedPairs} />
     </ToastProvider>
   );
 
@@ -60,7 +61,7 @@ describe("NameMergeSection", () => {
 
     const dialog = await openDialog();
 
-    expect(within(dialog).getByText("También se unen los pares que marcaste como no duplicados.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Se conserva el dato del contacto que se queda.")).toBeInTheDocument();
     expect(within(dialog).getByText("2 nombres repetidos: se quitan 3 contactos y se añaden 4 teléfonos a los contactos que se quedan. Antes se guarda una copia de seguridad.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Unir" })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeInTheDocument();
@@ -93,7 +94,7 @@ describe("NameMergeSection", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Unir por nombre, servicio y departamento" }));
 
-    expect(await screen.findByText("No hay contactos que unir: ninguno tiene el mismo nombre, servicio y departamento que otro.")).toBeInTheDocument();
+    expect(await screen.findByText("No hay contactos que unir: ningún contacto con servicio y teléfono repite el nombre, servicio y departamento de otro.")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -143,6 +144,53 @@ describe("NameMergeSection", () => {
     expect(await screen.findByText("No se pudo preparar la unión. Inténtalo de nuevo.")).toBeInTheDocument();
   });
 
+  it("mentions the pairs marked as different only when there are some", async () => {
+    renderSection();
+    let dialog = await openDialog();
+    expect(within(dialog).queryByText(/marcados como distintos/)).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    hasDismissedPairs.mockReturnValue(true);
+    dialog = await openDialog();
+
+    expect(within(dialog).getByText("Los contactos marcados como distintos también se unen si coinciden en nombre, servicio y departamento.")).toBeInTheDocument();
+  });
+
+  it("has an empty status line while idle, so a later message is announced", () => {
+    renderSection();
+
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it("says no phones were added in the success toast", async () => {
+    confirmNameMerge.mockResolvedValue({ groupCount: 1, removedCount: 1, addedPhoneCount: 0, differingGroupCount: 0, contacts: defaultContacts });
+    renderSection();
+
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Unir" }));
+
+    expect(await screen.findByText("Se unió 1 nombre repetido: se quitó 1 contacto y no se añadieron teléfonos.")).toBeInTheDocument();
+  });
+
+  it.each([
+    "Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.",
+    "Los contactos guardados no tienen un formato válido.",
+    "No se pudieron leer los contactos guardados. No se ha cambiado nada.",
+    "No se pudo crear la copia de seguridad. No se ha cambiado nada.",
+    "No se pudieron guardar los contactos. La copia de seguridad se hizo justo antes.",
+    "No se pudo acceder a los datos de la aplicación. No se ha cambiado nada.",
+    "Otra operación está guardando contactos. Inténtalo de nuevo."
+  ])("shows the backend message \"%s\" as it is", async (message) => {
+    confirmNameMerge.mockRejectedValue(message);
+    renderSection();
+
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Unir" }));
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
   it("shows a Spanish fallback instead of an unknown backend message", async () => {
     confirmNameMerge.mockRejectedValue("contacts metadata is invalid");
     renderSection();
@@ -150,7 +198,7 @@ describe("NameMergeSection", () => {
     const dialog = await openDialog();
     fireEvent.click(within(dialog).getByRole("button", { name: "Unir" }));
 
-    expect(await screen.findByText("No se pudieron unir los contactos. No se ha cambiado nada.")).toBeInTheDocument();
+    expect(await screen.findByText("No se pudieron unir los contactos. Inténtalo de nuevo.")).toBeInTheDocument();
     expect(screen.queryByText("contacts metadata is invalid")).not.toBeInTheDocument();
   });
 

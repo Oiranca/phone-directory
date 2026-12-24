@@ -34,7 +34,7 @@ const previewMessage = (preview: NameMergePreview) => {
 const resultMessage = (counts: NameMergeCounts) => {
   const names = counts.groupCount === 1 ? "Se unió 1 nombre repetido" : `Se unieron ${counts.groupCount} nombres repetidos`;
   const removed = counts.removedCount === 1 ? "se quitó 1 contacto" : `se quitaron ${counts.removedCount} contactos`;
-  const added = counts.addedPhoneCount === 1 ? "se añadió 1 teléfono" : `se añadieron ${counts.addedPhoneCount} teléfonos`;
+  const added = counts.addedPhoneCount === 0 ? "no se añadieron teléfonos" : counts.addedPhoneCount === 1 ? "se añadió 1 teléfono" : `se añadieron ${counts.addedPhoneCount} teléfonos`;
   return `${names}: ${removed} y ${added}.`;
 };
 
@@ -44,13 +44,14 @@ const fieldLabel = (field: string) => DIFFERING_FIELD_LABELS[field] ?? field;
  * Merges every group of stored cards that share name, service and department.
  * The backend previews first; nothing is written until the dialog is confirmed.
  */
-export const NameMergeSection = ({ onMerged }: { onMerged: () => void }) => {
+export const NameMergeSection = ({ onMerged, hasDismissedPairs }: { onMerged: () => void; hasDismissedPairs: () => boolean }) => {
   const { pushToast } = useToast();
   const setContacts = useAppStore((state) => state.setContacts);
   const [preview, setPreview] = useState<NameMergePreview | null>(null);
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isMerging, setIsMerging] = useState(false);
   const [nothingToMerge, setNothingToMerge] = useState(false);
+  const [mentionsDismissed, setMentionsDismissed] = useState(false);
   const titleId = useId();
   const listId = useId();
 
@@ -64,6 +65,7 @@ export const NameMergeSection = ({ onMerged }: { onMerged: () => void }) => {
       if (result.groupCount === 0) {
         setNothingToMerge(true);
       } else {
+        setMentionsDismissed(hasDismissedPairs());
         setPreview(result);
       }
     } catch (error) {
@@ -84,7 +86,7 @@ export const NameMergeSection = ({ onMerged }: { onMerged: () => void }) => {
       onMerged();
     } catch (error) {
       setPreview(null);
-      pushToast({ type: "error", message: reasonOf(error, "No se pudieron unir los contactos. No se ha cambiado nada.") });
+      pushToast({ type: "error", message: reasonOf(error, "No se pudieron unir los contactos. Inténtalo de nuevo.") });
     } finally {
       setIsMerging(false);
     }
@@ -107,11 +109,9 @@ export const NameMergeSection = ({ onMerged }: { onMerged: () => void }) => {
         >
           Unir por nombre, servicio y departamento
         </button>
-        {(isPreviewing || nothingToMerge) && (
-          <p role="status" className="text-sm text-slate-600">
-            {isPreviewing ? "Buscando contactos que unir…" : "No hay contactos que unir: ninguno tiene el mismo nombre, servicio y departamento que otro."}
-          </p>
-        )}
+        <p role="status" className="text-sm text-slate-600">
+          {isPreviewing ? "Buscando contactos que unir…" : nothingToMerge ? "No hay contactos que unir: ningún contacto con servicio y teléfono repite el nombre, servicio y departamento de otro." : ""}
+        </p>
       </div>
 
       <ConfirmDialog
@@ -129,7 +129,9 @@ export const NameMergeSection = ({ onMerged }: { onMerged: () => void }) => {
       >
         {preview && (
           <div>
-            <p className="text-sm text-slate-700">También se unen los pares que marcaste como no duplicados.</p>
+            {mentionsDismissed && (
+              <p className="text-sm text-slate-700">Los contactos marcados como distintos también se unen si coinciden en nombre, servicio y departamento.</p>
+            )}
             {preview.differingGroups.length > 0 && (
               <>
                 <p role="alert" className="mt-3 rounded-2xl bg-amber-50 p-3 text-sm font-medium text-amber-900">
@@ -143,6 +145,7 @@ export const NameMergeSection = ({ onMerged }: { onMerged: () => void }) => {
                     </li>
                   ))}
                 </ul>
+                <p className="mt-2 text-sm text-slate-700">Se conserva el dato del contacto que se queda.</p>
               </>
             )}
           </div>

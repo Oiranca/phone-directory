@@ -689,9 +689,13 @@ const DuplicatePairs = () => {
 export const DeduplicatePage = () => {
   // Merging by name changes the stored cards, so the pair list is rebuilt from scratch.
   const [pairsVersion, setPairsVersion] = useState(0);
+  const dataFilePath = useAppStore((s) => s.settings?.dataFilePath ?? null);
   return (
     <div className="flex flex-col gap-5">
-      <NameMergeSection onMerged={() => setPairsVersion((version) => version + 1)} />
+      <NameMergeSection
+        onMerged={() => setPairsVersion((version) => version + 1)}
+        hasDismissedPairs={() => readDismissedPairIds(buildStorageKey(dataFilePath)).length > 0}
+      />
       <DuplicatePairs key={pairsVersion} />
     </div>
   );
