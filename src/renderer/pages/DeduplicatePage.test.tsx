@@ -108,6 +108,28 @@ describe("DeduplicatePage", () => {
     await waitFor(() => expect(mockDetectDuplicates).toHaveBeenCalledTimes(1));
   });
 
+  describe.each([
+    { dismissed: ["cnt_0001:cnt_0002"], shown: true },
+    { dismissed: [] as string[], shown: false }
+  ])("merge dialog with dismissed pairs $dismissed", ({ dismissed, shown }) => {
+    it(`${shown ? "mentions" : "does not mention"} the pairs marked as different`, async () => {
+      const path = "/data/contacts.json";
+      useAppStore.setState({ settings: { ...defaultSettings(path, "/backups") } });
+      localStorage.setItem(buildStorageKey(path), JSON.stringify(dismissed));
+      mockPreviewNameMerge.mockResolvedValue({ groupCount: 1, removedCount: 1, addedPhoneCount: 1, differingGroupCount: 0, differingGroups: [], fingerprint: "abc" });
+      HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute("open", ""); };
+      HTMLDialogElement.prototype.close = function close() { this.removeAttribute("open"); };
+      renderPage();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Unir por nombre, servicio y departamento" }));
+      const dialog = await screen.findByRole("dialog");
+
+      const sentence = within(dialog).queryByText("Los contactos marcados como distintos también se unen si coinciden en nombre, servicio y departamento.");
+      expect(sentence !== null).toBe(shown);
+      useAppStore.setState({ settings: null });
+    });
+  });
+
   it("renders department and phone number for each record", async () => {
     renderPage();
 
