@@ -16,9 +16,13 @@ use crate::{
 
 pub(crate) const INVALID_POLICIES: &str = "Las políticas de conflicto no tienen un formato válido.";
 const STALE_POLICIES: &str = "Hay políticas de conflicto para filas que ya no tienen conflicto. Vuelve a preparar la importación.";
-const UNRESOLVED_CONFLICTS: &str = "Resuelve todos los conflictos antes de importar.";
 /// One selection per conflicting row at most, and an import has at most this many rows.
 const MAX_POLICY_SELECTIONS: usize = 5000;
+
+/// What an import does with a conflict the user has not decided: fill the
+/// stored record's gaps and keep everything it already says. The preview, the
+/// counts and the confirmation all fall back to it, so they cannot disagree.
+pub(crate) const DEFAULT_POLICY: MergePolicy = MergePolicy::MergeFields;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum MergePolicy {
@@ -37,7 +41,7 @@ impl MergePolicy {
         }
     }
 
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Overwrite => "overwrite",
             Self::Skip => "skip",
@@ -267,6 +271,15 @@ impl Comparable {
     }
 }
 
+/// True when merging `imported` into `existing` under the default policy would
+/// change nothing a user sees. The comparison is made on the merge result, not
+/// on the imported record: merging keeps the stored external id, type, name and
+/// notes, so a row that differs from the stored record only in those is not a
+/// conflict, and importing the same file again finds nothing to decide.
+fn merge_changes_nothing(existing: &Value, imported: &Value) -> bool {
+    same_content(existing, &merge_record_fields(existing, imported, "", ""))
+}
+
 /// True when importing `imported` over `existing` would change nothing a user
 /// sees. Beepers never count: a pager code can coincide with an unrelated extension.
 fn same_content(existing: &Value, imported: &Value) -> bool {
@@ -368,7 +381,7 @@ pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Valu
 
         if let Some((found, matched_by)) = matched {
             let existing = &stored[found.record_index];
-            if !same_content(existing, record) {
+            if !merge_changes_nothing(existing, record) {
                 let mut conflict = json!({
                     "recordIndex": import_index,
                     "importedRecord": conflict_summary(record),
@@ -377,6 +390,7 @@ pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Valu
                     "matchingRecordSource": "existing",
                     "conflictType": found.conflict_type.as_str(),
                     "conflictReasonKey": matched_by.reason_key(),
+                    "selectedPolicy": DEFAULT_POLICY.as_str(),
                     "customFieldsOnlyDiff": differs_only_in_custom_fields(existing, record),
                 });
                 if let Some(value) = shared_contact_value(matched_by, record, existing) {
@@ -410,23 +424,16 @@ pub(crate) fn parse_policy_selections(selections: &[Value]) -> Result<Vec<Policy
         .ok_or_else(|| INVALID_POLICIES.to_owned())
 }
 
-/// Requires exactly one policy for every conflict and none for any other row.
+/// The policy of every conflict: the selection when there is one, the default
+/// otherwise. A selection for a row that is not a conflict is refused.
 pub(crate) fn resolve_policies(conflicts: &[Value], selections: &[PolicySelection]) -> Result<HashMap<usize, MergePolicy>, String> {
     let conflict_indexes: HashSet<usize> = conflicts.iter().filter_map(|conflict| conflict["recordIndex"].as_u64()).map(|index| index as usize).collect();
-    let mut policies = HashMap::new();
+    let mut policies: HashMap<usize, MergePolicy> = conflict_indexes.iter().map(|index| (*index, DEFAULT_POLICY)).collect();
     for (record_index, policy) in selections {
         let record_index = usize::try_from(*record_index).ok().filter(|index| conflict_indexes.contains(index)).ok_or_else(|| STALE_POLICIES.to_owned())?;
         policies.insert(record_index, *policy);
     }
-    if policies.len() < conflict_indexes.len() {
-        return Err(UNRESOLVED_CONFLICTS.to_owned());
-    }
     Ok(policies)
-}
-
-/// The policy the preview assumes for every conflict before the user chooses.
-pub(crate) fn overwrite_all(conflicts: &[Value]) -> HashMap<usize, MergePolicy> {
-    conflicts.iter().filter_map(|conflict| conflict["recordIndex"].as_u64()).map(|index| (index as usize, MergePolicy::Overwrite)).collect()
 }
 
 fn touch(record: &mut Value, timestamp: &str, editor: &str) {
@@ -581,7 +588,7 @@ pub(crate) fn merge_imported_records(
         // An earlier row may already have changed this record, so a row equal
         // to what was stored before the import is as much a no-op as one equal
         // to the record as it stands now.
-        let changes_nothing = same_content(&records[match_index], record) || stored.get(match_index).is_some_and(|original| same_content(original, record));
+        let changes_nothing = merge_changes_nothing(&records[match_index], record) || stored.get(match_index).is_some_and(|original| merge_changes_nothing(original, record));
         if selected.is_none() && changes_nothing {
             if !list_at(record, "/beepers").is_empty() && !same_beepers(&records[match_index], record) {
                 records[match_index]["beepers"] = record["beepers"].clone();
@@ -593,7 +600,7 @@ pub(crate) fn merge_imported_records(
             continue;
         }
 
-        let policy = selected.unwrap_or(MergePolicy::Overwrite);
+        let policy = selected.unwrap_or(DEFAULT_POLICY);
         let applied = outcome.policy_counts.get(policy.as_str()).and_then(Value::as_u64).unwrap_or(0);
         outcome.policy_counts.insert(policy.as_str().to_owned(), Value::from(applied + 1));
         let next = match policy {
@@ -744,6 +751,7 @@ mod tests {
             "matchingRecordSource": "existing",
             "conflictType": "phone-match",
             "conflictReasonKey": "conflict_reason.phone_match",
+            "selectedPolicy": "merge-fields",
             "matchingFieldValue": "1-1-1",
             "customFieldsOnlyDiff": false
         }));
@@ -777,9 +785,9 @@ mod tests {
 
     #[test]
     fn a_difference_only_in_custom_fields_is_flagged() {
-        let stored = with(record("cnt_a", "Ana", "111"), "/customFields", json!([{ "id": "cf_1", "key": "Turno", "value": "Noche" }]));
+        let imported = with(record("cnt_csv_0001", "Ana", "111"), "/customFields", json!([{ "id": "cf_1", "key": "Turno", "value": "Noche" }]));
 
-        let conflicts = detect_conflicts(&[stored], &[record("cnt_csv_0001", "Ana", "111")]);
+        let conflicts = detect_conflicts(&[record("cnt_a", "Ana", "111")], &[imported]);
 
         assert_eq!(conflicts[0]["customFieldsOnlyDiff"], true);
     }
@@ -1013,15 +1021,68 @@ mod tests {
     }
 
     #[test]
-    fn every_conflict_needs_a_policy_and_no_other_row_may_have_one() {
+    fn a_conflict_without_a_selection_takes_the_default_and_no_other_row_may_have_one() {
         let conflicts = [json!({ "recordIndex": 1 }), json!({ "recordIndex": 4 })];
 
-        assert_eq!(resolve_policies(&conflicts, &[(1, MergePolicy::Skip)]).unwrap_err(), UNRESOLVED_CONFLICTS);
+        assert_eq!(DEFAULT_POLICY, MergePolicy::MergeFields);
+        assert_eq!(resolve_policies(&conflicts, &[]).unwrap(), HashMap::from([(1, MergePolicy::MergeFields), (4, MergePolicy::MergeFields)]));
         assert_eq!(resolve_policies(&conflicts, &[(1, MergePolicy::Skip), (4, MergePolicy::Skip), (2, MergePolicy::Skip)]).unwrap_err(), STALE_POLICIES);
         assert_eq!(resolve_policies(&conflicts, &[(-1, MergePolicy::Skip)]).unwrap_err(), STALE_POLICIES);
-        let resolved = resolve_policies(&conflicts, &[(1, MergePolicy::Skip), (4, MergePolicy::MergeFields)]).unwrap();
-        assert_eq!(resolved, HashMap::from([(1, MergePolicy::Skip), (4, MergePolicy::MergeFields)]));
+        let resolved = resolve_policies(&conflicts, &[(1, MergePolicy::Skip), (4, MergePolicy::Overwrite)]).unwrap();
+        assert_eq!(resolved, HashMap::from([(1, MergePolicy::Skip), (4, MergePolicy::Overwrite)]));
         assert!(resolve_policies(&[], &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn every_detected_conflict_carries_the_default_policy_as_its_selection() {
+        let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/notes", json!("Nueva"))];
+
+        let conflicts = detect_conflicts(&[record("cnt_a", "Ana", "111")], &imported);
+
+        assert_eq!(conflicts[0]["selectedPolicy"], "merge-fields");
+    }
+
+    #[test]
+    fn a_row_without_a_selection_is_merged_not_overwritten() {
+        let stored = with(with(record("cnt_a", "Ana", "111"), "/notes", json!("Vieja")), "/externalId", json!("uci-1"));
+        let imported = [with(with(with(record("cnt_csv_0001", "Ana Cambiada", "111"), "/externalId", json!("uci-1")), "/notes", json!("Nueva")), "/organization/service", json!("Admisión"))];
+
+        let outcome = merge(vec![stored], &imported, &[]);
+
+        assert_eq!(counts(&outcome), (0, 1, 0));
+        let merged = &outcome.contacts["records"][0];
+        assert_eq!((merged["displayName"].as_str(), merged["notes"].as_str(), merged["organization"]["service"].as_str()), (Some("Ana"), Some("Vieja"), Some("Admisión")));
+        assert_eq!(Value::Object(outcome.policy_counts), json!({ "merge-fields": 1 }));
+    }
+
+    #[test]
+    fn a_row_that_differs_only_where_merging_keeps_the_stored_value_is_not_a_conflict() {
+        let stored = with(with(with(record("cnt_a", "Ana", "111"), "/notes", json!("Vieja")), "/externalId", json!("uci-1")), "/type", json!("service"));
+        let imported = with(with(with(record("cnt_csv_0001", "Ana", "111"), "/notes", json!("Nueva")), "/externalId", json!("moved-9")), "/type", json!("other"));
+
+        assert!(detect_conflicts(std::slice::from_ref(&stored), std::slice::from_ref(&imported)).is_empty());
+        let outcome = merge(vec![stored.clone()], &[imported], &[]);
+        assert_eq!(counts(&outcome), (0, 0, 1));
+        assert_eq!(outcome.contacts["records"], json!([stored]));
+    }
+
+    #[test]
+    fn importing_moved_and_retyped_rows_twice_under_the_default_changes_nothing_the_second_time() {
+        let stored: Vec<Value> = agenda_fixture(1, false).into_iter().map(|record| with(with(record, "/type", json!("service")), "/organization", json!({ "service": "legacy" }))).collect();
+        let moved: Vec<Value> = agenda_fixture(7, true).into_iter().map(|record| with(record, "/notes", json!("Nota del archivo"))).collect();
+        let dataset = dataset(stored);
+
+        let conflicts = detect_conflicts(dataset["records"].as_array().unwrap(), &moved);
+        let first = merge_imported_records(&dataset, &moved, "Marta", NOW, &resolve_policies(&conflicts, &[]).unwrap()).unwrap();
+        let second_conflicts = detect_conflicts(first.contacts["records"].as_array().unwrap(), &moved);
+        let second = merge_imported_records(&first.contacts, &moved, "Marta", "2026-03-02T10:00:00.000Z", &resolve_policies(&second_conflicts, &[]).unwrap()).unwrap();
+
+        assert_eq!((counts(&first), conflicts.len()), ((0, 3, 0), 3));
+        assert_eq!((counts(&second), second_conflicts.len()), ((0, 0, 3), 0));
+        assert_eq!(second.contacts["records"], first.contacts["records"]);
+        let kept = &first.contacts["records"][0];
+        assert_eq!((kept["type"].as_str(), kept["externalId"].as_str()), (Some("service"), Some("a-1-ANTICOAGULACIÓN")));
+        assert_eq!(kept["organization"]["department"], "A");
     }
 
     fn agenda_record(id: &str, external_id: &str, name: &str, record_type: &str, department: Option<&str>, phones: &[&str]) -> Value {

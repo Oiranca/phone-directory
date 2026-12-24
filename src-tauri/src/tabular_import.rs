@@ -18,7 +18,7 @@ use crate::{
     audit_log::AuditLog,
     backups, beepers, contacts_settings, csv_import,
     data_paths::ManagedPaths,
-    import_merge::{detect_conflicts, merge_imported_records, overwrite_all, parse_policy_selections, resolve_policies, MergeOutcome, PolicySelection},
+    import_merge::{detect_conflicts, merge_imported_records, parse_policy_selections, resolve_policies, MergeOutcome, PolicySelection},
     import_rows::ParsedRows,
     json_import::{self, new_token, read_source_up_to, sha256_hex, source_name, PendingJsonImports},
     spreadsheet_import,
@@ -73,17 +73,14 @@ fn count_at(value: &Value, field: &str) -> u64 {
     value[field].as_u64().unwrap_or(0)
 }
 
-/// Merges without writing. `selections` is `None` for the preview, which
-/// assumes "overwrite" for every conflict until the user has chosen.
-fn plan_import(paths: &ManagedPaths, parsed: &ParsedRows, selections: Option<&[PolicySelection]>) -> Result<ImportPlan, String> {
+/// Merges without writing. A conflict without a selection takes the default
+/// policy, so the preview is the plan of a confirmation with no selections.
+fn plan_import(paths: &ManagedPaths, parsed: &ParsedRows, selections: &[PolicySelection]) -> Result<ImportPlan, String> {
     let settings = contacts_settings::read_managed_settings(paths).map_err(|error| error.to_string())?;
     let current = contacts_settings::read_configured_contacts(paths).map_err(|error| error.to_string())?;
     let stored = current["records"].as_array().map_or(&[][..], Vec::as_slice);
     let conflicts = detect_conflicts(stored, &parsed.records);
-    let policies = match selections {
-        Some(selections) => resolve_policies(&conflicts, selections)?,
-        None => overwrite_all(&conflicts),
-    };
+    let policies = resolve_policies(&conflicts, selections)?;
     let timestamp = backups::format_rfc3339(SystemTime::now());
     let merged = merge_imported_records(&current, &parsed.records, crate::editor_name(&settings), &timestamp, &policies)?;
     Ok(ImportPlan { settings, conflicts, merged })
@@ -98,7 +95,7 @@ fn require_importable(parsed: &ParsedRows) -> Result<(), String> {
 }
 
 fn preview_value(paths: &ManagedPaths, parsed: &ParsedRows, token: &str) -> Result<Value, String> {
-    let plan = plan_import(paths, parsed, None)?;
+    let plan = plan_import(paths, parsed, &[])?;
     let mut preview = parsed.preview.clone();
     preview["importToken"] = token.into();
     preview["mergedRecordCount"] = count_at(&plan.merged.contacts["metadata"], "recordCount").into();
@@ -107,7 +104,7 @@ fn preview_value(paths: &ManagedPaths, parsed: &ParsedRows, token: &str) -> Resu
     preview["unchangedCount"] = plan.merged.unchanged_count.into();
     preview["conflictCount"] = plan.conflicts.len().into();
     preview["conflictedRecords"] = Value::Array(plan.conflicts);
-    preview["policiesResolved"] = false.into();
+    preview["policiesResolved"] = true.into();
     preview["currentBeeperRecordCount"] = json!(beepers::read_dataset(paths).ok().map(|dataset| dataset["importedRecords"].as_array().map_or(0, Vec::len)));
     Ok(preview)
 }
@@ -186,7 +183,7 @@ pub fn resolve_import_counts(paths: &ManagedPaths, pending: &PendingTabularImpor
     let import = live_import(&mut slot, token)?;
     let selections = parse_policy_selections(policies)?;
     require_importable(&import.parsed)?;
-    let plan = plan_import(paths, &import.parsed, Some(&selections))?;
+    let plan = plan_import(paths, &import.parsed, &selections)?;
     Ok(json!({
         "createdCount": plan.merged.created_count,
         "updatedCount": plan.merged.updated_count,
@@ -268,7 +265,7 @@ fn record_import(paths: &ManagedPaths, plan: &ImportPlan, file_name: &str, beepe
 /// then backs up the current contacts before replacing them.
 fn apply_import(paths: &ManagedPaths, parsed: &ParsedRows, file_name: &str, selections: &[PolicySelection], audit_log: &Mutex<AuditLog>) -> Result<Value, ConfirmError> {
     require_importable(parsed)?;
-    let plan = plan_import(paths, parsed, Some(selections))?;
+    let plan = plan_import(paths, parsed, selections)?;
     backups::create_backup(paths).map_err(|error| error.to_string())?;
     crate::write_configured_contacts(paths, &plan.merged.contacts)?;
     // The contacts are replaced from here on. Like the Electron import, a
@@ -438,7 +435,8 @@ mod tests {
         assert_eq!(preview["conflictCount"], 1);
         assert_eq!(preview["conflictedRecords"][0]["recordIndex"], 1);
         assert_eq!(preview["conflictedRecords"][0]["matchingRecord"]["id"], "cnt_a");
-        assert_eq!(preview["policiesResolved"], false);
+        assert_eq!(preview["policiesResolved"], true);
+        assert_eq!(preview["conflictedRecords"][0]["selectedPolicy"], "merge-fields");
         assert_eq!(preview["currentBeeperRecordCount"], 0);
         assert_eq!(token(&preview).len(), 32);
         assert!(preview.get("sourceFilePath").is_none());
@@ -606,19 +604,46 @@ mod tests {
     }
 
     #[test]
-    fn a_team_membership_of_a_pager_the_workbook_no_longer_has_is_removed() {
+    fn a_pager_the_workbook_no_longer_has_is_kept_with_its_id_and_team_membership() {
         let workspace = workspace();
         workspace.import_workbook(PAGERS_WORKBOOK, "buscas.xlsx");
         let stored = workspace.imported_beepers();
         let id_of = |device_number: &str| stored.iter().find(|record| record["deviceNumber"] == device_number).unwrap()["id"].as_str().unwrap().to_owned();
-        let (kept, removed) = (id_of("7101"), id_of("7203"));
+        let (in_file, absent) = (id_of("7101"), id_of("7203"));
         let team = beepers::add_team(&workspace.paths, &json!({ "name": "Equipo", "displayId": "9001" })).unwrap();
-        beepers::set_team_members(&workspace.paths, team["id"].as_str().unwrap(), &[kept.clone(), removed]).unwrap();
+        beepers::set_team_members(&workspace.paths, team["id"].as_str().unwrap(), &[in_file.clone(), absent.clone()]).unwrap();
 
         // The agenda workbook holds 7101 but not 7203.
-        workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+        let result = workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
 
-        assert_eq!(beepers::read_dataset(&workspace.paths).unwrap()["teamMemberships"], json!([{ "teamId": team["id"], "beeperId": kept }]));
+        let after = workspace.imported_beepers();
+        assert_eq!(after.len(), stored.len(), "no stored pager is dropped and the file adds none it did not already hold");
+        assert_eq!(after.iter().find(|record| record["deviceNumber"] == "7203").unwrap(), stored.iter().find(|record| record["deviceNumber"] == "7203").unwrap());
+        assert_eq!(result["beeperImportStatus"]["importedRecordCount"], 3);
+        assert_eq!(beepers::read_dataset(&workspace.paths).unwrap()["teamMemberships"], json!([{ "teamId": team["id"], "beeperId": in_file }, { "teamId": team["id"], "beeperId": absent }]));
+    }
+
+    #[test]
+    fn importing_pagers_updates_the_matching_ones_and_adds_the_new_ones_in_file_order() {
+        let workspace = workspace();
+        workspace.import_workbook(AGENDA_WORKBOOK, "agenda.ods");
+        let before = workspace.imported_beepers();
+        let file_numbers: Vec<String> = {
+            let contents = fs::read(workspace.workbook(PAGERS_WORKBOOK, "buscas.xlsx")).unwrap();
+            let parsed = spreadsheet_import::parse_spreadsheet(&contents, "buscas.xlsx", "Marta").unwrap();
+            parsed.beepers.iter().map(|record| record["deviceNumber"].as_str().unwrap().to_owned()).collect()
+        };
+        assert!(file_numbers.iter().any(|number| !device_numbers(&before).contains(&number.as_str())), "the file holds a pager that is new");
+
+        workspace.import_workbook(PAGERS_WORKBOOK, "buscas.xlsx");
+
+        let after = workspace.imported_beepers();
+        let numbers: Vec<&str> = device_numbers(&after);
+        let expected_head: Vec<&str> = file_numbers.iter().map(String::as_str).collect();
+        assert_eq!(&numbers[..file_numbers.len()], expected_head.as_slice(), "the file's pagers come first, in file order");
+        assert_eq!(numbers.len(), file_numbers.len(), "every stored pager is in the file here, so none is added twice");
+        let ids = |records: &[Value], number: &str| records.iter().find(|record| record["deviceNumber"] == number).map(|record| record["id"].clone());
+        assert!(device_numbers(&before).iter().all(|number| ids(&before, number) == ids(&after, number)), "a matching pager keeps its id");
     }
 
     fn persist_pagers_counted_as(workspace: &Workspace, parsed_cell_count: u64) -> Value {
@@ -791,18 +816,54 @@ mod tests {
     }
 
     #[test]
-    fn an_unresolved_or_stale_policy_selection_is_refused_without_writing() {
+    fn a_stale_policy_selection_is_refused_without_writing() {
         let workspace = workspace();
         let before = workspace.contacts_bytes();
         let (_, preview) = workspace.previewed(&[NEW_ROW, CONFLICTING_ROW]);
         let token = token(&preview);
+        let stale = json!([{ "recordIndex": 0, "policy": "skip" }, { "recordIndex": 1, "policy": "skip" }]);
 
-        assert_eq!(workspace.counts(&token, &json!([])).unwrap_err(), "Resuelve todos los conflictos antes de importar.");
-        assert!(workspace.counts(&token, &json!([{ "recordIndex": 0, "policy": "skip" }, { "recordIndex": 1, "policy": "skip" }])).unwrap_err().contains("ya no tienen conflicto"));
-        assert_eq!(workspace.confirm(&token, &json!([])).unwrap_err(), "Resuelve todos los conflictos antes de importar.");
+        assert!(workspace.counts(&token, &stale).unwrap_err().contains("ya no tienen conflicto"));
+        assert!(workspace.confirm(&token, &stale).unwrap_err().contains("ya no tienen conflicto"));
 
         workspace.assert_untouched(&before);
         assert_eq!(workspace.confirm(&token, &overwrite(1)).unwrap_err(), STALE_IMPORT);
+    }
+
+    #[test]
+    fn the_default_policy_fills_gaps_and_keeps_stored_values_and_explicit_choices_still_apply() {
+        let workspace = workspace();
+        let rows = ["uci-1,person,Ana María,UCI,222,Nota nueva"];
+        let (_, preview) = workspace.previewed(&rows);
+        let token = token(&preview);
+        let default_counts = workspace.counts(&token, &json!([])).unwrap();
+
+        assert_eq!(preview["conflictedRecords"][0]["selectedPolicy"], "merge-fields");
+        assert_eq!((preview["createdCount"].clone(), preview["updatedCount"].clone(), preview["unchangedCount"].clone()), (default_counts["createdCount"].clone(), default_counts["updatedCount"].clone(), default_counts["unchangedCount"].clone()));
+        assert_eq!(workspace.counts(&token, &overwrite(0)).unwrap()["updatedCount"], 1);
+        assert_eq!(workspace.counts(&token, &json!([{ "recordIndex": 0, "policy": "skip" }])).unwrap()["updatedCount"], 0);
+
+        let result = workspace.confirm(&token, &json!([])).unwrap();
+
+        assert_eq!(result["conflictPolicyCounts"], json!({ "merge-fields": 1 }));
+        let stored = &workspace.stored_records()[0];
+        assert_eq!((stored["displayName"].as_str(), stored["notes"].as_str()), (Some("Ana"), Some("Nota nueva")));
+        assert_eq!(stored["contactMethods"]["phones"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn importing_a_file_twice_under_the_default_leaves_the_second_pass_with_nothing_to_do() {
+        let workspace = workspace();
+        let rows = ["moved-7,service,Ana,Urgencias,111,Nota", "uci-2,person,Luis,UCI,222,"];
+        let (_, first_preview) = workspace.previewed(&rows);
+        workspace.confirm(&token(&first_preview), &json!([])).unwrap();
+        let after_first = workspace.stored_records();
+
+        let (_, second_preview) = workspace.previewed(&rows);
+
+        assert_eq!((second_preview["createdCount"].clone(), second_preview["conflictCount"].clone(), second_preview["updatedCount"].clone(), second_preview["unchangedCount"].clone()), (json!(0), json!(0), json!(0), json!(2)));
+        workspace.confirm(&token(&second_preview), &json!([])).unwrap();
+        assert_eq!(workspace.stored_records(), after_first);
     }
 
     #[test]
@@ -953,9 +1014,11 @@ mod tests {
         write_contacts(&workspace.paths.contacts_file_path, &contacts).unwrap();
         let before = workspace.contacts_bytes();
 
-        assert_eq!(workspace.confirm(&token(&preview), &json!([])).unwrap_err(), "Resuelve todos los conflictos antes de importar.");
+        let result = workspace.confirm(&token(&preview), &json!([])).unwrap();
 
-        workspace.assert_untouched(&before);
+        assert_eq!(result["conflictCount"], 1);
+        assert_eq!(result["conflictPolicyCounts"], json!({ "merge-fields": 1 }));
+        assert_ne!(workspace.contacts_bytes(), before);
     }
 
     #[test]

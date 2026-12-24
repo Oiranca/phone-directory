@@ -1320,9 +1320,9 @@ describe("DataManagementSection (Configuración data section)", () => {
       expect(await screen.findByText("Datos e importación")).toBeInTheDocument();
       await openImportPicker();
 
-      fireEvent.click(await screen.findByRole("radio", { name: "Combinar" }));
+      fireEvent.click(await screen.findByRole("radio", { name: "Sobrescribir" }));
 
-      await waitFor(() => expect(screen.getByRole("radio", { name: "Combinar" })).toBeChecked());
+      await waitFor(() => expect(screen.getByRole("radio", { name: "Sobrescribir" })).toBeChecked());
       const confirm = screen.getByRole("button", { name: /Confirmar importación/ });
       expect(confirm).toBeDisabled();
       await waitFor(() => expect(confirm).toHaveAccessibleDescription("Recalculando recuentos…"));
@@ -1584,7 +1584,7 @@ describe("DataManagementSection (Configuración data section)", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Confirmar importación/ }));
 
     const dialog = await screen.findByRole("dialog", { name: "Confirmar importación de agenda" });
-    expect(dialog).toHaveTextContent("Se reemplazarán los 623 buscas actuales por 130 buscas del archivo. El archivo tenía 231 números de busca; 101 estaban repetidos y se guardarán una sola vez. Los buscas importados anteriormente que no estén en el archivo se eliminarán.");
+    expect(dialog).toHaveTextContent("Se actualizarán los buscas guardados que estén en el archivo y se añadirán los nuevos (130 buscas en el archivo). El archivo tenía 231 números de busca; 101 estaban repetidos y se guardarán una sola vez. Los buscas importados anteriormente que no estén en el archivo se conservarán.");
   });
 
   it("clears the previous CSV preview when a new selection is canceled", async () => {
@@ -1881,6 +1881,55 @@ describe("DataManagementSection (Configuración data section)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Confirmar importación/ }));
     expect(await screen.findByText(/Conflictos: 2 se omitirán/)).toBeInTheDocument();
+  });
+
+  it("preselects Combinar for every conflict the backend resolved and confirms them without any click", async () => {
+    const conflict = (index: number) => ({
+      recordIndex: index,
+      importedRecord: { id: `ci-${index}`, displayName: `Contacto ${index}`, phones: [], emails: [], socials: [] },
+      matchingRecord: { id: `ce-${index}`, displayName: `Existente ${index}`, phones: [], emails: [], socials: [] },
+      matchingRecordIndex: index,
+      matchingRecordSource: "existing",
+      conflictType: "external-id-match",
+      conflictReasonKey: "conflict_reason.external_id",
+      selectedPolicy: "merge-fields"
+    });
+    window.hospitalDirectory.pickAndImportDataset = vi.fn().mockResolvedValue({
+      kind: "csv-preview",
+      preview: {
+        ...defaultCsvPreview,
+        importToken: "csv-default-merge",
+        fileName: "agenda.ods",
+        totalRowCount: 2,
+        validRowCount: 2,
+        recordCount: 2,
+        mergedRecordCount: 2,
+        createdCount: 0,
+        updatedCount: 2,
+        conflictCount: 2,
+        policiesResolved: true,
+        conflictedRecords: [conflict(0), conflict(1)]
+      }
+    });
+    renderPage();
+    expect(await screen.findByText("Datos e importación")).toBeInTheDocument();
+    await openImportPicker();
+
+    expect(await screen.findByText("2 de 2 resueltos")).toBeInTheDocument();
+    for (const radio of policyRadios("Combinar")) {
+      expect(radio).toBeChecked();
+    }
+    expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirmar importación/ }));
+
+    expect(await screen.findByText(/Conflictos: 2 se combinarán\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Conflictos:.*se (sobrescribir|omitir)/)).not.toBeInTheDocument();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
+    await waitFor(() => expect(window.hospitalDirectory.importCsvDataset).toHaveBeenCalledWith("csv-default-merge", [
+      { recordIndex: 0, policy: "merge-fields" },
+      { recordIndex: 1, policy: "merge-fields" }
+    ]));
   });
 
   it("keeps only the latest policy when a 5000-conflict batch is replaced", async () => {

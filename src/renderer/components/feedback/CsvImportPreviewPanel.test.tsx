@@ -218,7 +218,7 @@ describe("CsvImportPreviewPanel", () => {
     expect(screen.queryByText(/ya están actualizados/, { exact: false })).not.toBeInTheDocument();
   });
 
-  it("shows incoming and replaced imported-beeper counts", () => {
+  it("says stored buscas are updated, new ones added and absent ones kept", () => {
     renderPanel({
       ...basePreview,
       fileName: "buscas.ods",
@@ -227,8 +227,8 @@ describe("CsvImportPreviewPanel", () => {
       currentBeeperRecordCount: 3
     });
 
-    expect(statusWithText("Se reemplazarán")).toHaveTextContent(
-      "Se reemplazarán los 3 buscas actuales por 2 buscas del archivo. Los buscas importados anteriormente que no estén en el archivo se eliminarán."
+    expect(statusWithText("Se actualizarán")).toHaveTextContent(
+      "Se actualizarán los buscas guardados que estén en el archivo y se añadirán los nuevos (2 buscas en el archivo). Los buscas importados anteriormente que no estén en el archivo se conservarán."
     );
   });
 
@@ -241,8 +241,8 @@ describe("CsvImportPreviewPanel", () => {
       currentBeeperRecordCount: 623
     });
 
-    expect(statusWithText("Se reemplazarán")).toHaveTextContent(
-      "Se reemplazarán los 623 buscas actuales por 130 buscas del archivo. El archivo tenía 231 números de busca; 101 estaban repetidos y se guardarán una sola vez. Los buscas importados anteriormente que no estén en el archivo se eliminarán."
+    expect(statusWithText("Se actualizarán")).toHaveTextContent(
+      "Se actualizarán los buscas guardados que estén en el archivo y se añadirán los nuevos (130 buscas en el archivo). El archivo tenía 231 números de busca; 101 estaban repetidos y se guardarán una sola vez. Los buscas importados anteriormente que no estén en el archivo se conservarán."
     );
   });
 
@@ -1597,6 +1597,14 @@ describe("CsvImportPreviewPanel", () => {
       expect(screen.getByRole("combobox", { name: /Política para seleccionados/ })).toBeInTheDocument();
     });
 
+    it("the bulk selector starts on Combinar", () => {
+      renderPanel(twoConflictPreview);
+
+      fireEvent.click(screen.getByRole("checkbox", { name: /Seleccionar todos/ }));
+
+      expect(screen.getByRole("combobox", { name: /Política para seleccionados/ })).toHaveValue("merge-fields");
+    });
+
     it("apply-to-selected calls onPoliciesChange once with the selected conflicts", () => {
       const { onPoliciesChange } = renderPanel(twoConflictPreview);
 
@@ -2472,6 +2480,20 @@ describe("CsvImportPreviewPanel", () => {
       // Dialog closes and the panel-level onClose is invoked exactly once — the parent
       // (ImportExportPage) owns unmounting the panel and restoring focus to its own
       // trigger button once this fires.
+      expect(screen.queryByRole("dialog", { name: "Cerrar vista previa" })).not.toBeInTheDocument();
+      expect(onClose).toHaveBeenCalledOnce();
+    });
+
+    it("closes without showing the ConfirmDialog while every conflict still has the default policy", () => {
+      const { onClose } = renderPanel({
+        ...oneConflictPreview,
+        policiesResolved: true,
+        conflictedRecords: [{ ...oneConflictPreview.conflictedRecords[0]!, selectedPolicy: "merge-fields" as const }]
+      });
+
+      expect(screen.getByRole("radio", { name: "Combinar" })).toBeChecked();
+      fireEvent.click(screen.getByRole("button", { name: /Cerrar vista previa/ }));
+
       expect(screen.queryByRole("dialog", { name: "Cerrar vista previa" })).not.toBeInTheDocument();
       expect(onClose).toHaveBeenCalledOnce();
     });

@@ -53,6 +53,9 @@ const POLICY_LABELS: Record<MergePolicy, string> = {
   "merge-fields": "Combinar"
 };
 
+/** What the backend applies to a conflict nobody decided; the preview sends it as each conflict's selectedPolicy. */
+const DEFAULT_POLICY: MergePolicy = "merge-fields";
+
 /** Plain-language consequence descriptions shown below each policy label. */
 const POLICY_DESCRIPTIONS: Record<MergePolicy, string> = {
   skip: "La fila del CSV no se importa; el contacto existente no cambia.",
@@ -272,7 +275,7 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
   // selection in one click.
   // ---------------------------------------------------------------------------
   const [selectedIndices, setSelectedIndices] = useState<ReadonlySet<number>>(new Set());
-  const [bulkPolicy, setBulkPolicy] = useState<MergePolicy>("skip");
+  const [bulkPolicy, setBulkPolicy] = useState<MergePolicy>(DEFAULT_POLICY);
 
   // ---------------------------------------------------------------------------
   // Conflict record pagination.
@@ -283,7 +286,7 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
   useEffect(() => {
     setConflictsPage(0);
     setSelectedIndices(new Set());
-    setBulkPolicy("skip");
+    setBulkPolicy(DEFAULT_POLICY);
   }, [preview.importToken]);
 
   // ---------------------------------------------------------------------------
@@ -322,13 +325,12 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
 
-  // Finding B (PR111): warn before closing whenever there is
-  // unsaved conflict-resolution work — including the fully-resolved-but-not-yet-
-  // confirmed state, since selectedPolicy choices only take effect once the
-  // operator clicks "Confirmar importación" (onConfirm). Closing before that,
-  // even with every conflict resolved, would silently discard all the work.
+  // Finding B (PR111): warn before closing whenever the operator has changed a
+  // conflict away from the default, since selectedPolicy choices only take
+  // effect once "Confirmar importación" (onConfirm) is clicked. Closing before
+  // that would silently discard those choices; the untouched defaults are not work.
   const handleClose = () => {
-    if (resolvedCount > 0) {
+    if (conflictedRecords.some((conflict) => conflict.selectedPolicy !== undefined && conflict.selectedPolicy !== DEFAULT_POLICY)) {
       setShowDiscardConfirm(true);
       return;
     }
