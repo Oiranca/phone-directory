@@ -7,7 +7,7 @@
 - Importing an agenda spreadsheet now updates without deleting: matching contacts are combined (gaps filled, stored values kept), new ones are added, and buscas are updated or added while absent ones are kept.
 - Conflicts default to Combinar, and each conflict card names the fields that differ.
 - A contact's stored buscas are kept and the file's missing ones are added.
-- The department names written by the importer keep accents and upper-case acronyms.
+- The department names written for newly imported records keep accents and upper-case acronyms; spellings already stored are kept by Combinar.
 
 ### Fixed
 
@@ -16,6 +16,7 @@
 - The service modal keeps a fixed size while searching, scrolls on short windows and returns to the top on a new search.
 - The 22 service filters of the Agenda list only contacts of the matching sheet; contacts without a department match by exact service name.
 - Errors shown to the user are in Spanish.
+- Importing a file that changes nothing no longer creates a backup or rewrites the data, so repeated imports cannot push out the backup taken before the last real change.
 - Update parse5 so the dependency audit gate reports no high advisories.
 
 ## [0.18.0] - 2026-12-19

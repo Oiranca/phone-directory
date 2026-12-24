@@ -426,4 +426,23 @@ mod tests {
             assert_eq!(department_of(tab), department, "{tab}");
         }
     }
+
+    // The named service sheets keep the spelling of SERVICE_SHEETS, not the title case.
+    #[test]
+    fn the_named_service_tabs_keep_their_own_department_spelling() {
+        for (tab, department) in [
+            ("Admisión_Central", "Admisión Central"),
+            ("Hospitales_de_día", "Hospitales de día"),
+            ("Rayos", "Rayos"),
+            ("UMI", "UMI"),
+            ("Urgencias", "Urgencias"),
+            ("Secretarías", "Secretarías"),
+        ] {
+            let sheet = SheetData { name: tab.to_owned(), slug: normalize_ascii(tab), rows: Vec::new(), shifted_start: false };
+            let canonical = canonical_service_slug(&sheet).unwrap_or_else(|| panic!("{tab} is a named service sheet"));
+            let (_, _, named) = SERVICE_SHEETS.iter().find(|(slug, _, _)| *slug == canonical).unwrap();
+
+            assert_eq!(*named, department, "{tab}");
+        }
+    }
 }

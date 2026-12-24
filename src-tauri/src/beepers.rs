@@ -221,11 +221,11 @@ fn merge_sheet_record(stored: &Map<String, Value>, incoming: &Map<String, Value>
 }
 
 /// Updates the imported pagers from a workbook's pager sheets, adds the new
-/// ones and returns how many the file holds. A pager already stored keeps its id
+/// ones and returns how many the file holds and whether the store was written. A pager already stored keeps its id
 /// and its values, and one the file does not mention is kept as it is, with its
 /// team memberships, after the file's pagers. The previous file is backed up
 /// under `backup_prefix` first.
-pub(crate) fn import_sheet_records(paths: &ManagedPaths, incoming: &[Value], backup_prefix: &str) -> Result<usize, String> {
+pub(crate) fn import_sheet_records(paths: &ManagedPaths, incoming: &[Value], backup_prefix: &str) -> Result<(usize, bool), String> {
     let mut dataset = read_dataset(paths)?;
     let stored = array(&dataset, "importedRecords")?.clone();
     let mut known: Vec<Value> = array(&dataset, "records")?.iter().chain(&stored).cloned().collect();
@@ -265,9 +265,13 @@ pub(crate) fn import_sheet_records(paths: &ManagedPaths, incoming: &[Value], bac
     dataset["importedRecords"] = Value::Array(imported);
     array_mut(&mut dataset, "teamMemberships")?.retain(|membership| membership["beeperId"].as_str().is_some_and(|id| available.contains(id)));
     let dataset = validated_dataset(&dataset)?;
+    // A file that adds and changes no pager leaves the store, and its backups, as they are.
+    if serde_json::to_vec_pretty(&dataset).map_err(|_| "cannot serialize beepers JSON".to_owned())? == previous {
+        return Ok((count, false));
+    }
     crate::backups::create_prefixed_backup(paths, backup_prefix, &previous).map_err(|error| error.to_string())?;
     write_dataset(paths, &dataset)?;
-    Ok(count)
+    Ok((count, true))
 }
 
 pub fn read_dataset(paths: &ManagedPaths) -> Result<Value, String> {

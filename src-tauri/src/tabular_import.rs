@@ -216,20 +216,22 @@ pub fn confirm_import(
 
 /// Stores the pagers of a workbook's pager sheets. The contacts are already
 /// written at this point, so a failure is reported on the result, not raised.
-fn persist_beepers(paths: &ManagedPaths, parsed: &ParsedRows) -> Value {
+/// The second value says whether the pager store was written or failed to be:
+/// an import that changed nothing in either store is a no-op.
+fn persist_beepers(paths: &ManagedPaths, parsed: &ParsedRows) -> (Value, bool) {
     let parsed_cell_count = count_at(&parsed.preview, "parsedBeepersCellCount");
     if parsed_cell_count == 0 {
-        return json!({ "status": "not-applicable", "parsedCellCount": 0 });
+        return (json!({ "status": "not-applicable", "parsedCellCount": 0 }), false);
     }
     // Past the cap nothing is stored, exactly as when storing fails.
-    let imported_record_count = if parsed_cell_count > MAX_IMPORTED_BEEPER_CELLS {
+    let imported = if parsed_cell_count > MAX_IMPORTED_BEEPER_CELLS {
         None
     } else {
         beepers::import_sheet_records(paths, &parsed.beepers, json_import::BEEPERS_BACKUP_PREFIX).ok()
     };
-    match imported_record_count {
-        Some(imported_record_count) => json!({ "status": "success", "parsedCellCount": parsed_cell_count, "importedRecordCount": imported_record_count }),
-        None => json!({ "status": "partial-failure", "parsedCellCount": parsed_cell_count, "message": BEEPERS_NOT_SAVED }),
+    match imported {
+        Some((imported_record_count, written)) => (json!({ "status": "success", "parsedCellCount": parsed_cell_count, "importedRecordCount": imported_record_count }), written),
+        None => (json!({ "status": "partial-failure", "parsedCellCount": parsed_cell_count, "message": BEEPERS_NOT_SAVED }), true),
     }
 }
 
@@ -261,22 +263,32 @@ fn record_import(paths: &ManagedPaths, plan: &ImportPlan, file_name: &str, beepe
 }
 
 /// Plans the merge first, so an import that cannot be planned writes nothing,
-/// then backs up the current contacts before replacing them.
+/// then backs up the current contacts before replacing them. An import that
+/// adds and updates nothing, and changes no pager, writes nothing at all: no
+/// backup (so repeated imports cannot push the last real backup out of the
+/// retained ones), no rewrite of the data, no audit entry, no import watermark.
 fn apply_import(paths: &ManagedPaths, parsed: &ParsedRows, file_name: &str, selections: &[PolicySelection], audit_log: &Mutex<AuditLog>) -> Result<Value, ConfirmError> {
     require_importable(parsed)?;
     let plan = plan_import(paths, parsed, selections)?;
-    backups::create_backup(paths).map_err(|error| error.to_string())?;
-    crate::write_configured_contacts(paths, &plan.merged.contacts)?;
+    let contacts_change = plan.merged.created_count + plan.merged.updated_count > 0;
+    if contacts_change {
+        backups::create_backup(paths).map_err(|error| error.to_string())?;
+        crate::write_configured_contacts(paths, &plan.merged.contacts)?;
+    }
     // The contacts are replaced from here on. Like the Electron import, a
     // failure past this point does not undo them; it tells the user they changed.
-    let applied_but_unrecorded = |_: String| ConfirmError { message: IMPORT_APPLIED_NOT_RECORDED.to_owned(), data_changed: true };
+    let applied_but_unrecorded = |_: String| ConfirmError { message: IMPORT_APPLIED_NOT_RECORDED.to_owned(), data_changed: contacts_change };
     let stored = contacts_settings::read_configured_contacts(paths).map_err(|error| error.to_string()).map_err(applied_but_unrecorded)?;
     // Like the directory update, a failed record is reported on the result so the
     // renderer reloads the replaced data and warns, instead of failing the import.
-    let beeper_status = persist_beepers(paths, parsed);
-    let (settings, record_failed) = match record_import(paths, &plan, file_name, &beeper_status, audit_log) {
-        Ok(settings) => (settings, false),
-        Err(_) => (plan.settings.clone(), true),
+    let (beeper_status, beepers_change) = persist_beepers(paths, parsed);
+    let (settings, record_failed) = if !contacts_change && !beepers_change {
+        (plan.settings.clone(), false)
+    } else {
+        match record_import(paths, &plan, file_name, &beeper_status, audit_log) {
+            Ok(settings) => (settings, false),
+            Err(_) => (plan.settings.clone(), true),
+        }
     };
 
     let mut result = crate::import_result_value(stored, &settings).map_err(applied_but_unrecorded)?;
@@ -648,7 +660,7 @@ mod tests {
         let contents = fs::read(workspace.workbook(AGENDA_WORKBOOK, "agenda.ods")).unwrap();
         let mut parsed = spreadsheet_import::parse_spreadsheet(&contents, "agenda.ods", "Marta").unwrap();
         parsed.preview["parsedBeepersCellCount"] = parsed_cell_count.into();
-        persist_beepers(&workspace.paths, &parsed)
+        persist_beepers(&workspace.paths, &parsed).0
     }
 
     #[test]
@@ -686,6 +698,7 @@ mod tests {
         assert_eq!(result["beeperImportStatus"]["status"], "success");
         assert_eq!(workspace.imported_beepers().len(), result["beeperImportStatus"]["importedRecordCount"].as_u64().unwrap() as usize);
         assert!(!workspace.imported_beepers().is_empty());
+        assert_eq!((workspace.beeper_backups(), workspace.audit_entries().len()), (1, 1));
     }
 
     #[test]
@@ -779,6 +792,71 @@ mod tests {
                 "conflictPolicyCounts": { "new": { "overwrite": 1 } }, "beeperImportStatus": { "new": "not-applicable" }, "beeperParsedCellCount": { "new": 0 }
             }
         }));
+    }
+
+    fn settings_bytes(workspace: &Workspace) -> Vec<u8> {
+        fs::read(&workspace.paths.settings_file_path).unwrap()
+    }
+
+    #[test]
+    fn importing_a_file_that_changes_nothing_writes_no_backup_no_data_and_no_record() {
+        let workspace = workspace();
+        let (_, preview) = workspace.previewed(&[IDENTICAL_ROW]);
+        let contacts = workspace.contacts_bytes();
+        let settings = settings_bytes(&workspace);
+
+        let result = workspace.confirm(&token(&preview), &json!([])).unwrap();
+
+        assert_eq!((&result["createdCount"], &result["updatedCount"], &result["recordCount"]), (&json!(0), &json!(0), &json!(1)));
+        assert_eq!(workspace.contacts_bytes(), contacts);
+        assert_eq!(settings_bytes(&workspace), settings);
+        assert!(workspace.backups().is_empty());
+        assert!(workspace.audit_entries().is_empty());
+        assert!(result.get("recordFailed").is_none());
+    }
+
+    #[test]
+    fn a_conflict_resolved_to_no_change_is_a_no_op_too() {
+        let workspace = workspace();
+        let (_, preview) = workspace.previewed(&[CONFLICTING_ROW]);
+        let contacts = workspace.contacts_bytes();
+
+        let result = workspace.confirm(&token(&preview), &json!([{ "recordIndex": 0, "policy": "skip" }])).unwrap();
+
+        assert_eq!((&result["createdCount"], &result["updatedCount"], &result["conflictCount"]), (&json!(0), &json!(0), &json!(1)));
+        workspace.assert_untouched(&contacts);
+    }
+
+    #[test]
+    fn repeated_no_op_imports_cannot_push_out_the_backup_of_the_last_real_change() {
+        let workspace = workspace();
+        let before = workspace.contacts_bytes();
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+        workspace.confirm(&token(&preview), &json!([])).unwrap();
+        assert_eq!(workspace.backups(), vec![before]);
+
+        for _ in 0..6 {
+            let (_, again) = workspace.previewed(&[NEW_ROW]);
+            workspace.confirm(&token(&again), &json!([])).unwrap();
+        }
+
+        assert_eq!(workspace.backups().len(), 1);
+    }
+
+    #[test]
+    fn importing_the_same_pagers_again_writes_no_pager_backup_and_no_record() {
+        let workspace = workspace();
+        workspace.import_workbook(PAGERS_WORKBOOK, "buscas.xlsx");
+        let pagers = fs::read(&workspace.paths.beepers_file_path).unwrap();
+        let entries = workspace.audit_entries().len();
+        assert_eq!((workspace.beeper_backups(), entries), (1, 1));
+
+        let result = workspace.import_workbook(PAGERS_WORKBOOK, "buscas.xlsx");
+
+        assert_eq!(result["beeperImportStatus"]["status"], "success");
+        assert_eq!(fs::read(&workspace.paths.beepers_file_path).unwrap(), pagers);
+        assert_eq!(workspace.beeper_backups(), 1);
+        assert_eq!(workspace.audit_entries().len(), entries);
     }
 
     #[test]
