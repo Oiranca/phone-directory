@@ -15,6 +15,7 @@ import {
 import { StatePanel } from "../components/feedback/StatePanel";
 import { useAppStore } from "../store/useAppStore";
 import { useRovingTabIndex } from "../hooks/useRovingTabIndex";
+import { NameMergeSection } from "../components/deduplicate/NameMergeSection";
 
 interface PairState {
   pair: DuplicatePair;
@@ -135,7 +136,7 @@ export function writeDismissedPairId(storageKey: string, id: string): void {
   }
 }
 
-export const DeduplicatePage = () => {
+const DuplicatePairs = () => {
   const { pushToast } = useToast();
   const applyMergeResult = useAppStore((s) => s.applyMergeResult);
   // The full ContactRecord list is already loaded into the store at
@@ -682,5 +683,16 @@ export const DeduplicatePage = () => {
         )}
       </ConfirmDialog>
     </section>
+  );
+};
+
+export const DeduplicatePage = () => {
+  // Merging by name changes the stored cards, so the pair list is rebuilt from scratch.
+  const [pairsVersion, setPairsVersion] = useState(0);
+  return (
+    <div className="flex flex-col gap-5">
+      <NameMergeSection onMerged={() => setPairsVersion((version) => version + 1)} />
+      <DuplicatePairs key={pairsVersion} />
+    </div>
   );
 };

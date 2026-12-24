@@ -79,6 +79,13 @@ describe("DeduplicatePage", () => {
     expect(screen.getByText("Nombre idéntico")).toBeInTheDocument();
   });
 
+  it("offers the merge by name and service above the pairs", async () => {
+    renderPage();
+
+    expect(await screen.findByRole("button", { name: "Unir por nombre y servicio" })).toBeInTheDocument();
+    expect(await screen.findAllByText("Admisión General")).toHaveLength(2);
+  });
+
   it("renders department and phone number for each record", async () => {
     renderPage();
 

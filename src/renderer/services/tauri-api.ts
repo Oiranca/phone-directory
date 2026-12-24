@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { HospitalDirectoryApi } from "../../shared/ipc/api.js";
 import type { AutoBackupFailureEvent } from "../../shared/types/contact.js";
+import { nameMergePreviewSchema } from "../../shared/schemas/name-merge.schema.js";
 import { rejectionText } from "../utils/toastMessage.js";
 
 type InvokeMethod = Exclude<keyof HospitalDirectoryApi, "onAutoBackupFailure">;
@@ -48,7 +49,9 @@ export const TAURI_COMMANDS = {
   deleteBeeperTeam: "delete_beeper_team",
   setBeeperTeamMembers: "set_beeper_team_members",
   detectDuplicates: "detect_duplicates",
-  mergeContacts: "merge_contacts"
+  mergeContacts: "merge_contacts",
+  previewNameMerge: "preview_name_merge",
+  confirmNameMerge: "confirm_name_merge"
 } as const satisfies Record<InvokeMethod, string>;
 
 const AUTO_BACKUP_FAILURE_EVENT = "auto_backup_failure";
@@ -109,6 +112,8 @@ export const createTauriHospitalDirectoryApi = (
   setBeeperTeamMembers: (teamId, beeperIds) => command(transport, "setBeeperTeamMembers", { teamId, beeperIds }),
   detectDuplicates: () => command(transport, "detectDuplicates"),
   mergeContacts: (request) => command(transport, "mergeContacts", { request }),
+  previewNameMerge: async () => nameMergePreviewSchema.parse(await command(transport, "previewNameMerge")),
+  confirmNameMerge: (fingerprint) => command(transport, "confirmNameMerge", { fingerprint }),
   onAutoBackupFailure: (listener) => subscribeToAutoBackupFailure(transport, listener)
 });
 

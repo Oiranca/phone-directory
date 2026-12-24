@@ -33,6 +33,7 @@ import type {
 } from "../types/contact.js";
 import type { BeeperRecord, BeeperTeam, BeeperTeamMembership, EditableBeeperRecord, EditableBeeperTeam, EditableImportedBeeperRecord, ImportedBeeperRecord } from "../schemas/beeper.schema.js";
 import type { MergeContactsOverrides } from "../schemas/merge-contacts.schema.js";
+import type { NameMergePreview, NameMergeResult } from "../schemas/name-merge.schema.js";
 import type { DuplicateDetectionResult } from "../types/duplicate.js";
 
 export interface HospitalDirectoryApi {
@@ -103,6 +104,8 @@ export interface HospitalDirectoryApi {
     discardId: string;
     overrides?: MergeContactsOverrides;
   }) => Promise<ContactRecord>;
+  previewNameMerge: () => Promise<NameMergePreview>;
+  confirmNameMerge: (fingerprint: string) => Promise<NameMergeResult>;
 
   // Push events from main → renderer
   onAutoBackupFailure: (listener: (event: AutoBackupFailureEvent) => void) => () => void;

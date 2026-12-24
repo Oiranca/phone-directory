@@ -64,6 +64,8 @@ describe("router — lazy route smoke test", () => {
         createBackup: vi.fn(),
         detectDuplicates: vi.fn().mockResolvedValue({ pairs: [] }),
         mergeContacts: vi.fn(),
+        previewNameMerge: vi.fn(),
+        confirmNameMerge: vi.fn(),
         listBeepers: vi.fn().mockResolvedValue([]),
         listImportedBeepers: vi.fn().mockResolvedValue([]),
         listBeeperTeams: vi.fn().mockResolvedValue([]),

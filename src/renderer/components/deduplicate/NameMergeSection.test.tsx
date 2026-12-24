@@ -1,0 +1,166 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ToastProvider } from "../feedback/ToastRegion";
+import { NameMergeSection } from "./NameMergeSection";
+import { useAppStore } from "../../store/useAppStore";
+import { defaultContacts } from "../../../shared/fixtures/defaultContacts";
+import type { NameMergePreview } from "../../../shared/schemas/name-merge.schema";
+
+const preview: NameMergePreview = {
+  groupCount: 2,
+  removedCount: 3,
+  addedPhoneCount: 4,
+  differingGroupCount: 1,
+  differingGroups: [{ displayName: "Admisión", cardCount: 2, fields: ["role", "locationText"] }],
+  fingerprint: "abc"
+};
+
+const plainPreview: NameMergePreview = { ...preview, differingGroupCount: 0, differingGroups: [] };
+
+const previewNameMerge = vi.fn();
+const confirmNameMerge = vi.fn();
+const onMerged = vi.fn();
+
+const renderSection = () =>
+  render(
+    <ToastProvider>
+      <NameMergeSection onMerged={onMerged} />
+    </ToastProvider>
+  );
+
+const openDialog = async () => {
+  fireEvent.click(screen.getByRole("button", { name: "Unir por nombre y servicio" }));
+  return screen.findByRole("dialog");
+};
+
+describe("NameMergeSection", () => {
+  beforeEach(() => {
+    Object.defineProperty(window, "hospitalDirectory", { configurable: true, value: { previewNameMerge, confirmNameMerge } });
+    HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close = function close() { this.removeAttribute("open"); };
+    previewNameMerge.mockResolvedValue(preview);
+    confirmNameMerge.mockResolvedValue({ groupCount: 2, removedCount: 3, addedPhoneCount: 4, differingGroupCount: 1, contacts: defaultContacts });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("shows nothing but the heading, the sentence and the button until asked", () => {
+    renderSection();
+
+    expect(screen.getByRole("heading", { name: "Unir tarjetas con el mismo nombre y servicio" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(previewNameMerge).not.toHaveBeenCalled();
+  });
+
+  it("lists the counts and the backup in the confirmation", async () => {
+    renderSection();
+
+    const dialog = await openDialog();
+
+    expect(within(dialog).getByText(/2 grupos: 3 tarjetas desaparecen y 4 teléfonos se añaden\. Antes de unir se hace una copia de seguridad\./)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Unir" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeInTheDocument();
+  });
+
+  it("warns about lost values and names the differing fields in Spanish", async () => {
+    renderSection();
+
+    const dialog = await openDialog();
+
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("1 grupo tiene datos distintos en las tarjetas que desaparecen");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("los demás se pierden");
+    const item = within(dialog).getByRole("listitem");
+    expect(item).toHaveTextContent("Admisión (2 tarjetas): distinto en cargo, ubicación");
+  });
+
+  it("shows no warning or list when no group loses values", async () => {
+    previewNameMerge.mockResolvedValue(plainPreview);
+    renderSection();
+
+    const dialog = await openDialog();
+
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  it("says there is nothing to merge and opens no dialog", async () => {
+    previewNameMerge.mockResolvedValue({ ...plainPreview, groupCount: 0, removedCount: 0, addedPhoneCount: 0 });
+    renderSection();
+
+    fireEvent.click(screen.getByRole("button", { name: "Unir por nombre y servicio" }));
+
+    expect(await screen.findByText("No hay tarjetas que unir.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("sends the previewed fingerprint, stores the contacts, reports the counts and refreshes", async () => {
+    renderSection();
+
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Unir" }));
+
+    expect(await screen.findByText("Se unieron 2 grupos: 3 tarjetas menos y 4 teléfonos añadidos.")).toBeInTheDocument();
+    expect(confirmNameMerge).toHaveBeenCalledWith("abc");
+    expect(useAppStore.getState().contacts).toEqual(defaultContacts);
+    expect(onMerged).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("disables both buttons and says so while the merge runs", async () => {
+    confirmNameMerge.mockReturnValue(new Promise(() => undefined));
+    renderSection();
+
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Unir" }));
+
+    expect(await within(dialog).findByText("Uniendo tarjetas…")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Unir" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeDisabled();
+  });
+
+  it("shows the reason of a stale preview, closes the dialog and refreshes nothing", async () => {
+    confirmNameMerge.mockRejectedValue("Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.");
+    renderSection();
+
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Unir" }));
+
+    expect(await screen.findByText("Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.")).toBeInTheDocument();
+    expect(onMerged).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("shows a Spanish message when the preview fails", async () => {
+    previewNameMerge.mockRejectedValue(new Error(""));
+    renderSection();
+
+    fireEvent.click(screen.getByRole("button", { name: "Unir por nombre y servicio" }));
+
+    expect(await screen.findByText("No se pudo preparar la unión. Inténtalo de nuevo.")).toBeInTheDocument();
+  });
+
+  it("puts focus on Cancelar and cancels with Escape without merging", async () => {
+    renderSection();
+
+    const dialog = await openDialog();
+    expect(within(dialog).getByRole("button", { name: "Cancelar" })).toHaveFocus();
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(confirmNameMerge).not.toHaveBeenCalled();
+  });
+
+  it("returns focus to the button after cancelling", async () => {
+    renderSection();
+    const trigger = screen.getByRole("button", { name: "Unir por nombre y servicio" });
+    trigger.focus();
+
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+});

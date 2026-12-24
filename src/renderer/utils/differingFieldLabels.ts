@@ -1,0 +1,20 @@
+/** Spanish names of the fields the backend reports in `differingFields`. */
+export const DIFFERING_FIELD_LABELS: Record<string, string> = {
+  displayName: "nombre",
+  notes: "notas",
+  department: "departamento",
+  service: "servicio",
+  area: "área",
+  specialty: "especialidad",
+  role: "cargo",
+  schedule: "horario",
+  center: "centro",
+  building: "edificio",
+  floor: "planta",
+  room: "habitación",
+  locationText: "ubicación",
+  sector: "sector",
+  section: "sección",
+  customFields: "campo personalizado",
+  phoneKind: "tipo de teléfono",
+};

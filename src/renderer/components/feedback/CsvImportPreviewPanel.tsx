@@ -5,6 +5,7 @@ import { RECORD_TYPE_LABELS } from "../../../shared/constants/catalogs";
 import type { RecordType } from "../../../shared/constants/catalogs";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { getVisiblePhoneLabel } from "../../utils/phoneLabel";
+import { DIFFERING_FIELD_LABELS } from "../../utils/differingFieldLabels";
 import { describeBeeperImport } from "../../utils/beeperImportSummary";
 import type {
   CsvImportPreviewWithConflicts,
@@ -51,27 +52,6 @@ const POLICY_LABELS: Record<MergePolicy, string> = {
   skip: "Omitir",
   overwrite: "Sobrescribir",
   "merge-fields": "Combinar"
-};
-
-/** Spanish names of the fields the backend reports in `differingFields`. */
-const DIFFERING_FIELD_LABELS: Record<string, string> = {
-  displayName: "nombre",
-  notes: "notas",
-  department: "departamento",
-  service: "servicio",
-  area: "área",
-  specialty: "especialidad",
-  role: "cargo",
-  schedule: "horario",
-  center: "centro",
-  building: "edificio",
-  floor: "planta",
-  room: "habitación",
-  locationText: "ubicación",
-  sector: "sector",
-  section: "sección",
-  customFields: "campo personalizado",
-  phoneKind: "tipo de teléfono",
 };
 
 /** The labels of the differing fields; a custom field is left to its own note when it is the only difference. */

@@ -54,6 +54,24 @@ describe("createTauriHospitalDirectoryApi", () => {
     expect(transport.invoke).toHaveBeenCalledWith(TAURI_COMMANDS.cancelCsvImportPreview, undefined);
   });
 
+  it("sends the preview's fingerprint when confirming a name merge", async () => {
+    const transport = createTransport();
+    transport.invoke.mockResolvedValueOnce({});
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    await api.confirmNameMerge("abc");
+
+    expect(transport.invoke).toHaveBeenCalledWith(TAURI_COMMANDS.confirmNameMerge, { fingerprint: "abc" });
+  });
+
+  it("rejects a name merge preview that does not have the agreed shape", async () => {
+    const transport = createTransport();
+    transport.invoke.mockResolvedValueOnce({ groupCount: 1 });
+    const api = createTauriHospitalDirectoryApi(transport);
+
+    await expect(api.previewNameMerge()).rejects.toThrow();
+  });
+
   it("keeps merge requests nested", async () => {
     const transport = createTransport();
     transport.invoke.mockResolvedValueOnce({});
