@@ -281,7 +281,7 @@ describe("DataManagementSection (Configuración data section)", () => {
 
     expect(await screen.findByText("Datos e importación")).toBeInTheDocument();
     expect(
-      screen.getByText("Importa agenda, buscas o configuración. Los datos reemplazados se respaldan antes.")
+      screen.getByText("Importa agenda, buscas o configuración. Los datos que se sobrescriban se respaldan antes.")
     ).toBeInTheDocument();
     // pickAndImportDataset's native dialog filter also accepts .json
     // (it doubles as the backup-restore entry point) — the visible format
@@ -808,7 +808,7 @@ describe("DataManagementSection (Configuración data section)", () => {
 
     it("clears the backup notice when another file is picked", async () => {
       window.hospitalDirectory.pickAndImportDataset = vi.fn()
-        .mockResolvedValueOnce({ kind: "csv-preview", preview: { ...defaultCsvPreview, conflictCount: 0, conflictedRecords: [], policiesResolved: true } })
+        .mockResolvedValueOnce({ kind: "csv-preview", preview: { ...defaultCsvPreview, conflictCount: 0, conflictedRecords: [] } })
         .mockResolvedValueOnce({ kind: "cancelled" });
       renderPage();
       await screen.findByText("Datos e importación");
@@ -948,7 +948,6 @@ describe("DataManagementSection (Configuración data section)", () => {
           }
         ],
         conflictCount: 1,
-        policiesResolved: false,
         conflictedRecords: [
           {
             recordIndex: 0,
@@ -975,7 +974,8 @@ describe("DataManagementSection (Configuración data section)", () => {
             matchingRecordIndex: 0,
             matchingRecordSource: "existing",
             conflictType: "external-id-match",
-            conflictReasonKey: "conflict_reason.external_id"
+            conflictReasonKey: "conflict_reason.external_id",
+            selectedPolicy: "merge-fields"
           }
         ]
       }
@@ -986,9 +986,9 @@ describe("DataManagementSection (Configuración data section)", () => {
     expect(await screen.findByText("Datos e importación")).toBeInTheDocument();
     await openImportPicker();
     expect(await screen.findByText("Conflictos (1)")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Combinar" })).toBeChecked();
 
-    fireEvent.click(screen.getByRole("radio", { name: "Combinar" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Sobrescribir" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /Confirmar importación/ }));
     fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
@@ -996,12 +996,14 @@ describe("DataManagementSection (Configuración data section)", () => {
     await waitFor(() => {
       expect(window.hospitalDirectory.importCsvDataset).toHaveBeenCalledWith(
         "csv-token-conflict",
-        [{ recordIndex: 0, policy: "merge-fields" }]
+        [{ recordIndex: 0, policy: "overwrite" }]
       );
     });
   });
 
   describe("conflict policy count recompute", () => {
+    // The conflicts start on Omitir, not on the default, so that choosing
+    // another policy is a change the recompute has to follow.
     const makeConflict = (recordIndex: number) => ({
       recordIndex,
       importedRecord: {
@@ -1025,7 +1027,8 @@ describe("DataManagementSection (Configuración data section)", () => {
       matchingRecordIndex: recordIndex,
       matchingRecordSource: "existing" as const,
       conflictType: "external-id-match" as const,
-      conflictReasonKey: "conflict_reason.external_id"
+      conflictReasonKey: "conflict_reason.external_id",
+      selectedPolicy: "skip" as const
     });
 
     const buildConflictResponse = (conflictCount: number, importToken = "csv-token-counts") => ({
@@ -1040,7 +1043,6 @@ describe("DataManagementSection (Configuración data section)", () => {
           updatedCount: conflictCount,
           unchangedCount: 0,
           conflictCount,
-          policiesResolved: false,
           conflictedRecords: Array.from({ length: conflictCount }, (_, index) => makeConflict(index))
         }
     });
@@ -1091,22 +1093,6 @@ describe("DataManagementSection (Configuración data section)", () => {
       expect(screen.getByText("0 registros sin cambios")).toBeInTheDocument();
     });
 
-    it("does not recompute while a conflict still has no policy", async () => {
-      mockConflictPreview(2);
-
-      renderPage();
-      expect(await screen.findByText("Datos e importación")).toBeInTheDocument();
-      await openImportPicker();
-
-      fireEvent.click((await screen.findAllByRole("radio", { name: "Combinar" }))[0]!);
-      await waitFor(() => {
-        expect(policyRadios("Combinar")[0]).toBeChecked();
-      });
-
-      expect(window.hospitalDirectory.resolveCsvImportCounts).not.toHaveBeenCalled();
-      expect(screen.getByText("Actualizaciones").parentElement).toHaveTextContent("2");
-    });
-
     it("ignores an older response and skips queued calls that were superseded", async () => {
       mockConflictPreview(1);
       const pending: Array<(value: ReturnType<typeof counts>) => void> = [];
@@ -1143,11 +1129,11 @@ describe("DataManagementSection (Configuración data section)", () => {
       await expectUpdated("0");
     });
 
-    it("drops in-flight and queued recomputes once the preview is closed", async () => {
+    it("holds closing while counts recompute and lets the preview close once the recompute fails", async () => {
       mockConflictPreview(1);
-      const pending: Array<{ resolve: (value: ReturnType<typeof counts>) => void; reject: (error: Error) => void }> = [];
+      const pending: Array<{ reject: (error: Error) => void }> = [];
       window.hospitalDirectory.resolveCsvImportCounts = vi.fn(
-        () => new Promise((resolve, reject) => { pending.push({ resolve, reject }); })
+        () => new Promise((_, reject) => { pending.push({ reject }); })
       );
 
       renderPage();
@@ -1156,17 +1142,13 @@ describe("DataManagementSection (Configuración data section)", () => {
 
       fireEvent.click(await screen.findByRole("radio", { name: "Combinar" }));
       await waitFor(() => expect(pending).toHaveLength(1));
-      fireEvent.click(screen.getByRole("radio", { name: "Sobrescribir" }));
-      fireEvent.click(screen.getByRole("button", { name: "Cerrar vista previa" }));
-      fireEvent.click(await screen.findByRole("button", { name: "Cerrar igualmente" }));
-      await waitFor(() => expect(screen.queryByText("Vista previa importación")).not.toBeInTheDocument());
+      expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeDisabled();
 
       await act(async () => {
         pending[0]!.reject(new Error("late failure"));
       });
 
-      expect(window.hospitalDirectory.resolveCsvImportCounts).toHaveBeenCalledTimes(1);
-      expect(screen.queryByText("late failure")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeEnabled();
     });
 
     it("ignores a recompute that settles after another file replaced the preview", async () => {
@@ -1241,26 +1223,22 @@ describe("DataManagementSection (Configuración data section)", () => {
       await waitFor(() => expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeEnabled());
     });
 
-    it("does not apply a pending policy change once the import is confirmed", async () => {
+    it("holds the confirmation and closing from the moment a policy change starts until its counts arrive", async () => {
       mockConflictPreview(300);
       window.hospitalDirectory.resolveCsvImportCounts = vi.fn().mockResolvedValue(counts(0, 1));
 
       renderPage();
       expect(await screen.findByText("Datos e importación")).toBeInTheDocument();
       await openImportPicker();
-      fireEvent.click(await screen.findByRole("button", { name: "Omitir a todos" }));
-      await waitFor(() => expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeEnabled());
-      expect(window.hospitalDirectory.resolveCsvImportCounts).toHaveBeenCalledTimes(1);
 
-      // Same tick: the change is mid-loop (it yields at 250 of 300) when the import starts.
+      await waitFor(() => expect(policyRadios("Combinar")[0]).toBeDefined());
+      // 300 conflicts yield mid-loop, so the change is not applied in the same tick.
       fireEvent.click(policyRadios("Combinar")[0]!);
-      fireEvent.click(screen.getByRole("button", { name: /Confirmar importación/ }));
-      fireEvent.click(screen.getAllByRole("button", { name: "Confirmar importación" }).at(-1)!);
-      await waitFor(() => expect(window.hospitalDirectory.importCsvDataset).toHaveBeenCalled());
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      });
 
+      expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeDisabled();
+      await waitFor(() => expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeEnabled());
+      expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeEnabled();
       expect(window.hospitalDirectory.resolveCsvImportCounts).toHaveBeenCalledTimes(1);
     });
 
@@ -1309,7 +1287,7 @@ describe("DataManagementSection (Configuración data section)", () => {
       expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeEnabled();
     });
 
-    it("applies the policy at once, disables import while counts recompute, and warns on close", async () => {
+    it("applies the policy at once, disables import and closing while counts recompute, and warns on close afterwards", async () => {
       mockConflictPreview(1);
       let resolveCounts: (value: ReturnType<typeof counts>) => void = () => {};
       window.hospitalDirectory.resolveCsvImportCounts = vi.fn(
@@ -1328,86 +1306,18 @@ describe("DataManagementSection (Configuración data section)", () => {
       await waitFor(() => expect(confirm).toHaveAccessibleDescription("Recalculando recuentos…"));
       expect(screen.getByText("Actualizaciones").parentElement?.parentElement).toHaveAttribute("aria-busy", "true");
 
-      fireEvent.click(screen.getByRole("button", { name: "Cerrar vista previa" }));
-      expect(await screen.findByText(/Tienes conflictos resueltos/)).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+      expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeDisabled();
 
       await act(async () => {
         resolveCounts(counts(0, 1));
       });
       await expectUpdated("0");
       expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Cerrar vista previa" }));
+      expect(await screen.findByText(/Has cambiado la decisión de algún conflicto/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
       expect(screen.queryByText("Recalculando recuentos…")).not.toBeInTheDocument();
     });
-  });
-
-  it("blocks stale resolved previews when a conflict is missing its selected policy", async () => {
-    window.hospitalDirectory.pickAndImportDataset = vi.fn().mockResolvedValue({
-      kind: "csv-preview",
-      preview: {
-        importToken: "csv-token-stale-conflict",
-        fileName: "stale-conflicts.csv",
-        totalRowCount: 1,
-        validRowCount: 1,
-        invalidRowCount: 0,
-        warningCount: 0,
-        recordCount: 1,
-        mergedRecordCount: defaultContacts.records.length,
-        createdCount: 0,
-        updatedCount: 1,
-        typeCounts: { service: 1 },
-        areaCounts: {},
-        rowIssues: [],
-        warnings: [],
-        previewRows: [
-          {
-            rowNumber: 2,
-            status: "accepted",
-            displayName: "Mostrador importado",
-            type: "service"
-          }
-        ],
-        conflictCount: 1,
-        policiesResolved: true,
-        conflictedRecords: [
-          {
-            recordIndex: 0,
-            importedRecord: {
-              id: "import-1",
-              type: "service",
-              displayName: "Mostrador importado",
-              status: "active",
-              phones: [],
-              emails: [],
-              socials: []
-            },
-            matchingRecord: {
-              id: "existing-1",
-              type: "service",
-              displayName: "Mostrador actual",
-              status: "active",
-              phones: [],
-              emails: [],
-              socials: []
-            },
-            matchingRecordIndex: 0,
-            matchingRecordSource: "existing",
-            conflictType: "external-id-match",
-            conflictReasonKey: "conflict_reason.external_id"
-          }
-        ]
-      }
-    });
-
-    renderPage();
-
-    expect(await screen.findByText("Datos e importación")).toBeInTheDocument();
-    await openImportPicker();
-    fireEvent.click(await screen.findByRole("button", { name: /Confirmar importación/ }));
-    fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
-
-    expect(await screen.findByText("Resuelve todos los conflictos antes de importar.")).toBeInTheDocument();
-    expect(window.hospitalDirectory.importCsvDataset).not.toHaveBeenCalled();
   });
 
   it("allows a partial import when the preview contains some invalid rows alongside valid rows", async () => {
@@ -1584,7 +1494,7 @@ describe("DataManagementSection (Configuración data section)", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Confirmar importación/ }));
 
     const dialog = await screen.findByRole("dialog", { name: "Confirmar importación de agenda" });
-    expect(dialog).toHaveTextContent("Se actualizarán los buscas guardados que estén en el archivo y se añadirán los nuevos (130 buscas en el archivo). El archivo tenía 231 números de busca; 101 estaban repetidos y se guardarán una sola vez. Los buscas importados anteriormente que no estén en el archivo se conservarán.");
+    expect(dialog).toHaveTextContent("Se completarán los datos que falten en los buscas guardados que estén en el archivo y se añadirán los nuevos; el archivo tiene 130 buscas. El archivo tenía 231 números de busca; 101 estaban repetidos y se guardarán una sola vez. Los buscas importados anteriormente que no estén en el archivo se conservarán.");
   });
 
   it("clears the previous CSV preview when a new selection is canceled", async () => {
@@ -1835,7 +1745,6 @@ describe("DataManagementSection (Configuración data section)", () => {
         socialHandleSkippedRowCount: 0,
         parsedBeepersCellCount: 0,
         conflictCount: 2,
-        policiesResolved: false,
         conflictedRecords: [
           {
             recordIndex: 0,
@@ -1869,11 +1778,11 @@ describe("DataManagementSection (Configuración data section)", () => {
     // "Todo listo" must NOT appear when there are conflicts to resolve
     expect(screen.queryByText(/Todo listo/)).not.toBeInTheDocument();
 
-    expect(screen.getByText(/Para cada uno elige qué hacer/)).toBeInTheDocument();
+    expect(screen.getByText(/Todas se combinarán por defecto/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Omitir a todos" }));
 
-    expect(await screen.findByText("2 de 2 resueltos")).toBeInTheDocument();
+    await waitFor(() => expect(policyRadios("Omitir")[0]).toBeChecked());
     for (const radio of policyRadios("Omitir")) {
       expect(radio).toBeChecked();
     }
@@ -1907,7 +1816,6 @@ describe("DataManagementSection (Configuración data section)", () => {
         createdCount: 0,
         updatedCount: 2,
         conflictCount: 2,
-        policiesResolved: true,
         conflictedRecords: [conflict(0), conflict(1)]
       }
     });
@@ -1915,7 +1823,7 @@ describe("DataManagementSection (Configuración data section)", () => {
     expect(await screen.findByText("Datos e importación")).toBeInTheDocument();
     await openImportPicker();
 
-    expect(await screen.findByText("2 de 2 resueltos")).toBeInTheDocument();
+    expect(await screen.findByText("Conflictos (2)")).toBeInTheDocument();
     for (const radio of policyRadios("Combinar")) {
       expect(radio).toBeChecked();
     }
@@ -1930,6 +1838,51 @@ describe("DataManagementSection (Configuración data section)", () => {
       { recordIndex: 0, policy: "merge-fields" },
       { recordIndex: 1, policy: "merge-fields" }
     ]));
+  });
+
+  it("lists the conflict decisions before the buscas text and warns about lost data only when something is overwritten", async () => {
+    const conflict = {
+      recordIndex: 0,
+      importedRecord: { id: "ci-0", displayName: "Contacto A", phones: [], emails: [], socials: [] },
+      matchingRecord: { id: "ce-0", displayName: "Existente A", phones: [], emails: [], socials: [] },
+      matchingRecordIndex: 0,
+      matchingRecordSource: "existing",
+      conflictType: "external-id-match",
+      conflictReasonKey: "conflict_reason.external_id",
+      selectedPolicy: "merge-fields"
+    };
+    window.hospitalDirectory.pickAndImportDataset = vi.fn().mockResolvedValue({
+      kind: "csv-preview",
+      preview: {
+        ...defaultCsvPreview,
+        importToken: "csv-dialog-order",
+        fileName: "agenda.ods",
+        conflictCount: 1,
+        conflictedRecords: [conflict],
+        parsedBeepersCellCount: 2,
+        incomingBeeperRecordCount: 2,
+        currentBeeperRecordCount: 3
+      }
+    });
+    renderPage();
+    expect(await screen.findByText("Datos e importación")).toBeInTheDocument();
+    await openImportPicker();
+
+    fireEvent.click(await screen.findByRole("button", { name: /Confirmar importación/ }));
+    const merging = await screen.findByRole("dialog", { name: "Confirmar importación de agenda" });
+    const text = merging.textContent ?? "";
+    expect(text.indexOf("Conflictos: 1 se combinará.")).toBeGreaterThan(-1);
+    expect(text.indexOf("Conflictos: 1 se combinará.")).toBeLessThan(text.indexOf("Se completarán los datos que falten"));
+    expect(text).not.toContain("Los datos actuales se perderán.");
+    expect(within(merging).getByRole("button", { name: "Confirmar importación" })).not.toHaveClass("state-destructive");
+    fireEvent.click(within(merging).getByRole("button", { name: "Cancelar" }));
+
+    fireEvent.click(await screen.findByRole("radio", { name: "Sobrescribir" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: /Confirmar importación/ }));
+    const overwriting = await screen.findByRole("dialog", { name: "Confirmar importación de agenda" });
+    expect(overwriting).toHaveTextContent("Conflictos: 1 se sobrescribirá. Los datos actuales se perderán.");
+    expect(within(overwriting).getByRole("button", { name: "Confirmar importación" })).toHaveClass("state-destructive");
   });
 
   it("keeps only the latest policy when a 5000-conflict batch is replaced", async () => {
@@ -1947,7 +1900,6 @@ describe("DataManagementSection (Configuración data section)", () => {
         warnings: [],
         previewRows: [],
         conflictCount: 5_000,
-        policiesResolved: false,
         conflictedRecords: Array.from({ length: 5_000 }, (_, recordIndex) => ({
           recordIndex,
           importedRecord: {
@@ -1980,7 +1932,7 @@ describe("DataManagementSection (Configuración data section)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Omitir a todos" }));
     fireEvent.click(screen.getByRole("button", { name: "Combinar a todos" }));
 
-    expect(await screen.findByText("5000 de 5000 resueltos")).toBeInTheDocument();
+    await waitFor(() => expect(policyRadios("Combinar")[0]).toBeChecked());
     for (const radio of policyRadios("Combinar")) {
       expect(radio).toBeChecked();
     }
@@ -2001,7 +1953,6 @@ describe("DataManagementSection (Configuración data section)", () => {
         warnings: [],
         previewRows: [],
         conflictCount: 5_000,
-        policiesResolved: false,
         conflictedRecords: Array.from({ length: 5_000 }, (_, recordIndex) => ({
           recordIndex,
           importedRecord: { id: `imported-${recordIndex}`, displayName: `Importado ${recordIndex}`, phones: [], emails: [], socials: [] },
@@ -2022,8 +1973,7 @@ describe("DataManagementSection (Configuración data section)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Omitir a todos" }));
     fireEvent.click(policyRadios("Combinar")[0]!);
 
-    expect(await screen.findByText("5000 de 5000 resueltos")).toBeInTheDocument();
-    expect(policyRadios("Combinar")[0]).toBeChecked();
+    await waitFor(() => expect(policyRadios("Combinar")[0]).toBeChecked());
     for (const radio of policyRadios("Omitir").slice(1)) {
       expect(radio).toBeChecked();
     }

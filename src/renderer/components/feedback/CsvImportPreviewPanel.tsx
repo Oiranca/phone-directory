@@ -61,7 +61,7 @@ const POLICY_DESCRIPTIONS: Record<MergePolicy, string> = {
   skip: "La fila del CSV no se importa; el contacto existente no cambia.",
   overwrite: "El contacto existente se reemplaza con los datos del CSV. Los datos actuales se perderán.",
   "merge-fields":
-    "Se fusionan ambos contactos. Los teléfonos, correos y etiquetas se combinan; las notas y otros campos del contacto existente se conservan."
+    "Rellena los campos vacíos del contacto existente con los datos del archivo; los valores ya guardados se conservan. Los teléfonos, correos, etiquetas y campos personalizados se añaden."
 };
 
 /** Maximum rows rendered in the DOM at one time for the preview row table. */
@@ -237,9 +237,7 @@ type Props = {
 export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConfirm, onPoliciesChange, onClose, isRecomputingCounts = false, countsError = null, onRetryCounts, headingRef }: Props) => {
   const conflictedRecords = preview.conflictedRecords ?? [];
   const conflictCount = preview.conflictCount ?? conflictedRecords.length;
-  const policiesResolved = preview.policiesResolved ?? conflictCount === 0;
   const hasRejectedRows = preview.invalidRowCount > 0;
-  const hasUnresolvedConflicts = conflictCount > 0 && !policiesResolved;
   // A beepers-only workbook has validRowCount === 0 but parsedBeepersCellCount > 0.
   // Treat it as confirmable. Only block when BOTH contact rows AND beepers content are absent.
   const hasImportableContent = preview.validRowCount > 0 || preview.parsedBeepersCellCount > 0;
@@ -247,7 +245,7 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
   // and imported partially alongside the valid rows. The only real blocker left
   // is having nothing importable at all (see hasImportableContent above).
   const isConfirmDisabled =
-    isMutating || hasUnresolvedConflicts || isRecomputingCounts || countsError !== null || !hasImportableContent;
+    isMutating || isRecomputingCounts || countsError !== null || !hasImportableContent;
   const [showRecomputingHint, setShowRecomputingHint] = useState(false);
   useEffect(() => {
     if (!isRecomputingCounts) {
@@ -257,14 +255,12 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
     const timer = setTimeout(() => setShowRecomputingHint(true), RECOMPUTING_HINT_DELAY_MS);
     return () => clearTimeout(timer);
   }, [isRecomputingCounts]);
-  const showCountsErrorHint = !hasUnresolvedConflicts && !isRecomputingCounts && countsError !== null;
-  const confirmHintId = hasUnresolvedConflicts
-    ? "csv-confirm-disabled-hint"
-    : isRecomputingCounts
-      ? showRecomputingHint ? "csv-confirm-recomputing-hint" : undefined
-      : showCountsErrorHint
-        ? "csv-confirm-counts-error-hint"
-        : undefined;
+  const showCountsErrorHint = !isRecomputingCounts && countsError !== null;
+  const confirmHintId = isRecomputingCounts
+    ? showRecomputingHint ? "csv-confirm-recomputing-hint" : undefined
+    : showCountsErrorHint
+      ? "csv-confirm-counts-error-hint"
+      : undefined;
   const countsGridRef = useRef<HTMLDivElement>(null);
   const unchangedCount = preview.unchangedCount ?? 0;
 
@@ -313,9 +309,6 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
   );
 
   const selectedCount = selectedIndices.size;
-  const resolvedCount = policiesResolved
-    ? conflictedRecords.length
-    : conflictedRecords.filter((conflict) => conflict.selectedPolicy !== undefined).length;
   const allSelected = conflictedRecords.length > 0 && selectedCount === conflictedRecords.length;
   const someSelected = selectedCount > 0 && !allSelected;
 
@@ -430,7 +423,7 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
             ref={closeButtonRef}
             type="button"
             onClick={handleClose}
-            disabled={isMutating}
+            disabled={isMutating || isRecomputingCounts}
             className="focus-ring rounded-full border border-emerald-300 px-4 py-2 text-center text-sm font-semibold text-emerald-900 disabled:opacity-60"
           >
             Cerrar vista previa
@@ -476,20 +469,13 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
 
       {hasImportableContent && conflictCount > 0 && (
         <div
-          role={hasUnresolvedConflicts ? "alert" : "status"}
-          className={[
-            "mt-5 rounded-2xl border px-4 py-3 text-sm",
-            hasUnresolvedConflicts
-              ? "border-amber-300 bg-amber-50 text-amber-950"
-              : "border-emerald-200 bg-white/70 text-emerald-950"
-          ].join(" ")}
+          role="status"
+          className="mt-5 rounded-2xl border border-emerald-200 bg-white/70 px-4 py-3 text-sm text-emerald-950"
         >
           <span className="font-semibold">
             Hay {conflictCount} {conflictCount === 1 ? "registro que ya existe en la agenda" : "registros que ya existen en la agenda"}.
           </span>{" "}
-          {hasUnresolvedConflicts
-            ? "Para cada uno elige qué hacer (omitir, sustituir o combinar) antes de continuar."
-            : "Todas las políticas de conflicto están seleccionadas."}
+          Todas se combinarán por defecto; cambia cualquiera antes de confirmar.
         </div>
       )}
 
@@ -724,17 +710,9 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
             </div>
           </div>
 
-          {/* Resolution progress counter (sibling span preserves exact text for tests) */}
-          <div className="flex items-baseline gap-3">
-            <p className="text-sm font-semibold text-emerald-950">
-              Conflictos ({conflictedRecords.length})
-            </p>
-            {conflictedRecords.length > 0 && (
-              <span aria-live="polite" aria-atomic="true" className="text-xs text-emerald-700">
-                {resolvedCount} de {conflictedRecords.length} resueltos
-              </span>
-            )}
-          </div>
+          <p className="text-sm font-semibold text-emerald-950">
+            Conflictos ({conflictedRecords.length})
+          </p>
           <div className="mt-3 space-y-4">
             {paginatedConflicts.map((conflict) => {
               const reasonLabel = CONFLICT_REASON_LABELS[conflict.conflictReasonKey] ?? "Coincidencia detectada";
@@ -1109,12 +1087,7 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
       <div className="sticky bottom-[72px] mt-6 rounded-2xl border border-emerald-200 bg-white/90 px-4 py-3 shadow-xs backdrop-blur-xs sm:bottom-0">
         <div className="flex flex-wrap items-center justify-end gap-3">
           <div className="flex flex-col items-end gap-1">
-            {hasUnresolvedConflicts && (
-              <p id="csv-confirm-disabled-hint" className="text-xs text-amber-800">
-                Resuelve todos los conflictos antes de confirmar.
-              </p>
-            )}
-            {!hasUnresolvedConflicts && isRecomputingCounts && showRecomputingHint && (
+            {isRecomputingCounts && showRecomputingHint && (
               <p id="csv-confirm-recomputing-hint" className="text-xs text-amber-800">
                 Recalculando recuentos…
               </p>
@@ -1144,7 +1117,7 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
       <ConfirmDialog
         isOpen={showDiscardConfirm}
         title="Cerrar vista previa"
-        message="Tienes conflictos resueltos. Si cierras ahora sin importar, perderás ese trabajo. ¿Quieres cerrar igualmente?"
+        message="Has cambiado la decisión de algún conflicto. Si cierras ahora sin importar, se perderá ese cambio. ¿Quieres cerrar igualmente?"
         confirmLabel="Cerrar igualmente"
         cancelLabel="Cancelar"
         onConfirm={handleConfirmDiscard}

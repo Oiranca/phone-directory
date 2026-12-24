@@ -104,7 +104,6 @@ fn preview_value(paths: &ManagedPaths, parsed: &ParsedRows, token: &str) -> Resu
     preview["unchangedCount"] = plan.merged.unchanged_count.into();
     preview["conflictCount"] = plan.conflicts.len().into();
     preview["conflictedRecords"] = Value::Array(plan.conflicts);
-    preview["policiesResolved"] = true.into();
     preview["currentBeeperRecordCount"] = json!(beepers::read_dataset(paths).ok().map(|dataset| dataset["importedRecords"].as_array().map_or(0, Vec::len)));
     Ok(preview)
 }
@@ -435,7 +434,6 @@ mod tests {
         assert_eq!(preview["conflictCount"], 1);
         assert_eq!(preview["conflictedRecords"][0]["recordIndex"], 1);
         assert_eq!(preview["conflictedRecords"][0]["matchingRecord"]["id"], "cnt_a");
-        assert_eq!(preview["policiesResolved"], true);
         assert_eq!(preview["conflictedRecords"][0]["selectedPolicy"], "merge-fields");
         assert_eq!(preview["currentBeeperRecordCount"], 0);
         assert_eq!(token(&preview).len(), 32);

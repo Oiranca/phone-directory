@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { describeBeeperImport } from "./beeperImportSummary";
 
 const KEPT = "Los buscas importados anteriormente que no estén en el archivo se conservarán.";
-const lead = (fromFile: string) => `Se actualizarán los buscas guardados que estén en el archivo y se añadirán los nuevos (${fromFile} en el archivo).`;
+const lead = (fromFile: string) => `Se completarán los datos que falten en los buscas guardados que estén en el archivo y se añadirán los nuevos; el archivo tiene ${fromFile}.`;
 
 describe("describeBeeperImport", () => {
-  it("says stored buscas are updated and new ones added, and explains repeated pager numbers separately", () => {
+  it("says what is filled in, what is added and what is kept, and explains repeated pager numbers separately", () => {
     expect(describeBeeperImport({ parsedBeepersCellCount: 231, incomingBeeperRecordCount: 130, currentBeeperRecordCount: 623 }))
       .toBe(`${lead("130 buscas")} El archivo tenía 231 números de busca; 101 estaban repetidos y se guardarán una sola vez. ${KEPT}`);
   });
@@ -41,8 +41,8 @@ describe("describeBeeperImport", () => {
       .toBe("No hay buscas guardados; se importará 1 busca del archivo.");
   });
 
-  it("gives the same text when the current count is unreadable", () => {
+  it("says the stored buscas cannot be read when their count is unavailable", () => {
     expect(describeBeeperImport({ parsedBeepersCellCount: 2, incomingBeeperRecordCount: 2, currentBeeperRecordCount: null }))
-      .toBe(`${lead("2 buscas")} ${KEPT}`);
+      .toBe(`Los buscas actuales no se pueden leer. ${lead("2 buscas")} ${KEPT}`);
   });
 });

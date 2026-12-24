@@ -485,8 +485,6 @@ export interface CsvImportPreviewWithConflicts extends CsvImportPreview {
   conflictCount: number;
   /** Detail of each conflicting row, including the matched existing record. */
   conflictedRecords: ConflictedImportRecord[];
-  /** True once every conflict has a selectedPolicy assigned. */
-  policiesResolved: boolean;
 }
 
 /**

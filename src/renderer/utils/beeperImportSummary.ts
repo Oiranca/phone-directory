@@ -6,7 +6,7 @@ const count = (n: number, one: string, many: string): string => `${n} ${n === 1 
 
 /**
  * Text for the preview panel and the confirmation dialog. Leads with what is
- * updated and added, then explains how many pager numbers in the file were
+ * filled in and added, then explains how many pager numbers in the file were
  * repeated (the import keys on the pager number), then that imported buscas
  * absent from the file are kept. Manually created buscas are never touched by
  * the import.
@@ -17,10 +17,13 @@ export const describeBeeperImport = (counts: BeeperImportCounts): string => {
   const repeated = counts.parsedBeepersCellCount - incoming;
   const fromFile = count(incoming, "busca", "buscas");
 
+  const update = `Se completarán los datos que falten en los buscas guardados que estén en el archivo y se añadirán los nuevos; el archivo tiene ${fromFile}.`;
   const lead =
     current === 0
       ? `No hay buscas guardados; ${incoming === 1 ? "se importará" : "se importarán"} ${fromFile} del archivo.`
-      : `Se actualizarán los buscas guardados que estén en el archivo y se añadirán los nuevos (${fromFile} en el archivo).`;
+      : current == null
+        ? `Los buscas actuales no se pueden leer. ${update}`
+        : update;
 
   const sentences = [lead];
   if (repeated > 0) {
