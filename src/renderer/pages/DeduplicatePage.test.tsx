@@ -112,6 +112,10 @@ describe("DeduplicatePage", () => {
     { dismissed: ["cnt_0001:cnt_0002"], shown: true },
     { dismissed: [] as string[], shown: false }
   ])("merge dialog with dismissed pairs $dismissed", ({ dismissed, shown }) => {
+    afterEach(() => {
+      useAppStore.setState({ settings: null });
+    });
+
     it(`${shown ? "mentions" : "does not mention"} the pairs marked as different`, async () => {
       const path = "/data/contacts.json";
       useAppStore.setState({ settings: { ...defaultSettings(path, "/backups") } });
@@ -126,7 +130,6 @@ describe("DeduplicatePage", () => {
 
       const sentence = within(dialog).queryByText("Los contactos marcados como distintos también se unen si coinciden en nombre, servicio y departamento.");
       expect(sentence !== null).toBe(shown);
-      useAppStore.setState({ settings: null });
     });
   });
 

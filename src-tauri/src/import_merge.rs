@@ -975,6 +975,18 @@ mod tests {
     }
 
     #[test]
+    fn overwriting_leaves_no_merged_source_ids_field_when_none_remain() {
+        for row_ids in [json!(["ext-a"]), json!([])] {
+            let stored = with(record("cnt_a", "Admisión", "111"), "/externalId", json!("ext-a"));
+            let row = with(with(record("file", "Admisión central", "222"), "/externalId", json!("ext-a")), "/mergedSourceIds", row_ids);
+
+            let outcome = merge(vec![stored], &[row], &[(0, MergePolicy::Overwrite)]);
+
+            assert!(outcome.contacts["records"][0].get("mergedSourceIds").is_none());
+        }
+    }
+
+    #[test]
     fn a_new_record_is_not_a_conflict_and_is_created_with_a_fresh_id_and_audit() {
         let imported = [record("cnt_csv_0001", "Luis", "222")];
 
