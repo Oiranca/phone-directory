@@ -31,7 +31,7 @@ const basePreview: CsvImportPreviewWithConflicts = {
 
 const renderPanel = (
   preview: CsvImportPreviewWithConflicts,
-  overrides: Partial<{ isImporting: boolean; isMutating: boolean; isRecomputingCounts: boolean }> = {}
+  overrides: Partial<{ isImporting: boolean; isMutating: boolean; isRecomputingCounts: boolean; isCommittingPolicies: boolean }> = {}
 ) => {
   const onConfirm = vi.fn();
   const onClose = vi.fn();
@@ -42,6 +42,7 @@ const renderPanel = (
       isImporting={overrides.isImporting ?? false}
       isMutating={overrides.isMutating ?? false}
       isRecomputingCounts={overrides.isRecomputingCounts}
+      isCommittingPolicies={overrides.isCommittingPolicies}
       onConfirm={onConfirm}
       onPoliciesChange={onPoliciesChange}
       onClose={onClose}
@@ -729,6 +730,54 @@ describe("CsvImportPreviewPanel", () => {
       expect(
         screen.getByText(/la diferencia está en un campo personalizado/i)
       ).toBeInTheDocument();
+    });
+
+    it("names the fields that differ in one line on the conflict card", () => {
+      renderPanel({
+        ...customFieldsOnlyConflictPreview,
+        conflictedRecords: [
+          {
+            ...customFieldsOnlyConflictPreview.conflictedRecords[0]!,
+            customFieldsOnlyDiff: false,
+            differingFields: ["department", "notes", "phoneKind"]
+          }
+        ]
+      });
+
+      expect(
+        screen.getByText(/Distinto en: departamento, notas, tipo de teléfono\./)
+      ).toBeInTheDocument();
+    });
+
+    it("shows no differing-fields line when nothing differs", () => {
+      renderPanel({
+        ...customFieldsOnlyConflictPreview,
+        conflictedRecords: [
+          {
+            ...customFieldsOnlyConflictPreview.conflictedRecords[0]!,
+            customFieldsOnlyDiff: false,
+            differingFields: []
+          }
+        ]
+      });
+
+      expect(screen.queryByText(/Distinto en:/)).not.toBeInTheDocument();
+    });
+
+    it("keeps Cerrar disabled while the policies are committing but not while only the counts recompute", () => {
+      const committing = renderPanel(basePreview, { isCommittingPolicies: true });
+      expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeDisabled();
+      committing.unmount();
+
+      renderPanel(basePreview, { isRecomputingCounts: true });
+      expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeDisabled();
+    });
+
+    it("tells that Combinar also adds buscas", () => {
+      renderPanel(customFieldsOnlyConflictPreview);
+
+      expect(screen.getByText(/teléfonos, correos, buscas, etiquetas y campos personalizados se añaden/i)).toBeInTheDocument();
     });
 
     it("does not show the notice for a regular conflict without customFieldsOnlyDiff", () => {
@@ -2144,7 +2193,7 @@ describe("CsvImportPreviewPanel", () => {
 
       expect(
         screen.getByText(
-          "Rellena los campos vacíos del contacto existente con los datos del archivo; los valores ya guardados se conservan. Los teléfonos, correos, etiquetas y campos personalizados se añaden."
+          "Rellena los campos vacíos del contacto existente con los datos del archivo; los valores ya guardados se conservan. Los teléfonos, correos, buscas, etiquetas y campos personalizados se añaden."
         )
       ).toBeInTheDocument();
     });
@@ -2184,7 +2233,7 @@ describe("CsvImportPreviewPanel", () => {
       const descEl = document.getElementById(descId!);
       expect(descEl).toBeInTheDocument();
       expect(descEl).toHaveTextContent(
-        "Rellena los campos vacíos del contacto existente con los datos del archivo; los valores ya guardados se conservan. Los teléfonos, correos, etiquetas y campos personalizados se añaden."
+        "Rellena los campos vacíos del contacto existente con los datos del archivo; los valores ya guardados se conservan. Los teléfonos, correos, buscas, etiquetas y campos personalizados se añaden."
       );
     });
   });
@@ -2399,7 +2448,7 @@ describe("CsvImportPreviewPanel", () => {
       expect(onClose).not.toHaveBeenCalled();
 
       const dialog = screen.getByRole("dialog", { name: "Cerrar vista previa" });
-      expect(dialog).toHaveTextContent("Has cambiado la decisión de algún conflicto. Si cierras ahora sin importar, se perderá ese cambio.");
+      expect(dialog).toHaveTextContent("Has cambiado la decisión de algún conflicto. Si cierras sin importar el archivo, se perderá ese cambio.");
       expect(within(dialog).getByRole("button", { name: "Cerrar igualmente" })).toBeInTheDocument();
       expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeInTheDocument();
 
@@ -2441,7 +2490,7 @@ describe("CsvImportPreviewPanel", () => {
     });
 
     it("cannot be closed while the policies are still being applied", () => {
-      renderPanel(oneConflictPreview, { isRecomputingCounts: true });
+      renderPanel(oneConflictPreview, { isCommittingPolicies: true });
 
       expect(screen.getByRole("button", { name: /Cerrar vista previa/ })).toBeDisabled();
     });

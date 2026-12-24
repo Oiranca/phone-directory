@@ -102,6 +102,8 @@ export const DataManagementSection = () => {
   const countsQueueRef = useRef<Promise<unknown>>(Promise.resolve());
   const lastCountsRequestRef = useRef<{ importToken: string; policies: CsvImportPolicySelection[] } | null>(null);
   const [isRecomputingCounts, setIsRecomputingCounts] = useState(false);
+  // True from a policy change until the new policies show; Cerrar waits for it, not for the counts.
+  const [isCommittingPolicies, setIsCommittingPolicies] = useState(false);
   const [countsError, setCountsError] = useState<CountsError | null>(null);
   const pendingPolicyUpdatesRef = useRef<{
     preview: CsvImportPreviewWithConflicts;
@@ -256,6 +258,7 @@ export const DataManagementSection = () => {
       }
       lastCountsRequestRef.current = null;
       setIsRecomputingCounts(false);
+      setIsCommittingPolicies(false);
       setCountsError(null);
       setCsvPreview(null);
       const response = await window.hospitalDirectory.pickAndImportDataset();
@@ -284,6 +287,7 @@ export const DataManagementSection = () => {
 
       csvPreviewRef.current = preview;
       setIsRecomputingCounts(false);
+      setIsCommittingPolicies(false);
       setCountsError(null);
       setCsvPreview(preview);
 
@@ -400,7 +404,8 @@ export const DataManagementSection = () => {
     const sequence = ++policyUpdateSequenceRef.current;
     // A pending Reintentar would bump the sequence and drop this change.
     setCountsError(null);
-    // Closing is held until the policies show: the discard check reads them.
+    // Closing is held until the policies show (the discard check reads them); the counts hold only Confirmar.
+    setIsCommittingPolicies(true);
     setIsRecomputingCounts(true);
     const selectedIndices = recordIndices === "all" ? null : new Set(recordIndices);
     const operations = pendingPolicyUpdatesRef.current?.preview === preview
@@ -437,6 +442,7 @@ export const DataManagementSection = () => {
           ? { ...current, conflictedRecords }
           : current
       );
+      setIsCommittingPolicies(false);
     });
 
     const policies = conflictedRecords.flatMap((conflict) =>
@@ -764,6 +770,7 @@ export const DataManagementSection = () => {
             onClose={() => {
               policyUpdateSequenceRef.current += 1;
               setIsRecomputingCounts(false);
+              setIsCommittingPolicies(false);
               setCountsError(null);
               void window.hospitalDirectory.cancelCsvImportPreview(csvPreview.importToken);
               if (csvPreviewRef.current?.importToken === csvPreview.importToken) csvPreviewRef.current = null;
@@ -771,6 +778,7 @@ export const DataManagementSection = () => {
               triggerButtonRef.current?.focus();
             }}
             isRecomputingCounts={isRecomputingCounts}
+            isCommittingPolicies={isCommittingPolicies}
             countsError={countsError}
             onRetryCounts={handleRetryCounts}
             headingRef={panelHeadingRef}

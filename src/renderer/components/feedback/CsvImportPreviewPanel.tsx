@@ -54,6 +54,27 @@ const POLICY_LABELS: Record<MergePolicy, string> = {
 };
 
 /** What the backend applies to a conflict nobody decided; the preview sends it as each conflict's selectedPolicy. */
+/** Spanish names of the fields the backend reports in `differingFields`. */
+const DIFFERING_FIELD_LABELS: Record<string, string> = {
+  displayName: "nombre",
+  notes: "notas",
+  department: "departamento",
+  service: "servicio",
+  area: "área",
+  specialty: "especialidad",
+  role: "cargo",
+  schedule: "horario",
+  center: "centro",
+  building: "edificio",
+  floor: "planta",
+  room: "habitación",
+  locationText: "ubicación",
+  sector: "sector",
+  section: "sección",
+  customFields: "campo personalizado",
+  phoneKind: "tipo de teléfono",
+};
+
 const DEFAULT_POLICY: MergePolicy = "merge-fields";
 
 /** Plain-language consequence descriptions shown below each policy label. */
@@ -61,7 +82,7 @@ const POLICY_DESCRIPTIONS: Record<MergePolicy, string> = {
   skip: "La fila del CSV no se importa; el contacto existente no cambia.",
   overwrite: "El contacto existente se reemplaza con los datos del CSV. Los datos actuales se perderán.",
   "merge-fields":
-    "Rellena los campos vacíos del contacto existente con los datos del archivo; los valores ya guardados se conservan. Los teléfonos, correos, etiquetas y campos personalizados se añaden."
+    "Rellena los campos vacíos del contacto existente con los datos del archivo; los valores ya guardados se conservan. Los teléfonos, correos, buscas, etiquetas y campos personalizados se añaden."
 };
 
 /** Maximum rows rendered in the DOM at one time for the preview row table. */
@@ -229,12 +250,14 @@ type Props = {
   onClose: () => void;
   /** A policy change is waiting on the Tauri backend for fresh counts. */
   isRecomputingCounts?: boolean;
+  /** A policy change has not shown yet; closing now would skip the discard check. */
+  isCommittingPolicies?: boolean;
   countsError?: CountsError | null;
   onRetryCounts?: () => void;
   headingRef?: RefObject<HTMLHeadingElement | null>;
 };
 
-export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConfirm, onPoliciesChange, onClose, isRecomputingCounts = false, countsError = null, onRetryCounts, headingRef }: Props) => {
+export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConfirm, onPoliciesChange, onClose, isRecomputingCounts = false, isCommittingPolicies = false, countsError = null, onRetryCounts, headingRef }: Props) => {
   const conflictedRecords = preview.conflictedRecords ?? [];
   const conflictCount = preview.conflictCount ?? conflictedRecords.length;
   const hasRejectedRows = preview.invalidRowCount > 0;
@@ -423,7 +446,7 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
             ref={closeButtonRef}
             type="button"
             onClick={handleClose}
-            disabled={isMutating || isRecomputingCounts}
+            disabled={isMutating || isCommittingPolicies}
             className="focus-ring rounded-full border border-emerald-300 px-4 py-2 text-center text-sm font-semibold text-emerald-900 disabled:opacity-60"
           >
             Cerrar vista previa
@@ -770,6 +793,11 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
                       <p className="text-xs font-semibold text-amber-800">
                         {matchSignal}
                       </p>
+                      {conflict.differingFields && conflict.differingFields.length > 0 && (
+                        <p className="mt-0.5 text-xs text-amber-700">
+                          Distinto en: {conflict.differingFields.map((field) => DIFFERING_FIELD_LABELS[field] ?? field).join(", ")}. Combinar conserva el valor guardado.
+                        </p>
+                      )}
                       {conflict.customFieldsOnlyDiff && (
                         <p className="mt-0.5 text-xs text-amber-700">
                           Los datos visibles son iguales; la diferencia está en un campo personalizado (no se muestra aquí). Revisa antes de sobrescribir para no perder ese valor.
@@ -1117,7 +1145,7 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
       <ConfirmDialog
         isOpen={showDiscardConfirm}
         title="Cerrar vista previa"
-        message="Has cambiado la decisión de algún conflicto. Si cierras ahora sin importar, se perderá ese cambio. ¿Quieres cerrar igualmente?"
+        message="Has cambiado la decisión de algún conflicto. Si cierras sin importar el archivo, se perderá ese cambio. ¿Quieres cerrar igualmente?"
         confirmLabel="Cerrar igualmente"
         cancelLabel="Cancelar"
         onConfirm={handleConfirmDiscard}

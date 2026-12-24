@@ -1129,7 +1129,7 @@ describe("DataManagementSection (Configuración data section)", () => {
       await expectUpdated("0");
     });
 
-    it("holds closing while counts recompute and lets the preview close once the recompute fails", async () => {
+    it("lets the preview close while counts recompute, with Confirmar still held, and after the recompute fails", async () => {
       mockConflictPreview(1);
       const pending: Array<{ reject: (error: Error) => void }> = [];
       window.hospitalDirectory.resolveCsvImportCounts = vi.fn(
@@ -1142,7 +1142,8 @@ describe("DataManagementSection (Configuración data section)", () => {
 
       fireEvent.click(await screen.findByRole("radio", { name: "Combinar" }));
       await waitFor(() => expect(pending).toHaveLength(1));
-      expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeDisabled();
 
       await act(async () => {
         pending[0]!.reject(new Error("late failure"));
@@ -1306,7 +1307,7 @@ describe("DataManagementSection (Configuración data section)", () => {
       await waitFor(() => expect(confirm).toHaveAccessibleDescription("Recalculando recuentos…"));
       expect(screen.getByText("Actualizaciones").parentElement?.parentElement).toHaveAttribute("aria-busy", "true");
 
-      expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeEnabled();
 
       await act(async () => {
         resolveCounts(counts(0, 1));

@@ -885,6 +885,20 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_value_conflict_is_counted_once_and_the_preview_counts_match_the_confirmation() {
+        let workspace = workspace();
+        let (_, preview) = workspace.previewed(&["uci-1,person,Ana,Urgencias,111,", NEW_ROW]);
+        let token = token(&preview);
+
+        let counted = workspace.counts(&token, &json!([])).unwrap();
+        let result = workspace.confirm(&token, &json!([])).unwrap();
+
+        assert_eq!((preview["createdCount"].clone(), preview["updatedCount"].clone(), preview["unchangedCount"].clone(), preview["conflictCount"].clone()), (json!(1), json!(0), json!(0), json!(1)));
+        assert_eq!((counted["createdCount"].clone(), counted["updatedCount"].clone(), counted["unchangedCount"].clone()), (json!(1), json!(0), json!(0)));
+        assert_eq!((result["createdCount"].clone(), result["updatedCount"].clone(), result["conflictCount"].clone()), (json!(1), json!(0), json!(1)));
+    }
+
+    #[test]
     fn malformed_policies_are_refused_and_do_not_consume_the_token() {
         let workspace = workspace();
         let (_, preview) = workspace.previewed(&[CONFLICTING_ROW]);
