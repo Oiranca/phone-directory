@@ -24,6 +24,13 @@ const formatTimestamp = (value: string) => {
   }).format(date);
 };
 
+// Tauri rejects an invoke with a plain string, not an Error. The backend puts the failing
+// operation, I/O kind and OS code there, so it is shown to let a screenshot diagnose the failure.
+const withTechnicalDetail = (message: string, error: unknown) => {
+  const detail = (error instanceof Error ? error.message : typeof error === "string" ? error : "").trim();
+  return detail ? `${message} Detalle técnico: ${detail}` : message;
+};
+
 const yieldToRenderer = () => new Promise<void>((resolve) => {
   const channel = new MessageChannel();
   channel.port1.onmessage = () => {
@@ -133,10 +140,10 @@ export const DataManagementSection = () => {
       setIsLoading(true);
       const backupItems = await window.hospitalDirectory.listBackups();
       setBackups(backupItems);
-    } catch {
+    } catch (error) {
       pushToast({
         type: "error",
-        message: "No se pudo cargar la lista de copias de seguridad. Inténtalo de nuevo."
+        message: withTechnicalDetail("No se pudo cargar la lista de copias de seguridad. Inténtalo de nuevo.", error)
       });
     } finally {
       setIsLoading(false);
@@ -175,10 +182,10 @@ export const DataManagementSection = () => {
     try {
       const backupItems = await window.hospitalDirectory.listBackups();
       setBackups(backupItems);
-    } catch {
+    } catch (error) {
       pushToast({
         type: "error",
-        message: "No se pudo actualizar la lista de copias de seguridad. Inténtalo de nuevo."
+        message: withTechnicalDetail("No se pudo actualizar la lista de copias de seguridad. Inténtalo de nuevo.", error)
       });
     }
   };

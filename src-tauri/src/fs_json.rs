@@ -36,6 +36,15 @@ impl FileAccessError {
         self.kind
     }
 
+    /// The failing operation and leaf file name with the I/O kind and raw OS code.
+    /// Never contains a full path, so it is safe to show to the user.
+    pub fn technical_detail(&self) -> String {
+        match self.raw_os_error {
+            Some(code) => format!("{self} (kind: {:?}, os error: {code})", self.kind),
+            None => format!("{self} (kind: {:?})", self.kind),
+        }
+    }
+
     pub fn is_transient(&self) -> bool {
         if matches!(self.kind, io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) {
             return true;

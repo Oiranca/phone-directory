@@ -632,6 +632,31 @@ describe("DataManagementSection (Configuración data section)", () => {
     expect(window.hospitalDirectory.listBackups).not.toHaveBeenCalled();
   });
 
+  it("appends the backend technical detail to the backup list load error", async () => {
+    window.hospitalDirectory.listBackups = vi
+      .fn()
+      .mockRejectedValue("list backups failed for backups (kind: PermissionDenied, os error: 5)");
+
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        "No se pudo cargar la lista de copias de seguridad. Inténtalo de nuevo. Detalle técnico: list backups failed for backups (kind: PermissionDenied, os error: 5)"
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the plain backup list load error when the backend gives no detail", async () => {
+    window.hospitalDirectory.listBackups = vi.fn().mockRejectedValue(undefined);
+
+    renderPage();
+
+    expect(
+      await screen.findByText("No se pudo cargar la lista de copias de seguridad. Inténtalo de nuevo.")
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Detalle técnico/)).not.toBeInTheDocument();
+  });
+
   it("shows a backup refresh error instead of throwing on rejection", async () => {
     renderPage();
 
@@ -641,7 +666,9 @@ describe("DataManagementSection (Configuración data section)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actualizar" }));
 
     expect(
-      await screen.findByText("No se pudo actualizar la lista de copias de seguridad. Inténtalo de nuevo.")
+      await screen.findByText(
+        "No se pudo actualizar la lista de copias de seguridad. Inténtalo de nuevo. Detalle técnico: broken refresh"
+      )
     ).toBeInTheDocument();
   });
 

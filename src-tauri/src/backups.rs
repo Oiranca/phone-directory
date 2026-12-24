@@ -11,7 +11,7 @@ use cap_std::fs::Dir;
 use serde_json::Value;
 
 use crate::{
-    contacts_settings::{configured_paths, default_contacts, parse_contacts_bytes as parse_dataset_bytes, write_contacts, AppSettings, ContactsDataset, ContactsSettingsError},
+    contacts_settings::{configured_paths, configured_paths_without_writing, default_contacts, parse_contacts_bytes as parse_dataset_bytes, write_contacts, AppSettings, ContactsDataset, ContactsSettingsError},
     data_paths::ManagedPaths,
     fs_json::{ensure_private_directory, filesystem_error, open_verified_directory, read_file, write_new_file, FileAccessError},
 };
@@ -44,6 +44,17 @@ impl std::error::Error for BackupError {}
 impl From<FileAccessError> for BackupError { fn from(error: FileAccessError) -> Self { Self::File(error) } }
 impl From<ContactsSettingsError> for BackupError { fn from(error: ContactsSettingsError) -> Self { Self::Contacts(error) } }
 
+impl BackupError {
+    /// The error plus the I/O kind and raw OS code when there is one. Names the failing
+    /// operation and the leaf file name only, never a full path.
+    pub fn technical_detail(&self) -> String {
+        match self {
+            Self::File(error) | Self::Contacts(ContactsSettingsError::File(error)) => error.technical_detail(),
+            other => other.to_string(),
+        }
+    }
+}
+
 pub struct BackupItem {
     pub file_name: String,
     pub created_at: String,
@@ -71,9 +82,13 @@ pub fn create_beepers_delete_backup(paths: &ManagedPaths) -> Result<String, Back
 }
 
 pub fn list_backups(paths: &ManagedPaths) -> Result<Vec<BackupItem>, BackupError> {
-    let (_, backup_directory, _) = configured_paths(paths)?;
-    ensure_private_directory(&backup_directory)?;
-    let directory = open_directory(&backup_directory)?;
+    let (_, backup_directory, _) = configured_paths_without_writing(paths)?;
+    // Listing is read-only: a missing directory means no backups yet, and is not created.
+    let directory = match open_verified_directory(&backup_directory) {
+        Ok(directory) => directory,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
     let mut backups = Vec::new();
     for entry in directory.entries().map_err(|error| file_error("list backups", &backup_directory, error))? {
         let entry = entry.map_err(|error| file_error("list backups", &backup_directory, error))?;
@@ -317,6 +332,57 @@ mod tests {
 
         assert!(backup.starts_with("auto-backup-"));
         assert!(paths.backup_directory.join(backup).is_file());
+        fs::remove_dir_all(paths.app_data_root).unwrap();
+    }
+
+    #[test]
+    fn listing_never_rewrites_settings_when_managed_paths_are_stale() {
+        let paths = initialized_paths();
+        let stale_root = temporary_directory();
+        write_settings(&paths.settings_file_path, &default_settings(&managed_paths(&stale_root))).unwrap();
+        let before = fs::read(&paths.settings_file_path).unwrap();
+
+        list_backups(&paths).unwrap();
+
+        assert_eq!(fs::read(&paths.settings_file_path).unwrap(), before);
+        fs::remove_dir_all(paths.app_data_root).unwrap();
+    }
+
+    #[test]
+    fn listing_a_missing_backup_directory_is_empty_and_does_not_create_it() {
+        let paths = initialized_paths();
+        fs::remove_dir_all(&paths.backup_directory).unwrap();
+
+        let listed = list_backups(&paths).unwrap();
+
+        assert!(listed.is_empty());
+        assert!(!paths.backup_directory.exists());
+        fs::remove_dir_all(paths.app_data_root).unwrap();
+    }
+
+    #[test]
+    fn technical_detail_names_operation_kind_and_raw_os_code() {
+        let error = BackupError::File(file_error("list backups", Path::new("/some/private/dir/backups"), io::Error::from_raw_os_error(13)));
+
+        let detail = error.technical_detail();
+
+        assert!(detail.contains("list backups"), "{detail}");
+        assert!(detail.contains("PermissionDenied"), "{detail}");
+        assert!(detail.contains("13"), "{detail}");
+        assert!(!detail.contains("private"), "{detail}");
+    }
+
+    #[test]
+    fn a_backup_directory_that_is_a_file_fails_with_a_technical_detail() {
+        let paths = initialized_paths();
+        fs::remove_dir_all(&paths.backup_directory).unwrap();
+        fs::write(&paths.backup_directory, b"x").unwrap();
+
+        let error = list_backups(&paths).err().expect("listing fails");
+
+        let detail = error.technical_detail();
+        assert!(detail.contains("kind:"), "{detail}");
+        assert!(detail.contains("os error:"), "{detail}");
         fs::remove_dir_all(paths.app_data_root).unwrap();
     }
 

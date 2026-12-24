@@ -226,7 +226,17 @@ pub fn read_configured_contacts(paths: &ManagedPaths) -> Result<ContactsDataset,
 }
 
 pub fn configured_paths(paths: &ManagedPaths) -> Result<(std::path::PathBuf, std::path::PathBuf, AppSettings), ContactsSettingsError> {
-    let settings = read_managed_settings(paths)?;
+    resolve_configured_paths(read_managed_settings(paths)?, paths)
+}
+
+/// Same result as `configured_paths`, but a stale managed path is rebased in memory only: the
+/// settings file is never rewritten, so read-only operations work on a read-only volume.
+pub fn configured_paths_without_writing(paths: &ManagedPaths) -> Result<(std::path::PathBuf, std::path::PathBuf, AppSettings), ContactsSettingsError> {
+    let stored = read_settings(&paths.settings_file_path)?;
+    resolve_configured_paths(rebase_managed_settings(&stored, paths)?, paths)
+}
+
+fn resolve_configured_paths(settings: AppSettings, paths: &ManagedPaths) -> Result<(std::path::PathBuf, std::path::PathBuf, AppSettings), ContactsSettingsError> {
     let configured_data_path = required_absolute_path(&settings, "dataFilePath", &paths.settings_file_path)?;
     let configured_backup_path = required_absolute_path(&settings, "backupDirectoryPath", &paths.settings_file_path)?;
     let data_file_path = if settings["managedPaths"]["dataFilePath"].as_bool().unwrap_or(false) {

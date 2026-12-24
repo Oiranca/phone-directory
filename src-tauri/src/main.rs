@@ -874,7 +874,7 @@ fn export_dataset_at_paths(paths: &ManagedPaths, path: &Path) -> Result<serde_js
 fn list_backups(app: tauri::AppHandle) -> Result<Vec<serde_json::Value>, String> {
     backups::list_backups(&current_managed_paths(&app)?)
         .map(|items| items.into_iter().map(backup_item_value).collect())
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.technical_detail())
 }
 
 #[tauri::command]
