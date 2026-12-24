@@ -16,6 +16,7 @@
 - The service modal keeps a fixed size while searching, scrolls on short windows and returns to the top on a new search.
 - The 22 service filters of the Agenda list only contacts of the matching sheet; contacts without a department match by exact service name.
 - Errors shown to the user are in Spanish.
+- Update parse5 so the dependency audit gate reports no high advisories.
 
 ## [0.18.0] - 2026-12-19
 
