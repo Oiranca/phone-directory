@@ -635,13 +635,13 @@ describe("DataManagementSection (Configuración data section)", () => {
   it("appends the backend technical detail to the backup list load error", async () => {
     window.hospitalDirectory.listBackups = vi
       .fn()
-      .mockRejectedValue("list backups failed for backups (kind: PermissionDenied, os error: 5)");
+      .mockRejectedValue("operación: listar copias de seguridad; tipo de error: PermissionDenied; código del sistema: 5");
 
     renderPage();
 
     expect(
       await screen.findByText(
-        "No se pudo cargar la lista de copias de seguridad. Inténtalo de nuevo. Detalle técnico: list backups failed for backups (kind: PermissionDenied, os error: 5)"
+        "No se pudo cargar la lista de copias de seguridad. Inténtalo de nuevo. Detalle técnico: operación: listar copias de seguridad; tipo de error: PermissionDenied; código del sistema: 5"
       )
     ).toBeInTheDocument();
   });

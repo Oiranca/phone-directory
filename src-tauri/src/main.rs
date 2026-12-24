@@ -872,7 +872,11 @@ fn export_dataset_at_paths(paths: &ManagedPaths, path: &Path) -> Result<serde_js
 
 #[tauri::command]
 fn list_backups(app: tauri::AppHandle) -> Result<Vec<serde_json::Value>, String> {
-    backups::list_backups(&current_managed_paths(&app)?)
+    list_backups_at_paths(&current_managed_paths(&app)?)
+}
+
+fn list_backups_at_paths(paths: &ManagedPaths) -> Result<Vec<serde_json::Value>, String> {
+    backups::list_backups(paths)
         .map(|items| items.into_iter().map(backup_item_value).collect())
         .map_err(|error| error.technical_detail())
 }
@@ -1695,6 +1699,18 @@ mod tests {
     #[test]
     fn export_beeper_validation_accepts_valid_dataset() {
         assert!(super::validate_beepers_for_export(&valid_beepers()).is_ok());
+    }
+
+    #[test]
+    fn listing_backups_reports_the_technical_detail_of_a_failure() {
+        let paths = initialized_paths();
+        fs::remove_dir_all(&paths.backup_directory).unwrap();
+        fs::write(&paths.backup_directory, b"x").unwrap();
+
+        let message = super::list_backups_at_paths(&paths).unwrap_err();
+
+        assert!(message.starts_with("operación: "), "{message}");
+        assert!(message.contains("código del sistema:"), "{message}");
     }
 
     #[test]

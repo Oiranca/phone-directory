@@ -45,12 +45,13 @@ impl From<FileAccessError> for BackupError { fn from(error: FileAccessError) -> 
 impl From<ContactsSettingsError> for BackupError { fn from(error: ContactsSettingsError) -> Self { Self::Contacts(error) } }
 
 impl BackupError {
-    /// The error plus the I/O kind and raw OS code when there is one. Names the failing
-    /// operation and the leaf file name only, never a full path.
+    /// Operation, I/O kind and raw OS code when there is one; never a file or directory name.
     pub fn technical_detail(&self) -> String {
         match self {
             Self::File(error) | Self::Contacts(ContactsSettingsError::File(error)) => error.technical_detail(),
-            other => other.to_string(),
+            Self::Contacts(_) => "datos de configuración no válidos".to_owned(),
+            Self::InvalidBackupName => "nombre de copia de seguridad no válido".to_owned(),
+            Self::EmptyBackup => "copia de seguridad vacía".to_owned(),
         }
     }
 }
@@ -86,7 +87,11 @@ pub fn list_backups(paths: &ManagedPaths) -> Result<Vec<BackupItem>, BackupError
     // Listing is read-only: a missing directory means no backups yet, and is not created.
     let directory = match open_verified_directory(&backup_directory) {
         Ok(directory) => directory,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        // Only an existing parent proves the directory is simply absent; a missing ancestor
+        // (an unplugged drive) stays an error.
+        Err(error) if error.kind() == io::ErrorKind::NotFound && backup_directory.parent().is_some_and(Path::is_dir) => {
+            return Ok(Vec::new())
+        }
         Err(error) => return Err(error.into()),
     };
     let mut backups = Vec::new();
@@ -336,16 +341,26 @@ mod tests {
     }
 
     #[test]
-    fn listing_never_rewrites_settings_when_managed_paths_are_stale() {
-        let paths = initialized_paths();
-        let stale_root = temporary_directory();
-        write_settings(&paths.settings_file_path, &default_settings(&managed_paths(&stale_root))).unwrap();
+    fn listing_rebases_legacy_stale_paths_in_memory_without_rewriting_settings() {
+        // A legacy settings file (no managedPaths) from the same-named root on a drive that is gone.
+        let paths = managed_paths(&temporary_directory().join("mac"));
+        fs::create_dir_all(&paths.data_directory).unwrap();
+        fs::create_dir_all(&paths.backup_directory).unwrap();
+        write_contacts(&paths.contacts_file_path, &default_contacts()).unwrap();
+        let stale_root = temporary_directory().join("mac");
+        let mut settings = default_settings(&paths);
+        settings["dataFilePath"] = json!(stale_root.join("data").join("contacts.json"));
+        settings["backupDirectoryPath"] = json!(stale_root.join("backups"));
+        settings.as_object_mut().unwrap().remove("managedPaths");
+        fs::write(&paths.settings_file_path, serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
         let before = fs::read(&paths.settings_file_path).unwrap();
+        fs::write(paths.backup_directory.join("contacts-current.json"), b"{}").unwrap();
 
-        list_backups(&paths).unwrap();
+        let listed = list_backups(&paths).unwrap();
 
         assert_eq!(fs::read(&paths.settings_file_path).unwrap(), before);
-        fs::remove_dir_all(paths.app_data_root).unwrap();
+        assert_eq!(listed.len(), 1, "the rebased backup directory is the one listed");
+        fs::remove_dir_all(paths.app_data_root.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -361,15 +376,43 @@ mod tests {
     }
 
     #[test]
-    fn technical_detail_names_operation_kind_and_raw_os_code() {
-        let error = BackupError::File(file_error("list backups", Path::new("/some/private/dir/backups"), io::Error::from_raw_os_error(13)));
+    fn technical_detail_names_operation_kind_and_raw_os_code_but_no_path_name() {
+        let error = BackupError::File(file_error("list backups", Path::new("/home/alice-secret/backups/alice-secret.json"), io::Error::from_raw_os_error(13)));
 
-        let detail = error.technical_detail();
+        assert_eq!(error.technical_detail(), "operación: listar copias de seguridad; tipo de error: PermissionDenied; código del sistema: 13");
+    }
 
-        assert!(detail.contains("list backups"), "{detail}");
-        assert!(detail.contains("PermissionDenied"), "{detail}");
-        assert!(detail.contains("13"), "{detail}");
-        assert!(!detail.contains("private"), "{detail}");
+    #[test]
+    fn technical_detail_omits_the_os_code_when_there_is_none() {
+        let error = BackupError::File(file_error("list backups", Path::new("/home/alice-secret"), io::Error::from(io::ErrorKind::InvalidInput)));
+
+        assert_eq!(error.technical_detail(), "operación: listar copias de seguridad; tipo de error: InvalidInput");
+    }
+
+    #[test]
+    fn technical_detail_covers_file_errors_wrapped_by_the_settings_layer() {
+        let file = file_error("open directory", Path::new("/home/alice-secret"), io::Error::from_raw_os_error(13));
+        let error = BackupError::Contacts(crate::contacts_settings::ContactsSettingsError::File(file));
+
+        assert_eq!(error.technical_detail(), "operación: abrir directorio; tipo de error: PermissionDenied; código del sistema: 13");
+    }
+
+    #[test]
+    fn technical_detail_falls_back_to_a_spanish_message_for_other_errors() {
+        assert_eq!(BackupError::InvalidBackupName.technical_detail(), "nombre de copia de seguridad no válido");
+    }
+
+    #[test]
+    fn listing_under_a_missing_parent_directory_is_an_error() {
+        let paths = initialized_paths();
+        let mut settings = default_settings(&paths);
+        settings["backupDirectoryPath"] = json!(paths.app_data_root.join("unplugged").join("backups"));
+        settings["managedPaths"]["backupDirectoryPath"] = json!(false);
+        write_settings(&paths.settings_file_path, &settings).unwrap();
+
+        assert!(list_backups(&paths).is_err());
+        assert!(!paths.app_data_root.join("unplugged").exists());
+        fs::remove_dir_all(paths.app_data_root).unwrap();
     }
 
     #[test]
@@ -381,8 +424,9 @@ mod tests {
         let error = list_backups(&paths).err().expect("listing fails");
 
         let detail = error.technical_detail();
-        assert!(detail.contains("kind:"), "{detail}");
-        assert!(detail.contains("os error:"), "{detail}");
+        assert!(detail.contains("tipo de error:"), "{detail}");
+        assert!(detail.contains("código del sistema:"), "{detail}");
+        assert!(!detail.contains("backups"), "{detail}");
         fs::remove_dir_all(paths.app_data_root).unwrap();
     }
 

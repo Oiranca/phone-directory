@@ -36,12 +36,28 @@ impl FileAccessError {
         self.kind
     }
 
-    /// The failing operation and leaf file name with the I/O kind and raw OS code.
-    /// Never contains a full path, so it is safe to show to the user.
+    /// The failing operation, I/O kind and raw OS code, in Spanish for the user, and nothing
+    /// else. It carries no file or directory name, because those can hold a username. The
+    /// I/O kind stays the raw Rust identifier.
     pub fn technical_detail(&self) -> String {
+        let operation = match self.operation {
+            "create backup" => "crear copia de seguridad",
+            "create directory" => "crear directorio",
+            "create file" => "crear archivo",
+            "inspect backup" => "inspeccionar copia de seguridad",
+            "list backups" => "listar copias de seguridad",
+            "open directory" => "abrir directorio",
+            "read file" => "leer archivo",
+            "remove backup" => "eliminar copia de seguridad",
+            "replace file" => "reemplazar archivo",
+            "secure directory" => "proteger directorio",
+            "verify directory" => "verificar directorio",
+            "verify path" => "verificar ruta",
+            _ => "acceso al sistema de archivos",
+        };
         match self.raw_os_error {
-            Some(code) => format!("{self} (kind: {:?}, os error: {code})", self.kind),
-            None => format!("{self} (kind: {:?})", self.kind),
+            Some(code) => format!("operación: {operation}; tipo de error: {:?}; código del sistema: {code}", self.kind),
+            None => format!("operación: {operation}; tipo de error: {:?}", self.kind),
         }
     }
 
