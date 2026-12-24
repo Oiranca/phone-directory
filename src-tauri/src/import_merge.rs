@@ -476,11 +476,11 @@ fn conflict_entry(import_index: usize, imported: &Value, existing: &Value, origi
 /// that stored record through them.
 pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Value> {
     let stored_indexes = MatchIndexes::of(stored);
-    let mut by_external_id: HashMap<String, Option<StoredMatch>> = stored_indexes
-        .by_external_id
-        .into_iter()
-        .map(|(id, record_index)| (id, Some(StoredMatch { record_index, conflict_type: ConflictType::ExternalId })))
-        .collect();
+    // The ids of merged cards are looked up after the stored external ids, as `MatchIndexes::find` does.
+    let mut by_external_id: HashMap<String, Option<StoredMatch>> = HashMap::new();
+    for (id, record_index) in stored_indexes.by_external_id.into_iter().chain(stored_indexes.by_merged_source_id) {
+        by_external_id.entry(id).or_insert(Some(StoredMatch { record_index, conflict_type: ConflictType::ExternalId }));
+    }
     let mut by_stable_key: HashMap<String, Option<StoredMatch>> = stored_indexes
         .by_stable_key
         .into_iter()
@@ -719,6 +719,17 @@ fn overwritten_record(current: &Value, imported: &Value, timestamp: &str, editor
     if list_at(imported, "/beepers").is_empty() {
         record["beepers"] = current["beepers"].clone();
     }
+    // The ids the card was known by stay known, so a later file still finds it.
+    let mut known: Vec<Value> = list_at(current, "/mergedSourceIds").to_vec();
+    for id in list_at(imported, "/mergedSourceIds").iter().cloned().chain(current.get("externalId").cloned()) {
+        let replaced_by_the_row = id.as_str().is_none_or(str::is_empty) || imported.get("externalId") == Some(&id);
+        if !replaced_by_the_row && !known.contains(&id) {
+            known.push(id);
+        }
+    }
+    if !known.is_empty() {
+        record["mergedSourceIds"] = Value::Array(known);
+    }
     touch(&mut record, timestamp, editor);
     record
 }
@@ -900,6 +911,30 @@ mod tests {
         let row = with(record("file", "Otro nombre", "333"), "/externalId", json!("ext-x"));
 
         assert_eq!(counts(&merge(vec![stored], &[row], &[])).0, 1);
+    }
+
+    #[test]
+    fn the_preview_reports_a_conflict_for_a_row_the_merge_reaches_through_a_merged_source_id() {
+        let survivor = with(with(record("cnt_a", "Admisión", "111"), "/externalId", json!("ext-a")), "/mergedSourceIds", json!(["ext-b"]));
+        let renamed = with(record("file-b", "Admisión central", "999"), "/externalId", json!("ext-b"));
+
+        let conflicts = detect_conflicts(std::slice::from_ref(&survivor), std::slice::from_ref(&renamed));
+        let outcome = merge(vec![survivor], &[renamed], &[]);
+
+        assert_eq!((conflicts.len(), counts(&outcome).1), (1, 1));
+    }
+
+    #[test]
+    fn overwrite_keeps_the_merged_source_ids_and_records_the_replaced_external_id() {
+        let stored = with(with(record("cnt_a", "Admisión", "111"), "/externalId", json!("ext-a")), "/mergedSourceIds", json!(["ext-b"]));
+        let row = with(with(record("file", "Admisión central", "111"), "/externalId", json!("ext-c")), "/mergedSourceIds", json!(["ext-d", "ext-b"]));
+
+        let outcome = merge(vec![stored], &[row.clone()], &[(0, MergePolicy::Overwrite)]);
+
+        let saved = &outcome.contacts["records"][0];
+        assert_eq!((saved["externalId"].clone(), saved["mergedSourceIds"].clone()), (json!("ext-c"), json!(["ext-b", "ext-d", "ext-a"])));
+        let again = merge_imported_records(&outcome.contacts, &[row, with(record("file-a", "Admisión", "111"), "/externalId", json!("ext-a"))], "Marta", NOW, &HashMap::new()).unwrap();
+        assert_eq!(again.created_count, 0);
     }
 
     #[test]

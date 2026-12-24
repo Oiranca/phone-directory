@@ -20,11 +20,11 @@ use crate::{
     json_import::sha256_hex,
 };
 
-const STALE_CONTACTS: &str = "Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.";
-const READ_FAILED: &str = "No se pudieron leer los contactos guardados. No se ha cambiado nada.";
-const BACKUP_FAILED: &str = "No se pudo crear la copia de seguridad. No se ha cambiado nada.";
-const WRITE_FAILED: &str = "No se pudieron guardar los contactos. La copia de seguridad se hizo justo antes.";
-const INVALID_DATASET: &str = "Los contactos guardados no tienen un formato válido.";
+pub(crate) const STALE_CONTACTS: &str = "Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.";
+pub(crate) const READ_FAILED: &str = "No se pudieron leer los contactos guardados. No se ha cambiado nada.";
+pub(crate) const BACKUP_FAILED: &str = "No se pudo crear la copia de seguridad. No se ha cambiado nada.";
+pub(crate) const WRITE_FAILED: &str = "No se pudieron guardar los contactos. La copia de seguridad se hizo justo antes.";
+pub(crate) const INVALID_DATASET: &str = "Los contactos guardados no tienen un formato válido.";
 
 /// Groups of two or more stored records with the same name-service key, as
 /// record indexes. The first index of a group is the survivor; groups are in
@@ -67,7 +67,7 @@ fn strings_at(record: &Value, field: &str) -> Vec<String> {
 
 /// What `merge_record_fields` does not carry: the person and source gaps, and
 /// the ids the discarded card was known by, so the file that listed it still
-/// finds its contact. Nothing reads `mergedSourceIds` to match yet.
+/// finds its contact (the import matches through `mergedSourceIds`).
 fn absorb(survivor: &mut Value, discarded: &Value) {
     for field in ["person", "source"] {
         let Some(other) = discarded.get(field).and_then(Value::as_object) else { continue };
@@ -90,6 +90,9 @@ fn absorb(survivor: &mut Value, discarded: &Value) {
     }
 }
 
+/// The `source` keys that name the row of a sheet, which differ between any two imported cards.
+const SOURCE_ROW_KEYS: [&str; 2] = ["externalId", "sheetRow"];
+
 fn text_of(value: Option<&Value>) -> String {
     value.and_then(Value::as_str).map(normalize_display_name).unwrap_or_default()
 }
@@ -103,8 +106,11 @@ fn texts_differ(kept: Option<&Value>, other: Option<&Value>) -> bool {
 /// The filled values of the discarded card that the survivor's own values hide,
 /// beyond the ones `kept_differences` names: the type and the person and source data.
 fn hidden_differences(survivor: &Value, discarded: &Value) -> Vec<&'static str> {
+    // The row an import read a card from is not information about the contact.
     let group_differs = |field: &str| {
-        discarded.get(field).and_then(Value::as_object).is_some_and(|other| other.iter().any(|(key, value)| texts_differ(survivor.get(field).and_then(|kept| kept.get(key)), Some(value))))
+        discarded.get(field).and_then(Value::as_object).is_some_and(|other| {
+            other.iter().filter(|(key, _)| field != "source" || !SOURCE_ROW_KEYS.contains(&key.as_str())).any(|(key, value)| texts_differ(survivor.get(field).and_then(|kept| kept.get(key)), Some(value)))
+        })
     };
     let mut named = Vec::new();
     if texts_differ(survivor.get("type"), discarded.get("type")) {
@@ -125,6 +131,10 @@ fn is_generic_label(label: &str) -> bool {
 /// the same id or label "Número 1" twice.
 fn tidy_phones(record: &mut Value, first_added: usize) {
     let Some(phones) = record.pointer_mut("/contactMethods/phones").and_then(Value::as_array_mut) else { return };
+    // A discarded phone that was the only primary one may have been dropped as a repeat.
+    if !phones.is_empty() && !phones.iter().any(|phone| phone["isPrimary"] == Value::Bool(true)) {
+        phones[0]["isPrimary"] = Value::Bool(true);
+    }
     let mut ids: HashSet<String> = HashSet::new();
     for (index, phone) in phones.iter_mut().enumerate() {
         let mut id = phone["id"].as_str().unwrap_or_default().to_owned();
@@ -632,5 +642,49 @@ mod tests {
         let outcome = crate::import_merge::merge_imported_records(&stored, &[first, second], "Marta", "2026-03-01T10:00:00.000Z", &HashMap::new()).unwrap();
 
         assert_eq!(outcome.created_count, 0);
+    }
+
+    #[test]
+    fn the_merged_card_keeps_one_primary_phone_when_only_the_repeated_phone_was_primary() {
+        let survivor = with(card("a", "Admisión", "Urgencias", "HJC", &["111"]), "/contactMethods/phones/0/isPrimary", json!(false));
+        let workspace = workspace(vec![survivor, card("b", "Admisión", "Urgencias", "HJC", &["111", "222"])]);
+        workspace.confirm_previewed();
+
+        let primaries: Vec<bool> = workspace.records()[0]["contactMethods"]["phones"].as_array().unwrap().iter().map(|phone| phone["isPrimary"].as_bool().unwrap()).collect();
+        assert_eq!(primaries, [true, false]);
+    }
+
+    #[test]
+    fn cards_read_from_different_sheet_rows_do_not_differ_in_their_source() {
+        let from = |id: &str, row: &str, phone: &str| with(card(id, "Admisión", "Urgencias", "HJC", &[phone]), "/source", json!({ "externalId": format!("hoja-{row}"), "sheetSlug": "hoja", "sheetRow": row }));
+        let workspace = workspace(vec![from("a", "3", "111"), from("b", "9", "222")]);
+
+        assert_eq!(workspace.preview()["differingGroupCount"], 0);
+    }
+
+    #[test]
+    fn cards_read_from_different_sheets_differ_in_their_source() {
+        let from = |id: &str, sheet: &str, phone: &str| with(card(id, "Admisión", "Urgencias", "HJC", &[phone]), "/source", json!({ "externalId": format!("{sheet}-3"), "sheetSlug": sheet, "sheetRow": "3" }));
+        let workspace = workspace(vec![from("a", "uno", "111"), from("b", "dos", "222")]);
+
+        assert_eq!(workspace.preview()["differingGroups"][0]["fields"], json!(["source"]));
+    }
+
+    #[test]
+    fn the_spanish_messages_the_renderer_lets_through_are_pinned() {
+        assert_eq!(
+            [STALE_CONTACTS, INVALID_DATASET, READ_FAILED, BACKUP_FAILED, WRITE_FAILED],
+            [
+                "Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.",
+                "Los contactos guardados no tienen un formato válido.",
+                "No se pudieron leer los contactos guardados. No se ha cambiado nada.",
+                "No se pudo crear la copia de seguridad. No se ha cambiado nada.",
+                "No se pudieron guardar los contactos. La copia de seguridad se hizo justo antes.",
+            ]
+        );
+        assert_eq!(
+            [crate::NAME_MERGE_PATHS, crate::NAME_MERGE_BUSY],
+            ["No se pudo acceder a los datos de la aplicación. No se ha cambiado nada.", "Otra operación está guardando contactos. Inténtalo de nuevo."]
+        );
     }
 }
