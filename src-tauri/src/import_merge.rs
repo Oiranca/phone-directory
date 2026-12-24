@@ -495,6 +495,8 @@ pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Valu
     let mut file_cards = MatchIndexes::default();
     let mut file_card_rows: Vec<(usize, Value)> = Vec::new();
     let mut conflicts = Vec::new();
+    // The stored cards as the default merge leaves them after the rows that joined them.
+    let mut working: Vec<Value> = stored.to_vec();
     for (import_index, record) in imported.iter().enumerate() {
         let stable_keys = stable_merge_keys(record);
         let by_id = external_id(record).and_then(|id| by_external_id.get(id).copied().flatten());
@@ -504,7 +506,9 @@ pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Valu
         if let Some((found, matched_by)) = matched {
             let existing = &stored[found.record_index];
             let kept = kept_differences(existing, record);
-            if !merge_changes_nothing(existing, record) || !kept.is_empty() {
+            // As the merge decides: against the card an earlier row changed, or as stored.
+            let changes_nothing = merge_changes_nothing(&working[found.record_index], record) || merge_changes_nothing(existing, record);
+            if !changes_nothing || !kept.is_empty() {
                 let origin = ConflictOrigin { index: found.record_index, source: "existing", conflict_type: found.conflict_type, matched_by };
                 let mut conflict = conflict_entry(import_index, record, existing, &origin, kept);
                 if let Some(value) = shared_contact_value(matched_by, record, existing) {
@@ -540,21 +544,20 @@ pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Valu
         }
 
         let reached = matched.map(|(found, _)| found);
-        if let Some(id) = external_id(record) {
+        // What the merge indexes: the card a row joined, with the stored values winning, not the
+        // row itself. A policy other than the default (Overwrite, Skip) is not simulated.
+        let indexed = match matched {
+            Some((found, _)) => {
+                let merged = merge_record_fields(&working[found.record_index], record, "", "");
+                working[found.record_index] = merged.clone();
+                merged
+            }
+            None => record.clone(),
+        };
+        if let Some(id) = external_id(&indexed) {
             by_external_id.entry(id.to_owned()).or_insert(reached);
         }
-        // A row that joined a stored card also makes the keys of the card the default
-        // merge builds: the stored name, service and department win, so the row's own
-        // name-service key is not one of them. Its phone and email keys stay, which is
-        // what an Overwrite would make; that policy is otherwise not simulated.
-        let indexed_keys: Vec<String> = match matched {
-            Some((found, _)) => {
-                let merged = merge_record_fields(&stored[found.record_index], record, "", "");
-                stable_keys.into_iter().filter(|key| !key.starts_with(NAME_SERVICE_KEY_PREFIX)).chain(stable_merge_keys(&merged)).collect()
-            }
-            None => stable_keys,
-        };
-        for key in indexed_keys {
+        for key in stable_merge_keys(&indexed) {
             let conflict_type = ConflictType::of_stable_key(&key);
             by_stable_key.entry(key).or_insert(reached.map(|found| StoredMatch { conflict_type, ..found }));
         }
@@ -1010,6 +1013,35 @@ mod tests {
         assert_eq!((outcome.created_count, preview), (1, vec![json!(0)]));
     }
 
+    fn service_card(id: &str, service: &str, phones: &[&str]) -> Value {
+        let entries: Vec<Value> = phones.iter().enumerate().map(|(index, number)| json!({ "id": format!("{id}_{index}"), "label": format!("Número {}", index + 1), "number": number, "kind": "other", "isPrimary": false })).collect();
+        with(with(record(id, "Admisión", "0"), "/organization/service", json!(service)), "/contactMethods/phones", json!(entries))
+    }
+
+    /// The conflicts the preview lists and the contacts the merge creates must agree on which rows join a stored card.
+    fn preview_and_merge(stored: Vec<Value>, rows: Vec<Value>) -> (Vec<Value>, usize) {
+        let preview = detect_conflicts(&stored, &rows).iter().map(|conflict| conflict["recordIndex"].clone()).collect();
+        (preview, merge(stored, &rows, &[]).created_count)
+    }
+
+    #[test]
+    fn a_row_of_another_service_does_not_reach_the_stored_card_through_the_keys_of_a_row_that_joined_it() {
+        let stored = service_card("cnt_s", "URG", &["1", "2"]);
+        let (preview, created) = preview_and_merge(vec![stored], vec![service_card("f1", "URG", &["1"]), service_card("f2", "CITAS", &["1"])]);
+
+        assert_eq!((preview.contains(&json!(1)), created), (false, 1));
+    }
+
+    #[test]
+    fn the_phones_several_rows_add_to_a_stored_card_are_all_reachable_by_a_later_row() {
+        let stored = service_card("cnt_s", "URG", &["1"]);
+        let rows = vec![service_card("f1", "URG", &["2"]), service_card("f2", "URG", &["3"]), service_card("f3", "CITAS", &["1", "2", "3"])];
+
+        let (preview, created) = preview_and_merge(vec![stored], rows);
+
+        assert_eq!((preview.contains(&json!(2)), created), (true, 0));
+    }
+
     #[test]
     fn a_new_record_is_not_a_conflict_and_is_created_with_a_fresh_id_and_audit() {
         let imported = [record("cnt_csv_0001", "Luis", "222")];
@@ -1126,17 +1158,18 @@ mod tests {
     }
 
     #[test]
-    fn a_row_matching_an_earlier_row_resolves_through_it_to_the_stored_record() {
+    fn a_row_reachable_only_if_an_earlier_row_overwrites_the_stored_record_is_a_new_contact_by_default() {
         let stored = with(record("cnt_a", "Ana", "111"), "/externalId", json!("uci-1"));
         let first = with(with(record("cnt_csv_0001", "Ana", "111"), "/externalId", json!("uci-1")), "/contactMethods/phones/0/number", json!("555"));
         let second = with(record("cnt_csv_0002", "Ana", "555"), "/notes", json!("Otra"));
+        let rows = [first, second];
 
-        let conflicts = detect_conflicts(&[stored], &[first, second]);
-
-        assert_eq!(conflicts.len(), 2);
-        assert_eq!(conflicts[1]["recordIndex"], 1);
-        assert_eq!(conflicts[1]["matchingRecord"]["id"], "cnt_a");
-        assert_eq!(conflicts[1]["conflictType"], "phone-match");
+        // The default merge gives the card the phones 111 and 555, which row 2 alone does not match.
+        let conflicts = detect_conflicts(std::slice::from_ref(&stored), &rows);
+        assert_eq!(conflicts.iter().map(|conflict| conflict["recordIndex"].clone()).collect::<Vec<_>>(), [json!(0)]);
+        assert_eq!(merge(vec![stored.clone()], &rows, &[]).created_count, 1);
+        // Overwriting row 1 makes the card hold 555 only, which row 2 then reaches: a choice the preview does not simulate.
+        assert_eq!(merge(vec![stored], &rows, &[(0, MergePolicy::Overwrite)]).created_count, 0);
     }
 
     #[test]
@@ -1262,8 +1295,9 @@ mod tests {
     fn two_rows_targeting_one_record_each_apply_their_own_policy() {
         let stored = record("cnt_a", "Ana", "111");
         let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/notes", json!("Primera")), with(record("cnt_csv_0002", "Ana", "111"), "/notes", json!("Primera"))];
+        // The default merge fills the notes with row 1, so row 2 changes nothing and is no conflict.
         let conflicts = detect_conflicts(std::slice::from_ref(&stored), &imported);
-        assert_eq!(conflicts.len(), 2);
+        assert_eq!(conflicts.len(), 1);
 
         let both = merge(vec![stored.clone()], &imported, &[(0, MergePolicy::Overwrite), (1, MergePolicy::Overwrite)]);
         assert_eq!(counts(&both), (0, 2, 0));
@@ -1289,7 +1323,9 @@ mod tests {
     fn the_policy_of_an_earlier_row_decides_whether_a_later_row_updates_or_creates() {
         let stored = with(record("cnt_a", "Ana", "111"), "/externalId", json!("uci-1"));
         let imported = [with(record("cnt_csv_0001", "Berta", "222"), "/externalId", json!("uci-1")), record("cnt_csv_0002", "Berta", "222")];
-        assert_eq!(detect_conflicts(std::slice::from_ref(&stored), &imported).len(), 2);
+        // Under the default merge row 2 does not reach the card (it holds 111 and 222), so only row 1 is listed.
+        assert_eq!(detect_conflicts(std::slice::from_ref(&stored), &imported).len(), 1);
+        assert_eq!(merge(vec![stored.clone()], &imported, &[]).created_count, 1);
 
         let overwritten = merge(vec![stored.clone()], &imported, &[(0, MergePolicy::Overwrite), (1, MergePolicy::Overwrite)]);
         assert_eq!(counts(&overwritten), (0, 2, 0));
