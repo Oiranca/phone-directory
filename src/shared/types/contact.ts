@@ -477,6 +477,8 @@ export interface ConflictedImportRecord {
    * custom field value if they pick "Sobrescribir".
    */
   customFieldsOnlyDiff?: boolean;
+  /** Fields the file gives that differ from a stored value Combinar keeps (e.g. "notes", "department"). */
+  differingFields?: string[];
 }
 
 /** Extends CsvImportPreview with per-record conflict information for the conflict-resolution UI. */
@@ -485,8 +487,6 @@ export interface CsvImportPreviewWithConflicts extends CsvImportPreview {
   conflictCount: number;
   /** Detail of each conflicting row, including the matched existing record. */
   conflictedRecords: ConflictedImportRecord[];
-  /** True once every conflict has a selectedPolicy assigned. */
-  policiesResolved: boolean;
 }
 
 /**

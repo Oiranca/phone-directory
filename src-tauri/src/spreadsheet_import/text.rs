@@ -34,11 +34,6 @@ pub fn is_js_whitespace(c: char) -> bool {
     )
 }
 
-/// ECMAScript `\w`.
-fn is_js_word_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
 /// Collapses every whitespace run to one space and trims both ends.
 pub fn clean(value: &str) -> String {
     value.split(is_js_whitespace).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
@@ -360,17 +355,53 @@ pub fn is_meaningful_service_label(value: &str) -> bool {
         && !normalized.starts_with(|c: char| c.is_ascii_digit())
 }
 
-/// Title-cases a label, treating `_` and `-` as spaces.
-pub fn prettify_label(value: &str) -> String {
-    let lowered: String = value.chars().map(|c| if c == '_' || c == '-' { ' ' } else { c }).collect::<String>().to_lowercase();
-    let mut pretty = String::with_capacity(lowered.len());
-    let mut previous_is_word = false;
+/// A combining accent, which belongs to the letter before it ("o" + U+0301).
+fn is_combining_mark(c: char) -> bool {
+    ('\u{0300}'..='\u{036F}').contains(&c)
+}
 
-    for c in lowered.chars() {
-        let is_word = is_js_word_char(c);
-        pretty.push(if is_word && !previous_is_word { c.to_ascii_uppercase() } else { c });
-        previous_is_word = is_word;
+/// Words a sheet name writes in capitals and a label keeps that way.
+const LABEL_ACRONYMS: [&str; 2] = ["UMI", "CCEE"];
+
+/// Title-cases a label, treating `_` and `-` as spaces: the first letter of each
+/// word in capitals, the rest lowercase (accented letters included), except the
+/// acronyms in `LABEL_ACRONYMS`.
+pub fn prettify_label(value: &str) -> String {
+    let spaced: String = value.chars().map(|c| if c == '_' || c == '-' { ' ' } else { c }).collect();
+    let mut pretty = String::with_capacity(spaced.len());
+    let mut word = String::new();
+    let flush = |word: &mut String, pretty: &mut String| {
+        if word.is_empty() {
+            return;
+        }
+        if let Some(acronym) = LABEL_ACRONYMS.iter().find(|acronym| acronym.eq_ignore_ascii_case(word)) {
+            pretty.push_str(acronym);
+        } else {
+            let lowered = word.to_lowercase();
+            let mut letters = lowered.chars();
+            if let Some(first) = letters.next() {
+                // A letter whose capital does not lowercase back to it (the "ﬁ" ligature, the dotless "ı") stays as written.
+                let capital: String = first.to_uppercase().collect();
+                if capital.to_lowercase() == first.to_string() {
+                    pretty.push_str(&capital);
+                } else {
+                    pretty.push(first);
+                }
+                pretty.push_str(letters.as_str());
+            }
+        }
+        word.clear();
+    };
+
+    for c in spaced.chars() {
+        if c.is_alphanumeric() || is_combining_mark(c) {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut pretty);
+            pretty.push(c);
+        }
     }
+    flush(&mut word, &mut pretty);
 
     clean(&pretty)
 }
@@ -465,8 +496,33 @@ mod tests {
     }
 
     #[test]
-    fn prettify_label_matches_electron() {
-        assert_eq!(inputs_differing_from_electron("prettifyLabel", |input| json!(prettify_label(input))), NONE);
+    fn prettify_label_matches_electron_but_for_casing() {
+        // Electron capitalised the letter after an accented one and lowercased the
+        // acronyms; only the casing differs, so the words and separators must agree.
+        let differing: Vec<String> = crate::spreadsheet_import::test_support::electron_helper_cases("prettifyLabel")
+            .into_iter()
+            .filter(|(input, expected)| prettify_label(input).to_lowercase() != expected.as_str().unwrap_or_default().to_lowercase())
+            .map(|(input, _)| input)
+            .collect();
+
+        assert_eq!(differing, NONE);
+    }
+
+    #[test]
+    fn prettify_label_capitalises_each_word_and_lowercases_accented_letters() {
+        for (input, expected) in [
+            ("QUIRÓFANOS", "Quirófanos"),
+            ("atención_al_usuario", "Atención Al Usuario"),
+            ("Adm_Citas_CCEE_Mañana", "Adm Citas CCEE Mañana"),
+            ("rehabilitación", "Rehabilitación"),
+            ("umi", "UMI"),
+            ("CCEE_5ª", "CCEE 5ª"),
+            ("Quiro\u{301}fanos", "Quiro\u{301}fanos"),
+            ("QUIRO\u{301}FANOS", "Quiro\u{301}fanos"),
+            ("Hospitales de Día", "Hospitales De Día"),
+        ] {
+            assert_eq!(prettify_label(input), expected, "{input}");
+        }
     }
 
     #[test]

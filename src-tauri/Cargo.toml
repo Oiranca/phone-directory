@@ -1,6 +1,6 @@
 [package]
 name = "hospiagenda"
-version = "0.18.0"
+version = "0.19.0"
 description = "HospiAgenda desktop application"
 edition = "2021"
 

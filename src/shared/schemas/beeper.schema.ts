@@ -158,10 +158,10 @@ export const beepersDatasetSchema = z.object({
   for (const membership of dataset.teamMemberships) {
     const key = `${membership.teamId}:${membership.beeperId}`;
     if (!teamIds.has(membership.teamId) || !beeperIds.has(membership.beeperId)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Team memberships must reference existing teams and beepers." });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Las pertenencias a equipos deben referirse a equipos y buscas existentes." });
     }
     if (memberships.has(key)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Team memberships must be unique." });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Las pertenencias a equipos no pueden repetirse." });
     }
     memberships.add(key);
   }

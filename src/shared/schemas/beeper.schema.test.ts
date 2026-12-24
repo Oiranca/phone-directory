@@ -338,14 +338,14 @@ describe("beepersDatasetSchema", () => {
     expect(() => beepersDatasetSchema.parse({
       ...dataset,
       teamMemberships: [{ teamId: "missing", beeperId: validRecord.id }]
-    })).toThrow("Team memberships must reference existing teams and beepers.");
+    })).toThrow("Las pertenencias a equipos deben referirse a equipos y buscas existentes.");
     expect(() => beepersDatasetSchema.parse({
       ...dataset,
       teamMemberships: [
         { teamId: "team_uci", beeperId: validRecord.id },
         { teamId: "team_uci", beeperId: validRecord.id }
       ]
-    })).toThrow("Team memberships must be unique.");
+    })).toThrow("Las pertenencias a equipos no pueden repetirse.");
   });
 
   it("rejects duplicate team IDs and display IDs", () => {

@@ -121,10 +121,10 @@ pub(crate) fn convert_imessage_export(source: &Value) -> Result<Value, String> {
             return Err("El export de buscas contiene una membresía de equipo para un usuario desconocido.".to_owned());
         }
         if !team_ids.contains(team_id) {
-            return Err("Team memberships must reference existing teams and beepers.".to_owned());
+            return Err("Las pertenencias a equipos deben referirse a equipos y buscas existentes.".to_owned());
         }
         if !seen_memberships.insert((team_id, user_id)) {
-            return Err("Team memberships must be unique.".to_owned());
+            return Err("Las pertenencias a equipos no pueden repetirse.".to_owned());
         }
     }
 

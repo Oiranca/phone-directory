@@ -1,3 +1,5 @@
+import { rejectionText } from "./toastMessage.js";
+
 const ABSOLUTE_PATH = /^(\/|[A-Za-z]:[\\/]|\\\\)/u;
 
 export const ABSOLUTE_PATH_ERROR = "Indica una ruta absoluta.";
@@ -12,10 +14,6 @@ export const validateUpdateSourcePath = (value: string): string => {
   if (!path.toLowerCase().endsWith(".json")) return JSON_EXTENSION_ERROR;
   return "";
 };
-
-// Tauri rejects invoke() with a plain string, not an Error.
-const rejectionText = (error: unknown): string =>
-  typeof error === "string" ? error : error instanceof Error ? error.message : "";
 
 /** Maps a backend rejection of the update source path to Spanish, or "" when it is about something else. */
 export const updateSourceRejection = (error: unknown): string => {

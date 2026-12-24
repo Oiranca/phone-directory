@@ -695,10 +695,11 @@ fn import_csv_dataset(
     let _guard = write_lock.0.lock().map_err(|_| "contact write lock failed".to_owned())?;
     let paths = current_managed_paths(&app)?;
     let outcome = tabular_import::confirm_import(&paths, &pending, &import_token, &policies, &audit_log);
-    if outcome.as_ref().map_or_else(|error| error.data_changed, |_| true) {
+    // An import that wrote nothing is not an edit.
+    if outcome.as_ref().map_or_else(|error| error.data_changed, |confirmed| confirmed.wrote) {
         note_auto_backup_edit(&app, &paths, &edit_count);
     }
-    outcome.map_err(|error| error.message)
+    outcome.map(|confirmed| confirmed.result).map_err(|error| error.message)
 }
 
 #[tauri::command]
@@ -872,9 +873,14 @@ fn export_dataset_at_paths(paths: &ManagedPaths, path: &Path) -> Result<serde_js
 
 #[tauri::command]
 fn list_backups(app: tauri::AppHandle) -> Result<Vec<serde_json::Value>, String> {
-    backups::list_backups(&current_managed_paths(&app)?)
+    let paths = current_managed_paths(&app).map_err(|_| "no se pudo resolver la carpeta de datos".to_owned())?;
+    list_backups_at_paths(&paths)
+}
+
+fn list_backups_at_paths(paths: &ManagedPaths) -> Result<Vec<serde_json::Value>, String> {
+    backups::list_backups(paths)
         .map(|items| items.into_iter().map(backup_item_value).collect())
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.technical_detail())
 }
 
 #[tauri::command]
@@ -1695,6 +1701,18 @@ mod tests {
     #[test]
     fn export_beeper_validation_accepts_valid_dataset() {
         assert!(super::validate_beepers_for_export(&valid_beepers()).is_ok());
+    }
+
+    #[test]
+    fn listing_backups_reports_the_technical_detail_of_a_failure() {
+        let paths = initialized_paths();
+        fs::remove_dir_all(&paths.backup_directory).unwrap();
+        fs::write(&paths.backup_directory, b"x").unwrap();
+
+        let message = super::list_backups_at_paths(&paths).unwrap_err();
+
+        assert!(message.starts_with("operación: "), "{message}");
+        assert!(message.contains("código del sistema:"), "{message}");
     }
 
     #[test]

@@ -27,12 +27,11 @@ const basePreview: CsvImportPreviewWithConflicts = {
   previewRows: [],
   conflictCount: 0,
   conflictedRecords: [],
-  policiesResolved: false
 };
 
 const renderPanel = (
   preview: CsvImportPreviewWithConflicts,
-  overrides: Partial<{ isImporting: boolean; isMutating: boolean; isRecomputingCounts: boolean }> = {}
+  overrides: Partial<{ isImporting: boolean; isMutating: boolean; isRecomputingCounts: boolean; isCommittingPolicies: boolean }> = {}
 ) => {
   const onConfirm = vi.fn();
   const onClose = vi.fn();
@@ -43,6 +42,7 @@ const renderPanel = (
       isImporting={overrides.isImporting ?? false}
       isMutating={overrides.isMutating ?? false}
       isRecomputingCounts={overrides.isRecomputingCounts}
+      isCommittingPolicies={overrides.isCommittingPolicies}
       onConfirm={onConfirm}
       onPoliciesChange={onPoliciesChange}
       onClose={onClose}
@@ -130,7 +130,7 @@ describe("CsvImportPreviewPanel", () => {
     vi.useFakeTimers();
     try {
       renderPanel(
-        { ...basePreview, validRowCount: 1, conflictCount: 0, policiesResolved: true },
+        { ...basePreview, validRowCount: 1, conflictCount: 0 },
         { isRecomputingCounts: true }
       );
 
@@ -218,7 +218,7 @@ describe("CsvImportPreviewPanel", () => {
     expect(screen.queryByText(/ya están actualizados/, { exact: false })).not.toBeInTheDocument();
   });
 
-  it("shows incoming and replaced imported-beeper counts", () => {
+  it("says what is filled in, what is added and what is kept", () => {
     renderPanel({
       ...basePreview,
       fileName: "buscas.ods",
@@ -227,8 +227,8 @@ describe("CsvImportPreviewPanel", () => {
       currentBeeperRecordCount: 3
     });
 
-    expect(statusWithText("Se reemplazarán")).toHaveTextContent(
-      "Se reemplazarán los 3 buscas actuales por 2 buscas del archivo. Los buscas importados anteriormente que no estén en el archivo se eliminarán."
+    expect(statusWithText("Se completarán")).toHaveTextContent(
+      "Se completarán los datos que falten en los buscas guardados que estén en el archivo y se añadirán los nuevos; el archivo tiene 2 buscas. Los buscas importados anteriormente que no estén en el archivo se conservarán."
     );
   });
 
@@ -241,8 +241,8 @@ describe("CsvImportPreviewPanel", () => {
       currentBeeperRecordCount: 623
     });
 
-    expect(statusWithText("Se reemplazarán")).toHaveTextContent(
-      "Se reemplazarán los 623 buscas actuales por 130 buscas del archivo. El archivo tenía 231 números de busca; 101 estaban repetidos y se guardarán una sola vez. Los buscas importados anteriormente que no estén en el archivo se eliminarán."
+    expect(statusWithText("Se completarán")).toHaveTextContent(
+      "Se completarán los datos que falten en los buscas guardados que estén en el archivo y se añadirán los nuevos; el archivo tiene 130 buscas. El archivo tenía 231 números de busca; 101 estaban repetidos y se guardarán una sola vez. Los buscas importados anteriormente que no estén en el archivo se conservarán."
     );
   });
 
@@ -616,7 +616,6 @@ describe("CsvImportPreviewPanel", () => {
       mergedRecordCount: 1,
       updatedCount: 1,
       conflictCount: 1,
-      policiesResolved: false,
       conflictedRecords: [
         {
           recordIndex: 0,
@@ -646,11 +645,15 @@ describe("CsvImportPreviewPanel", () => {
       ]
     };
 
-    it("blocks confirmation until conflict policies are selected", () => {
-      renderPanel(conflictPreview);
+    it("tells the operator every conflict is combined by default and allows confirming", () => {
+      renderPanel({
+        ...conflictPreview,
+        conflictedRecords: conflictPreview.conflictedRecords.map((conflict) => ({ ...conflict, selectedPolicy: "merge-fields" as const }))
+      });
 
-      expect(screen.getByRole("alert")).toHaveTextContent("Para cada uno elige qué hacer");
-      expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeDisabled();
+      expect(statusWithText("Todas se combinarán por defecto")).toHaveTextContent("cambia cualquiera antes de confirmar");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeEnabled();
     });
 
     it("calls onPoliciesChange when a policy is selected", () => {
@@ -661,10 +664,9 @@ describe("CsvImportPreviewPanel", () => {
       expect(onPoliciesChange).toHaveBeenCalledWith([0], "merge-fields");
     });
 
-    it("enables confirmation when all conflict policies are resolved", () => {
+    it("keeps confirmation enabled after a conflict is changed from the default", () => {
       renderPanel({
         ...conflictPreview,
-        policiesResolved: true,
         conflictedRecords: [
           {
             ...conflictPreview.conflictedRecords[0]!,
@@ -673,7 +675,7 @@ describe("CsvImportPreviewPanel", () => {
         ]
       });
 
-      expect(statusWithText("Todas las políticas")).toBeInTheDocument();
+      expect(statusWithText("Todas se combinarán por defecto")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Confirmar importación/ })).not.toBeDisabled();
     });
   });
@@ -692,7 +694,6 @@ describe("CsvImportPreviewPanel", () => {
       mergedRecordCount: 1,
       updatedCount: 1,
       conflictCount: 1,
-      policiesResolved: false,
       conflictedRecords: [
         {
           recordIndex: 0,
@@ -731,6 +732,108 @@ describe("CsvImportPreviewPanel", () => {
       ).toBeInTheDocument();
     });
 
+    it("names the fields that differ in one line on the conflict card", () => {
+      renderPanel({
+        ...customFieldsOnlyConflictPreview,
+        conflictedRecords: [
+          {
+            ...customFieldsOnlyConflictPreview.conflictedRecords[0]!,
+            customFieldsOnlyDiff: false,
+            differingFields: ["department", "notes", "phoneKind"]
+          }
+        ]
+      });
+
+      expect(
+        screen.getByText(/^Distinto en: departamento, notas, tipo de teléfono\.$/)
+      ).toBeInTheDocument();
+    });
+
+    it("names every field the backend can report in Spanish and never shows a raw key", () => {
+      // Pinned by the Rust test kept_differences_names_exactly_the_fields_the_renderer_labels.
+      const rustKeys = ["displayName", "notes", "department", "service", "area", "specialty", "role", "schedule", "center", "building", "floor", "room", "locationText", "sector", "section", "customFields", "phoneKind"];
+      renderPanel({
+        ...customFieldsOnlyConflictPreview,
+        conflictedRecords: [
+          { ...customFieldsOnlyConflictPreview.conflictedRecords[0]!, customFieldsOnlyDiff: false, differingFields: rustKeys }
+        ]
+      });
+
+      const line = screen.getByText(/^Distinto en:/).textContent ?? "";
+      const labels = line.replace(/^Distinto en: /, "").replace(/\.$/, "").split(", ");
+      expect(labels).toHaveLength(rustKeys.length);
+      expect(new Set(labels).size).toBe(rustKeys.length);
+      for (const key of rustKeys) {
+        // "sector" is the same word in Spanish; every other key must not leak.
+        if (key !== "sector") expect(line).not.toContain(key);
+      }
+    });
+
+    it("writes the room label without a doubled period", () => {
+      renderPanel({
+        ...customFieldsOnlyConflictPreview,
+        conflictedRecords: [
+          { ...customFieldsOnlyConflictPreview.conflictedRecords[0]!, customFieldsOnlyDiff: false, differingFields: ["room"] }
+        ]
+      });
+
+      expect(screen.getByText("Distinto en: habitación.")).toBeInTheDocument();
+    });
+
+    it("leaves a custom-field-only difference to its own note", () => {
+      renderPanel({
+        ...customFieldsOnlyConflictPreview,
+        conflictedRecords: [
+          { ...customFieldsOnlyConflictPreview.conflictedRecords[0]!, customFieldsOnlyDiff: true, differingFields: ["customFields"] }
+        ]
+      });
+
+      expect(screen.queryByText(/Distinto en:/)).not.toBeInTheDocument();
+      expect(screen.getByText(/la diferencia está en un campo personalizado/i)).toBeInTheDocument();
+    });
+
+    it("shows the differing-fields line whatever policy the card has", () => {
+      renderPanel({
+        ...customFieldsOnlyConflictPreview,
+        conflictedRecords: [
+          { ...customFieldsOnlyConflictPreview.conflictedRecords[0]!, customFieldsOnlyDiff: false, differingFields: ["notes"], selectedPolicy: "overwrite" }
+        ]
+      });
+
+      expect(screen.getByText("Distinto en: notas.")).toBeInTheDocument();
+    });
+
+    it("shows no differing-fields line when nothing differs", () => {
+      renderPanel({
+        ...customFieldsOnlyConflictPreview,
+        conflictedRecords: [
+          {
+            ...customFieldsOnlyConflictPreview.conflictedRecords[0]!,
+            customFieldsOnlyDiff: false,
+            differingFields: []
+          }
+        ]
+      });
+
+      expect(screen.queryByText(/Distinto en:/)).not.toBeInTheDocument();
+    });
+
+    it("keeps Cerrar disabled while the policies are committing but not while only the counts recompute", () => {
+      const committing = renderPanel(basePreview, { isCommittingPolicies: true });
+      expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeDisabled();
+      committing.unmount();
+
+      renderPanel(basePreview, { isRecomputingCounts: true });
+      expect(screen.getByRole("button", { name: "Cerrar vista previa" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeDisabled();
+    });
+
+    it("tells that Combinar also adds buscas", () => {
+      renderPanel(customFieldsOnlyConflictPreview);
+
+      expect(screen.getByText(/teléfonos, correos, etiquetas y campos personalizados se añaden; de los buscas se añaden los que falten y se conservan los guardados/i)).toBeInTheDocument();
+    });
+
     it("does not show the notice for a regular conflict without customFieldsOnlyDiff", () => {
       renderPanel({
         ...customFieldsOnlyConflictPreview,
@@ -761,7 +864,6 @@ describe("CsvImportPreviewPanel", () => {
       mergedRecordCount: 1,
       updatedCount: 1,
       conflictCount: 1,
-      policiesResolved: false,
       conflictedRecords: [
         {
           recordIndex: 0,
@@ -928,7 +1030,6 @@ describe("CsvImportPreviewPanel", () => {
         mergedRecordCount: 1,
         updatedCount: 1,
         conflictCount: 1,
-        policiesResolved: false,
         conflictedRecords: [
           {
             recordIndex: 0,
@@ -978,7 +1079,6 @@ describe("CsvImportPreviewPanel", () => {
         mergedRecordCount: 1,
         updatedCount: 1,
         conflictCount: 1,
-        policiesResolved: false,
         conflictedRecords: [
           {
             recordIndex: 0,
@@ -1035,7 +1135,6 @@ describe("CsvImportPreviewPanel", () => {
         mergedRecordCount: 1,
         updatedCount: 1,
         conflictCount: 1,
-        policiesResolved: false,
         conflictedRecords: [
           {
             recordIndex: 0,
@@ -1094,7 +1193,6 @@ describe("CsvImportPreviewPanel", () => {
         mergedRecordCount: 1,
         updatedCount: 1,
         conflictCount: 1,
-        policiesResolved: false,
         conflictedRecords: [
           {
             recordIndex: 0,
@@ -1169,7 +1267,6 @@ describe("CsvImportPreviewPanel", () => {
         mergedRecordCount: 1,
         updatedCount: 1,
         conflictCount: 1,
-        policiesResolved: false,
         conflictedRecords: [
           {
             recordIndex: 0,
@@ -1203,7 +1300,6 @@ describe("CsvImportPreviewPanel", () => {
       mergedRecordCount: 1,
       updatedCount: 1,
       conflictCount: 1,
-      policiesResolved: false,
       conflictedRecords: [
         {
           recordIndex: 0,
@@ -1458,7 +1554,6 @@ describe("CsvImportPreviewPanel", () => {
       mergedRecordCount: 2,
       updatedCount: 2,
       conflictCount: 2,
-      policiesResolved: false,
       conflictedRecords: [
         {
           recordIndex: 0,
@@ -1597,6 +1692,14 @@ describe("CsvImportPreviewPanel", () => {
       expect(screen.getByRole("combobox", { name: /Política para seleccionados/ })).toBeInTheDocument();
     });
 
+    it("the bulk selector starts on Combinar", () => {
+      renderPanel(twoConflictPreview);
+
+      fireEvent.click(screen.getByRole("checkbox", { name: /Seleccionar todos/ }));
+
+      expect(screen.getByRole("combobox", { name: /Política para seleccionados/ })).toHaveValue("merge-fields");
+    });
+
     it("apply-to-selected calls onPoliciesChange once with the selected conflicts", () => {
       const { onPoliciesChange } = renderPanel(twoConflictPreview);
 
@@ -1678,19 +1781,9 @@ describe("CsvImportPreviewPanel", () => {
       expect(onPoliciesChange).toHaveBeenCalledTimes(2);
     });
 
-    // --- resolved-gate still holds ---
-
-    it("confirm button is still disabled when conflicts are unresolved after bulk deselect", () => {
-      renderPanel(twoConflictPreview);
-
-      // policiesResolved is false on twoConflictPreview — gate must hold
-      expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeDisabled();
-    });
-
-    it("confirm button is enabled after all policies are resolved (policiesResolved: true)", () => {
+    it("confirm button is enabled with the default policies", () => {
       renderPanel({
         ...twoConflictPreview,
-        policiesResolved: true,
         conflictedRecords: twoConflictPreview.conflictedRecords.map((c) => ({
           ...c,
           selectedPolicy: "merge-fields" as const
@@ -1836,7 +1929,6 @@ describe("CsvImportPreviewPanel", () => {
       const bigPreview: CsvImportPreviewWithConflicts = {
         ...makeRowsPreview(101),
         conflictCount: 1,
-        policiesResolved: false,
         conflictedRecords: [
           {
             recordIndex: 0,
@@ -1964,7 +2056,6 @@ describe("CsvImportPreviewPanel", () => {
       mergedRecordCount: count,
       updatedCount: count,
       conflictCount: count,
-      policiesResolved: false,
       conflictedRecords: Array.from({ length: count }, (_, i) => ({
         recordIndex: i,
         importedRecord: {
@@ -2106,7 +2197,6 @@ describe("CsvImportPreviewPanel", () => {
       mergedRecordCount: 1,
       updatedCount: 1,
       conflictCount: 1,
-      policiesResolved: false,
       conflictedRecords: [
         {
           recordIndex: 0,
@@ -2157,7 +2247,7 @@ describe("CsvImportPreviewPanel", () => {
 
       expect(
         screen.getByText(
-          "Se fusionan ambos contactos. Los teléfonos, correos y etiquetas se combinan; las notas y otros campos del contacto existente se conservan."
+          "Rellena los campos vacíos del contacto existente con los datos del archivo; los valores ya guardados se conservan. Los teléfonos, correos, etiquetas y campos personalizados se añaden; de los buscas se añaden los que falten y se conservan los guardados."
         )
       ).toBeInTheDocument();
     });
@@ -2197,7 +2287,7 @@ describe("CsvImportPreviewPanel", () => {
       const descEl = document.getElementById(descId!);
       expect(descEl).toBeInTheDocument();
       expect(descEl).toHaveTextContent(
-        "Se fusionan ambos contactos. Los teléfonos, correos y etiquetas se combinan; las notas y otros campos del contacto existente se conservan."
+        "Rellena los campos vacíos del contacto existente con los datos del archivo; los valores ya guardados se conservan. Los teléfonos, correos, etiquetas y campos personalizados se añaden; de los buscas se añaden los que falten y se conservan los guardados."
       );
     });
   });
@@ -2219,7 +2309,6 @@ describe("CsvImportPreviewPanel", () => {
         mergedRecordCount: 1,
         updatedCount: 1,
         conflictCount: 1,
-        policiesResolved: false,
         conflictedRecords: [
           {
             recordIndex: 0,
@@ -2269,7 +2358,6 @@ describe("CsvImportPreviewPanel", () => {
         mergedRecordCount: 1,
         updatedCount: 1,
         conflictCount: 1,
-        policiesResolved: false,
         conflictedRecords: [
           {
             recordIndex: 0,
@@ -2319,7 +2407,6 @@ describe("CsvImportPreviewPanel", () => {
       mergedRecordCount: 1,
       updatedCount: 1,
       conflictCount: 1,
-      policiesResolved: false,
       conflictedRecords: [
         {
           recordIndex: 0,
@@ -2349,27 +2436,7 @@ describe("CsvImportPreviewPanel", () => {
 
     // Item 3 — resolution counter
 
-    it("shows '0 de N resueltos' counter when there are unresolved conflicts", () => {
-      renderPanel(oneConflictPreview);
-
-      expect(screen.getByText(/0 de 1 resueltos/)).toBeInTheDocument();
-    });
-
-    it("resolution counter reflects resolved count when a policy is set", () => {
-      renderPanel({
-        ...oneConflictPreview,
-        conflictedRecords: [
-          {
-            ...oneConflictPreview.conflictedRecords[0]!,
-            selectedPolicy: "skip" as const
-          }
-        ]
-      });
-
-      expect(screen.getByText(/1 de 1 resueltos/)).toBeInTheDocument();
-    });
-
-    it("does not render the counter when there are no conflicts", () => {
+    it("does not render a resolved counter", () => {
       renderPanel(basePreview);
 
       expect(screen.queryByText(/de \d+ resueltos/)).not.toBeInTheDocument();
@@ -2422,7 +2489,7 @@ describe("CsvImportPreviewPanel", () => {
       ]
     };
 
-    it("shows the accessible ConfirmDialog (not window.confirm) before closing if some but not all conflicts are resolved", () => {
+    it("shows the accessible ConfirmDialog (not window.confirm) before closing when a conflict was changed from the default", () => {
       const confirmSpy = vi.spyOn(window, "confirm");
 
       const { onClose } = renderPanel(twoConflictsOneResolvedPreview);
@@ -2435,7 +2502,7 @@ describe("CsvImportPreviewPanel", () => {
       expect(onClose).not.toHaveBeenCalled();
 
       const dialog = screen.getByRole("dialog", { name: "Cerrar vista previa" });
-      expect(dialog).toHaveTextContent("Tienes conflictos resueltos. Si cierras ahora sin importar, perderás ese trabajo.");
+      expect(dialog).toHaveTextContent("Has cambiado la decisión de algún conflicto. Si cierras sin importar el archivo, se perderá ese cambio.");
       expect(within(dialog).getByRole("button", { name: "Cerrar igualmente" })).toBeInTheDocument();
       expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeInTheDocument();
 
@@ -2476,6 +2543,25 @@ describe("CsvImportPreviewPanel", () => {
       expect(onClose).toHaveBeenCalledOnce();
     });
 
+    it("cannot be closed while the policies are still being applied", () => {
+      renderPanel(oneConflictPreview, { isCommittingPolicies: true });
+
+      expect(screen.getByRole("button", { name: /Cerrar vista previa/ })).toBeDisabled();
+    });
+
+    it("closes without showing the ConfirmDialog while every conflict still has the default policy", () => {
+      const { onClose } = renderPanel({
+        ...oneConflictPreview,
+        conflictedRecords: [{ ...oneConflictPreview.conflictedRecords[0]!, selectedPolicy: "merge-fields" as const }]
+      });
+
+      expect(screen.getByRole("radio", { name: "Combinar" })).toBeChecked();
+      fireEvent.click(screen.getByRole("button", { name: /Cerrar vista previa/ }));
+
+      expect(screen.queryByRole("dialog", { name: "Cerrar vista previa" })).not.toBeInTheDocument();
+      expect(onClose).toHaveBeenCalledOnce();
+    });
+
     it("closes without showing the ConfirmDialog when no policies have been resolved yet", () => {
       const { onClose } = renderPanel(oneConflictPreview);
 
@@ -2492,7 +2578,6 @@ describe("CsvImportPreviewPanel", () => {
     it("shows the ConfirmDialog even when all conflicts are resolved (work would still be lost)", () => {
       const { onClose } = renderPanel({
         ...oneConflictPreview,
-        policiesResolved: true,
         conflictedRecords: [
           { ...oneConflictPreview.conflictedRecords[0]!, selectedPolicy: "overwrite" as const }
         ]
@@ -2526,7 +2611,6 @@ describe("CsvImportPreviewPanel", () => {
         mergedRecordCount: 21,
         updatedCount: 21,
         conflictCount: 21,
-        policiesResolved: false,
         conflictedRecords: Array.from({ length: 21 }, (_, i) => ({
           recordIndex: i,
           importedRecord: {

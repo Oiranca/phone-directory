@@ -11,7 +11,7 @@ use cap_std::fs::Dir;
 use serde_json::Value;
 
 use crate::{
-    contacts_settings::{configured_paths, default_contacts, parse_contacts_bytes as parse_dataset_bytes, write_contacts, AppSettings, ContactsDataset, ContactsSettingsError},
+    contacts_settings::{configured_paths, configured_paths_without_writing, default_contacts, parse_contacts_bytes as parse_dataset_bytes, write_contacts, AppSettings, ContactsDataset, ContactsSettingsError},
     data_paths::ManagedPaths,
     fs_json::{ensure_private_directory, filesystem_error, open_verified_directory, read_file, write_new_file, FileAccessError},
 };
@@ -44,6 +44,18 @@ impl std::error::Error for BackupError {}
 impl From<FileAccessError> for BackupError { fn from(error: FileAccessError) -> Self { Self::File(error) } }
 impl From<ContactsSettingsError> for BackupError { fn from(error: ContactsSettingsError) -> Self { Self::Contacts(error) } }
 
+impl BackupError {
+    /// Operation, I/O kind and raw OS code when there is one; never a file or directory name.
+    pub fn technical_detail(&self) -> String {
+        match self {
+            Self::File(error) | Self::Contacts(ContactsSettingsError::File(error)) => error.technical_detail(),
+            Self::Contacts(_) => "datos de configuración no válidos".to_owned(),
+            Self::InvalidBackupName => "nombre de copia de seguridad no válido".to_owned(),
+            Self::EmptyBackup => "copia de seguridad vacía".to_owned(),
+        }
+    }
+}
+
 pub struct BackupItem {
     pub file_name: String,
     pub created_at: String,
@@ -71,9 +83,17 @@ pub fn create_beepers_delete_backup(paths: &ManagedPaths) -> Result<String, Back
 }
 
 pub fn list_backups(paths: &ManagedPaths) -> Result<Vec<BackupItem>, BackupError> {
-    let (_, backup_directory, _) = configured_paths(paths)?;
-    ensure_private_directory(&backup_directory)?;
-    let directory = open_directory(&backup_directory)?;
+    let (_, backup_directory, _) = configured_paths_without_writing(paths)?;
+    // Listing is read-only: a missing directory means no backups yet, and is not created.
+    let directory = match open_verified_directory(&backup_directory) {
+        Ok(directory) => directory,
+        // Only an existing parent proves the directory is simply absent; a missing ancestor
+        // (an unplugged drive) stays an error.
+        Err(error) if error.kind() == io::ErrorKind::NotFound && backup_directory.parent().is_some_and(Path::is_dir) => {
+            return Ok(Vec::new())
+        }
+        Err(error) => return Err(error.into()),
+    };
     let mut backups = Vec::new();
     for entry in directory.entries().map_err(|error| file_error("list backups", &backup_directory, error))? {
         let entry = entry.map_err(|error| file_error("list backups", &backup_directory, error))?;
@@ -317,6 +337,117 @@ mod tests {
 
         assert!(backup.starts_with("auto-backup-"));
         assert!(paths.backup_directory.join(backup).is_file());
+        fs::remove_dir_all(paths.app_data_root).unwrap();
+    }
+
+    #[test]
+    fn listing_rebases_legacy_stale_paths_in_memory_without_rewriting_settings() {
+        // A legacy settings file (no managedPaths) from the same-named root on a drive that is gone.
+        let paths = managed_paths(&temporary_directory().join("mac"));
+        fs::create_dir_all(&paths.data_directory).unwrap();
+        fs::create_dir_all(&paths.backup_directory).unwrap();
+        write_contacts(&paths.contacts_file_path, &default_contacts()).unwrap();
+        let stale_root = temporary_directory().join("mac");
+        let mut settings = default_settings(&paths);
+        settings["dataFilePath"] = json!(stale_root.join("data").join("contacts.json"));
+        settings["backupDirectoryPath"] = json!(stale_root.join("backups"));
+        settings.as_object_mut().unwrap().remove("managedPaths");
+        fs::write(&paths.settings_file_path, serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
+        let before = fs::read(&paths.settings_file_path).unwrap();
+        fs::write(paths.backup_directory.join("contacts-current.json"), b"{}").unwrap();
+
+        let listed = list_backups(&paths).unwrap();
+
+        assert_eq!(fs::read(&paths.settings_file_path).unwrap(), before);
+        assert_eq!(listed.len(), 1, "the rebased backup directory is the one listed");
+        fs::remove_dir_all(paths.app_data_root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn listing_a_missing_backup_directory_is_empty_and_does_not_create_it() {
+        let paths = initialized_paths();
+        fs::remove_dir_all(&paths.backup_directory).unwrap();
+
+        let listed = list_backups(&paths).unwrap();
+
+        assert!(listed.is_empty());
+        assert!(!paths.backup_directory.exists());
+        fs::remove_dir_all(paths.app_data_root).unwrap();
+    }
+
+    #[test]
+    fn technical_detail_names_operation_kind_and_raw_os_code_but_no_path_name() {
+        let error = BackupError::File(file_error("list backups", Path::new("/home/alice-secret/backups/alice-secret.json"), io::Error::from_raw_os_error(13)));
+
+        assert_eq!(error.technical_detail(), "operación: listar copias de seguridad; tipo de error: permiso denegado (PermissionDenied); código del sistema: 13");
+    }
+
+    #[test]
+    fn technical_detail_names_common_kinds_in_spanish_with_the_raw_identifier() {
+        let label = |kind: io::ErrorKind| BackupError::File(file_error("list backups", Path::new("x"), io::Error::from(kind))).technical_detail();
+
+        for (kind, expected) in [
+            (io::ErrorKind::PermissionDenied, "permiso denegado (PermissionDenied)"),
+            (io::ErrorKind::NotFound, "no encontrado (NotFound)"),
+            (io::ErrorKind::AlreadyExists, "ya existe (AlreadyExists)"),
+            (io::ErrorKind::InvalidInput, "entrada no válida (InvalidInput)"),
+            (io::ErrorKind::InvalidData, "datos no válidos (InvalidData)"),
+            (io::ErrorKind::ReadOnlyFilesystem, "sistema de archivos de solo lectura (ReadOnlyFilesystem)"),
+            (io::ErrorKind::TimedOut, "tiempo de espera agotado (TimedOut)"),
+            (io::ErrorKind::Interrupted, "operación interrumpida (Interrupted)"),
+            (io::ErrorKind::WouldBlock, "recurso ocupado (WouldBlock)"),
+            (io::ErrorKind::UnexpectedEof, "fin de archivo inesperado (UnexpectedEof)"),
+            (io::ErrorKind::BrokenPipe, "otro (BrokenPipe)"),
+        ] {
+            assert_eq!(label(kind), format!("operación: listar copias de seguridad; tipo de error: {expected}"));
+        }
+    }
+
+    #[test]
+    fn technical_detail_omits_the_os_code_when_there_is_none() {
+        let error = BackupError::File(file_error("list backups", Path::new("/home/alice-secret"), io::Error::from(io::ErrorKind::InvalidInput)));
+
+        assert_eq!(error.technical_detail(), "operación: listar copias de seguridad; tipo de error: entrada no válida (InvalidInput)");
+    }
+
+    #[test]
+    fn technical_detail_covers_file_errors_wrapped_by_the_settings_layer() {
+        let file = file_error("open directory", Path::new("/home/alice-secret"), io::Error::from_raw_os_error(13));
+        let error = BackupError::Contacts(crate::contacts_settings::ContactsSettingsError::File(file));
+
+        assert_eq!(error.technical_detail(), "operación: abrir directorio; tipo de error: permiso denegado (PermissionDenied); código del sistema: 13");
+    }
+
+    #[test]
+    fn technical_detail_falls_back_to_a_spanish_message_for_other_errors() {
+        assert_eq!(BackupError::InvalidBackupName.technical_detail(), "nombre de copia de seguridad no válido");
+    }
+
+    #[test]
+    fn listing_under_a_missing_parent_directory_is_an_error() {
+        let paths = initialized_paths();
+        let mut settings = default_settings(&paths);
+        settings["backupDirectoryPath"] = json!(paths.app_data_root.join("unplugged").join("backups"));
+        settings["managedPaths"]["backupDirectoryPath"] = json!(false);
+        write_settings(&paths.settings_file_path, &settings).unwrap();
+
+        assert!(list_backups(&paths).is_err());
+        assert!(!paths.app_data_root.join("unplugged").exists());
+        fs::remove_dir_all(paths.app_data_root).unwrap();
+    }
+
+    #[test]
+    fn a_backup_directory_that_is_a_file_fails_with_a_technical_detail() {
+        let paths = initialized_paths();
+        fs::remove_dir_all(&paths.backup_directory).unwrap();
+        fs::write(&paths.backup_directory, b"x").unwrap();
+
+        let error = list_backups(&paths).err().expect("listing fails");
+
+        let detail = error.technical_detail();
+        assert!(detail.contains("tipo de error:"), "{detail}");
+        assert!(detail.contains("código del sistema:"), "{detail}");
+        assert!(!detail.contains("backups"), "{detail}");
         fs::remove_dir_all(paths.app_data_root).unwrap();
     }
 

@@ -27,8 +27,10 @@ use crate::import_rows::{build_rows_preview, ParsedRows};
 use beepers::{parse_beeper_sheets, BeeperSheet, BeepersParseResult, ParsedBeeperRecord};
 use deadline::Deadline;
 use grid::CellBudget;
+pub(crate) use merge::GENERIC_AGENDA_DISPLAY_NAME;
 use profile::{detect_sheet_profile, is_beepers_sheet, summarize_detected_format, DetectionConfidence, SheetParser};
 use row::ImportRow;
+pub(crate) use text::normalize_display_name;
 use workbook::SheetData;
 
 pub(crate) const MAX_IMPORT_SIZE_BYTES: usize = 5 * 1024 * 1024;

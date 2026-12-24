@@ -3,6 +3,7 @@ import type { ContactRecord } from "../../../shared/types/contact";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
 import { searchRecords } from "../../services/search.service";
 import type { DirectoryFilters } from "../../services/search.service";
+import { isInServiceDepartments } from "../../services/directory-index";
 import type { DirectoryIndexItem } from "../../services/directory-index";
 import { StatePanel } from "../feedback/StatePanel";
 import { DirectoryPagination, RESULTS_PER_PAGE } from "./DirectoryPagination";
@@ -30,8 +31,8 @@ export const DirectoryServiceModal = ({ item, records, onClose }: DirectoryServi
   const [currentPage, setCurrentPage] = useState(1);
   const backdropClose = useBackdropClose(onClose);
 
-  // Same free-text search as the Agenda, on purpose: a service is whatever the Agenda's search finds for its query.
-  const serviceRecords = useMemo(() => searchRecords(records, item.query, FILTERS), [records, item.query]);
+  // A service is the contacts whose department is one of its sheets; the box then searches inside that subset.
+  const serviceRecords = useMemo(() => records.filter((record) => isInServiceDepartments(record, item)), [records, item]);
   const results = useMemo(() => searchRecords(serviceRecords, innerQuery, FILTERS), [serviceRecords, innerQuery]);
   const totalPages = Math.max(1, Math.ceil(results.length / RESULTS_PER_PAGE));
   const pageRecords = results.slice((currentPage - 1) * RESULTS_PER_PAGE, currentPage * RESULTS_PER_PAGE);
@@ -50,9 +51,10 @@ export const DirectoryServiceModal = ({ item, records, onClose }: DirectoryServi
     searchRef.current?.focus();
   }, []);
 
+  // The list is the scroll container: a new page or a new query starts at its top.
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
-  }, [currentPage]);
+  }, [currentPage, innerQuery]);
 
   return (
     <dialog
@@ -63,9 +65,9 @@ export const DirectoryServiceModal = ({ item, records, onClose }: DirectoryServi
         event.preventDefault();
         onClose();
       }}
-      className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border-0 p-6 shadow-xl backdrop:bg-slate-900/50 focus:outline-hidden"
+      className="h-[min(90vh,52rem)] w-full max-w-2xl overflow-y-auto rounded-3xl border-0 p-6 shadow-xl backdrop:bg-slate-900/50 focus:outline-hidden"
     >
-      <div className="flex max-h-[calc(90vh-3rem)] flex-col gap-4">
+      <div className="flex h-full flex-col gap-4">
         <div className="flex items-center justify-between gap-4">
           <h2 id={titleId} className="text-xl font-semibold text-scs-ink">{item.label}</h2>
           <button
@@ -99,16 +101,18 @@ export const DirectoryServiceModal = ({ item, records, onClose }: DirectoryServi
           </p>
         </div>
         {results.length === 0 ? (
-          <StatePanel
-            title="Sin resultados"
-            message={hasSearchText ? "No se han encontrado resultados para esta búsqueda." : "No hay contactos en este servicio."}
-          />
+          <div className="flex flex-1 flex-col justify-center">
+            <StatePanel
+              title="Sin resultados"
+              message={hasSearchText ? "No se han encontrado resultados para esta búsqueda." : "No hay contactos en este servicio."}
+            />
+          </div>
         ) : (
           <ul
             ref={listRef}
             tabIndex={0}
             aria-label={`Resultados de ${item.label}`}
-            className="focus-ring -m-2 flex min-h-48 flex-1 flex-col gap-3 overflow-y-auto p-2"
+            className="focus-ring -m-2 flex min-h-32 flex-1 flex-col gap-3 overflow-y-auto p-2 [scrollbar-gutter:stable]"
           >
             {pageRecords.map((record) => (
               <DirectoryResultCard key={record.id} record={record} />

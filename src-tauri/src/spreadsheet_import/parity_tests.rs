@@ -23,6 +23,39 @@ fn tauri_outcome(source_name: &str, bytes: &[u8]) -> Value {
     }
 }
 
+/// The department Electron wrote for a sheet name: lowercase, with a capital
+/// after every non-word character, so a letter after an accented one was
+/// capitalised too ("QuiróFanos") and acronyms were lowered ("Umi").
+fn electron_title_case(value: &str) -> String {
+    let mut out = String::new();
+    let mut previous_is_word = false;
+    for c in value.to_lowercase().chars().map(|c| if c == '_' || c == '-' { ' ' } else { c }) {
+        let is_word = c.is_ascii_alphanumeric() || c == '_';
+        out.push(if is_word && !previous_is_word { c.to_ascii_uppercase() } else { c });
+        previous_is_word = is_word;
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether the Tauri output equals the Electron golden, except that a sheet's
+/// department may be the properly title-cased spelling of the golden's. A
+/// department differs only when the golden is exactly what Electron would have
+/// written for the Tauri value; every other difference still counts.
+fn equals_golden(tauri: &Value, golden: &Value) -> bool {
+    match (tauri, golden) {
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter().all(|(key, value)| match (key.as_str(), value, b.get(key)) {
+                    ("department", Value::String(text), Some(Value::String(old))) => text == old || electron_title_case(text) == *old,
+                    (_, value, Some(other)) => equals_golden(value, other),
+                    (_, _, None) => false,
+                })
+        }
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| equals_golden(x, y)),
+        _ => tauri == golden,
+    }
+}
+
 /// Names of the fixtures in `directory` whose output differs from the golden.
 fn mismatched_fixtures(directory: &str) -> (usize, Vec<String>) {
     let mut workbooks: Vec<PathBuf> = fs::read_dir(fixtures_root().join(directory))
@@ -39,7 +72,7 @@ fn mismatched_fixtures(directory: &str) -> (usize, Vec<String>) {
             let golden: Value = serde_json::from_slice(&fs::read(golden_path).expect("golden file exists")).expect("golden file is JSON");
             let source_name = golden["sourceName"].as_str().expect("golden names its source file");
 
-            tauri_outcome(source_name, &fs::read(workbook).expect("fixture is readable")) != golden["outcome"]
+            !equals_golden(&tauri_outcome(source_name, &fs::read(workbook).expect("fixture is readable")), &golden["outcome"])
         })
         .map(|workbook| workbook.file_name().expect("fixture has a name").to_string_lossy().into_owned())
         .collect();
@@ -137,7 +170,7 @@ fn mismatched_previews(directory: &str) -> (usize, Vec<String>) {
             let golden: Value = serde_json::from_slice(&fs::read(format!("{workbook}.golden.json")).expect("golden file exists")).expect("golden file is JSON");
             let source_name = golden["sourceName"].as_str().expect("golden names its source file");
 
-            tauri_preview(source_name, &fs::read(workbook).expect("fixture is readable")) != Ok(expected)
+            !tauri_preview(source_name, &fs::read(workbook).expect("fixture is readable")).is_ok_and(|actual| equals_golden(&actual, &expected))
         })
         .map(|workbook| PathBuf::from(workbook).file_name().expect("fixture has a name").to_string_lossy().into_owned())
         .collect();

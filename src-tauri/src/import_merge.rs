@@ -9,15 +9,20 @@ use serde_json::{json, Map, Value};
 
 use crate::{
     import_rows::js_trim,
-    json_import::{dedupe_phones, label_phones_sequentially, strip_legacy_phone_flags},
+    json_import::{dedupe_phones, strip_legacy_phone_flags},
     normalized_phone,
+    spreadsheet_import::{normalize_display_name, GENERIC_AGENDA_DISPLAY_NAME},
 };
 
 pub(crate) const INVALID_POLICIES: &str = "Las políticas de conflicto no tienen un formato válido.";
 const STALE_POLICIES: &str = "Hay políticas de conflicto para filas que ya no tienen conflicto. Vuelve a preparar la importación.";
-const UNRESOLVED_CONFLICTS: &str = "Resuelve todos los conflictos antes de importar.";
 /// One selection per conflicting row at most, and an import has at most this many rows.
 const MAX_POLICY_SELECTIONS: usize = 5000;
+
+/// What an import does with a conflict the user has not decided: fill the
+/// stored record's gaps and keep everything it already says. The preview, the
+/// counts and the confirmation all fall back to it, so they cannot disagree.
+pub(crate) const DEFAULT_POLICY: MergePolicy = MergePolicy::MergeFields;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum MergePolicy {
@@ -36,7 +41,7 @@ impl MergePolicy {
         }
     }
 
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Overwrite => "overwrite",
             Self::Skip => "skip",
@@ -108,14 +113,20 @@ fn present(value: Option<&Value>) -> Option<&Value> {
 }
 
 /// The keys under which a record is considered the same contact as another:
-/// its type, placement and phones or emails, or its type, name and phones.
+/// its type, placement and phones or emails, or its name (compared without
+/// case, accents or extra spaces) and phones.
+///
+/// The name key leaves out the type, the department and the placement: those
+/// change between imports of the same sheet, and the same name with the same
+/// set of phones is the same contact.
 pub(crate) fn stable_merge_keys(record: &Value) -> Vec<String> {
     let mut phones: Vec<String> = list_at(record, "/contactMethods/phones").iter().map(|phone| normalized_phone(string_at(phone, "/number"))).filter(|number| !number.is_empty()).collect();
     phones.sort();
+    phones.dedup();
     let mut emails: Vec<String> = list_at(record, "/contactMethods/emails").iter().map(|email| lowered(string_at(email, "/address"))).filter(|address| !address.is_empty()).collect();
     emails.sort();
     let record_type = lowered(string_at(record, "/type"));
-    let display_name = lowered(string_at(record, "/displayName"));
+    let display_name = normalize_display_name(string_at(record, "/displayName"));
     let base = [record_type.clone(), lowered(string_at(record, "/organization/department")), lowered(string_at(record, "/organization/service")), lowered(string_at(record, "/location/text"))].join("|");
 
     let mut keys = Vec::new();
@@ -125,8 +136,9 @@ pub(crate) fn stable_merge_keys(record: &Value) -> Vec<String> {
     if !emails.is_empty() {
         keys.push(format!("{base}|emails:{}", emails.join(",")));
     }
-    if !display_name.is_empty() && !phones.is_empty() {
-        let by_name = format!("{record_type}|{display_name}|phones:{}", phones.join(","));
+    // A placeholder name shared by unrelated contacts is never an identity.
+    if !display_name.is_empty() && display_name != GENERIC_AGENDA_DISPLAY_NAME && !phones.is_empty() {
+        let by_name = format!("name:{display_name}|phones:{}", phones.join(","));
         if !keys.contains(&by_name) {
             keys.push(by_name);
         }
@@ -259,6 +271,67 @@ impl Comparable {
     }
 }
 
+/// True when merging `imported` into `existing` under the default policy would
+/// change nothing a user sees. The comparison is made on the merge result, not
+/// on the imported record: merging keeps the stored external id, type, name and
+/// notes, so a row that differs from the stored record only in those is not a
+/// conflict, and importing the same file again finds nothing to decide.
+fn merge_changes_nothing(existing: &Value, imported: &Value) -> bool {
+    same_content(existing, &merge_record_fields(existing, imported, "", ""))
+}
+
+/// The text of a value as it is compared: without case, accents or extra spaces.
+fn compared_text(value: Option<&Value>) -> Option<String> {
+    value.and_then(Value::as_str).map(normalize_display_name).filter(|text| !text.is_empty())
+}
+
+/// Both texts are filled in and say different things.
+fn texts_differ(stored: Option<&Value>, imported: Option<&Value>) -> bool {
+    matches!((compared_text(stored), compared_text(imported)), (Some(stored), Some(imported)) if stored != imported)
+}
+
+const ORGANIZATION_FIELDS: [&str; 6] = ["department", "service", "area", "specialty", "role", "schedule"];
+const LOCATION_FIELDS: [&str; 7] = ["center", "building", "floor", "room", "text", "sector", "section"];
+
+/// The values the file gives that differ from a stored one merging keeps, named
+/// as the renderer labels them: the name and notes, the placement fields, the
+/// location, the value of a custom field with the same key, and the kind of a
+/// phone the record already holds.
+///
+/// Never named: an empty value or one equal after normalisation (they say
+/// nothing), the generic placeholder name and the kind "other" (the importers
+/// fill those in when the sheet has nothing), and the external id and type
+/// (not what a user reads; merging keeps the stored ones).
+fn kept_differences(existing: &Value, imported: &Value) -> Vec<&'static str> {
+    let differs_at = |pointer: &str| texts_differ(existing.pointer(pointer), imported.pointer(pointer));
+    let mut named = Vec::new();
+    if compared_text(imported.get("displayName")).is_some_and(|name| name != GENERIC_AGENDA_DISPLAY_NAME) && differs_at("/displayName") {
+        named.push("displayName");
+    }
+    if differs_at("/notes") {
+        named.push("notes");
+    }
+    named.extend(ORGANIZATION_FIELDS.into_iter().filter(|field| differs_at(&format!("/organization/{field}"))));
+    named.extend(LOCATION_FIELDS.into_iter().filter(|field| differs_at(&format!("/location/{field}"))).map(|field| if field == "text" { "locationText" } else { field }));
+    let custom_differs = list_at(imported, "/customFields").iter().any(|field| {
+        let key = lowered(string_at(field, "/key"));
+        list_at(existing, "/customFields").iter().any(|stored| lowered(string_at(stored, "/key")) == key && texts_differ(stored.get("value"), field.get("value")))
+    });
+    if custom_differs {
+        named.push("customFields");
+    }
+    let kind_differs = list_at(imported, "/contactMethods/phones").iter().any(|phone| {
+        let key = phone_key(phone);
+        !key.is_empty()
+            && compared_text(phone.get("kind")).is_some_and(|kind| kind != "other")
+            && list_at(existing, "/contactMethods/phones").iter().filter(|stored| phone_key(stored) == key).any(|stored| texts_differ(stored.get("kind"), phone.get("kind")))
+    });
+    if kind_differs {
+        named.push("phoneKind");
+    }
+    named
+}
+
 /// True when importing `imported` over `existing` would change nothing a user
 /// sees. Beepers never count: a pager code can coincide with an unrelated extension.
 fn same_content(existing: &Value, imported: &Value) -> bool {
@@ -360,7 +433,8 @@ pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Valu
 
         if let Some((found, matched_by)) = matched {
             let existing = &stored[found.record_index];
-            if !same_content(existing, record) {
+            let kept = kept_differences(existing, record);
+            if !merge_changes_nothing(existing, record) || !kept.is_empty() {
                 let mut conflict = json!({
                     "recordIndex": import_index,
                     "importedRecord": conflict_summary(record),
@@ -369,6 +443,8 @@ pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Valu
                     "matchingRecordSource": "existing",
                     "conflictType": found.conflict_type.as_str(),
                     "conflictReasonKey": matched_by.reason_key(),
+                    "selectedPolicy": DEFAULT_POLICY.as_str(),
+                    "differingFields": kept,
                     "customFieldsOnlyDiff": differs_only_in_custom_fields(existing, record),
                 });
                 if let Some(value) = shared_contact_value(matched_by, record, existing) {
@@ -402,23 +478,16 @@ pub(crate) fn parse_policy_selections(selections: &[Value]) -> Result<Vec<Policy
         .ok_or_else(|| INVALID_POLICIES.to_owned())
 }
 
-/// Requires exactly one policy for every conflict and none for any other row.
+/// The policy of every conflict: the selection when there is one, the default
+/// otherwise. A selection for a row that is not a conflict is refused.
 pub(crate) fn resolve_policies(conflicts: &[Value], selections: &[PolicySelection]) -> Result<HashMap<usize, MergePolicy>, String> {
     let conflict_indexes: HashSet<usize> = conflicts.iter().filter_map(|conflict| conflict["recordIndex"].as_u64()).map(|index| index as usize).collect();
-    let mut policies = HashMap::new();
+    let mut policies: HashMap<usize, MergePolicy> = conflict_indexes.iter().map(|index| (*index, DEFAULT_POLICY)).collect();
     for (record_index, policy) in selections {
         let record_index = usize::try_from(*record_index).ok().filter(|index| conflict_indexes.contains(index)).ok_or_else(|| STALE_POLICIES.to_owned())?;
         policies.insert(record_index, *policy);
     }
-    if policies.len() < conflict_indexes.len() {
-        return Err(UNRESOLVED_CONFLICTS.to_owned());
-    }
     Ok(policies)
-}
-
-/// The policy the preview assumes for every conflict before the user chooses.
-pub(crate) fn overwrite_all(conflicts: &[Value]) -> HashMap<usize, MergePolicy> {
-    conflicts.iter().filter_map(|conflict| conflict["recordIndex"].as_u64()).map(|index| (index as usize, MergePolicy::Overwrite)).collect()
 }
 
 fn touch(record: &mut Value, timestamp: &str, editor: &str) {
@@ -438,6 +507,18 @@ fn phone_key(phone: &Value) -> String {
     if number.is_empty() { number } else { format!("{number}|{}", normalized_phone(string_at(phone, "/extension"))) }
 }
 
+/// A pager is keyed on its digits when its code is plain numeric text ("22-22"
+/// equals "2222"), and on the trimmed lowercase text when it has letters or no
+/// digits ("A12" differs from "B12", "S/N" is kept). Only a blank code has an
+/// empty key, and blank codes are never added. A stored pager annotated with
+/// letters ("1111 (noche)") therefore has a text key and does not match the
+/// file's plain "1111": that one is added once, then stays stable.
+fn beeper_key(beeper: &Value) -> String {
+    let text = lowered(string_at(beeper, "/number"));
+    let digits = normalized_phone(&text);
+    if digits.is_empty() || text.chars().any(char::is_alphabetic) { text } else { digits }
+}
+
 fn email_key(email: &Value) -> String {
     lowered(string_at(email, "/address"))
 }
@@ -447,12 +528,14 @@ fn social_key(social: &Value) -> String {
 }
 
 /// The stored entries followed by the imported ones the stored list lacks.
-fn with_missing_entries(stored: &[Value], imported: &[Value], key: fn(&Value) -> String) -> Vec<Value> {
-    let known: HashSet<String> = stored.iter().map(key).collect();
-    let missing = imported.iter().filter(|entry| {
+/// With `once_per_key` an entry repeated inside the file is added once; the
+/// contact methods keep every row, as `keep_first_primary` settles their flags.
+fn with_missing_entries(stored: &[Value], imported: &[Value], key: fn(&Value) -> String, once_per_key: bool) -> Vec<Value> {
+    let mut known: HashSet<String> = stored.iter().map(key).collect();
+    let missing: Vec<&Value> = imported.iter().filter(|entry| {
         let key = key(entry);
-        !key.is_empty() && !known.contains(&key)
-    });
+        !key.is_empty() && !known.contains(&key) && (!once_per_key || known.insert(key))
+    }).collect();
     stored.iter().chain(missing).cloned().collect()
 }
 
@@ -479,10 +562,15 @@ fn union_of_strings(stored: &[Value], imported: &[Value]) -> Value {
     json!(union)
 }
 
+/// A value that says something: not absent, null or blank text.
+fn filled(value: Option<&Value>) -> Option<&Value> {
+    present(value).filter(|value| value.as_str().is_none_or(|text| !js_trim(text).is_empty()))
+}
+
 fn fill_missing(target: &mut Value, source: &Value, fields: &[&str]) {
     for field in fields {
-        if present(target.get(*field)).is_none() {
-            if let Some(value) = present(source.get(*field)) {
+        if filled(target.get(*field)).is_none() {
+            if let Some(value) = filled(source.get(*field)) {
                 target[*field] = value.clone();
             }
         }
@@ -490,29 +578,29 @@ fn fill_missing(target: &mut Value, source: &Value, fields: &[&str]) {
 }
 
 /// Fills the gaps of the stored record from the imported one. Stored values
-/// win, except the beepers, where the imported file is the authority.
+/// win, and so do the stored beepers: the file only adds the ones missing.
 fn merge_record_fields(current: &Value, imported: &Value, timestamp: &str, editor: &str) -> Value {
     let imported_phones = dedupe_phones(list_at(imported, "/contactMethods/phones").to_vec());
     let phones = dedupe_phones(list_at(current, "/contactMethods/phones").to_vec());
     let stored_phone_count = phones.len();
-    let mut phones = with_missing_entries(&phones, &imported_phones, phone_key);
-    if phones.len() > stored_phone_count {
-        label_phones_sequentially(&mut phones);
+    let mut phones = with_missing_entries(&phones, &imported_phones, phone_key, false);
+    for (index, phone) in phones.iter_mut().enumerate().skip(stored_phone_count) {
+        phone["label"] = Value::String(format!("Número {}", index + 1));
     }
-    let mut emails = with_missing_entries(list_at(current, "/contactMethods/emails"), list_at(imported, "/contactMethods/emails"), email_key);
-    let mut socials = with_missing_entries(list_at(current, "/contactMethods/socials"), list_at(imported, "/contactMethods/socials"), social_key);
+    let mut emails = with_missing_entries(list_at(current, "/contactMethods/emails"), list_at(imported, "/contactMethods/emails"), email_key, false);
+    let mut socials = with_missing_entries(list_at(current, "/contactMethods/socials"), list_at(imported, "/contactMethods/socials"), social_key, false);
     for entries in [&mut phones, &mut emails, &mut socials] {
         keep_first_primary(entries);
     }
 
     let mut merged = current.clone();
     fill_missing(&mut merged, imported, &["externalId", "notes"]);
-    fill_missing(&mut merged["organization"], &imported["organization"], &["department", "service", "area", "specialty", "role", "schedule"]);
+    fill_missing(&mut merged["organization"], &imported["organization"], &ORGANIZATION_FIELDS);
     if present(imported.get("location")).is_some() {
         if present(merged.get("location")).is_none() {
             merged["location"] = json!({});
         }
-        fill_missing(&mut merged["location"], &imported["location"], &["center", "building", "floor", "room", "text", "sector", "section"]);
+        fill_missing(&mut merged["location"], &imported["location"], &LOCATION_FIELDS);
     }
     merged["contactMethods"] = json!({ "phones": phones, "emails": emails, "socials": socials });
     merged["aliases"] = union_of_strings(list_at(current, "/aliases"), list_at(imported, "/aliases"));
@@ -522,7 +610,7 @@ fn merge_record_fields(current: &Value, imported: &Value, timestamp: &str, edito
         merged["customFields"] = Value::Array(custom_fields);
     }
     if !list_at(imported, "/beepers").is_empty() {
-        merged["beepers"] = imported["beepers"].clone();
+        merged["beepers"] = json!(with_missing_entries(list_at(current, "/beepers"), list_at(imported, "/beepers"), beeper_key, true));
     }
     touch(&mut merged, timestamp, editor);
     merged
@@ -573,10 +661,11 @@ pub(crate) fn merge_imported_records(
         // An earlier row may already have changed this record, so a row equal
         // to what was stored before the import is as much a no-op as one equal
         // to the record as it stands now.
-        let changes_nothing = same_content(&records[match_index], record) || stored.get(match_index).is_some_and(|original| same_content(original, record));
+        let changes_nothing = merge_changes_nothing(&records[match_index], record) || stored.get(match_index).is_some_and(|original| merge_changes_nothing(original, record));
         if selected.is_none() && changes_nothing {
-            if !list_at(record, "/beepers").is_empty() && !same_beepers(&records[match_index], record) {
-                records[match_index]["beepers"] = record["beepers"].clone();
+            let beepers = with_missing_entries(list_at(&records[match_index], "/beepers"), list_at(record, "/beepers"), beeper_key, true);
+            if beepers.len() > list_at(&records[match_index], "/beepers").len() {
+                records[match_index]["beepers"] = Value::Array(beepers);
                 touch(&mut records[match_index], timestamp, editor);
                 outcome.updated_count += 1;
             } else {
@@ -585,7 +674,7 @@ pub(crate) fn merge_imported_records(
             continue;
         }
 
-        let policy = selected.unwrap_or(MergePolicy::Overwrite);
+        let policy = selected.unwrap_or(DEFAULT_POLICY);
         let applied = outcome.policy_counts.get(policy.as_str()).and_then(Value::as_u64).unwrap_or(0);
         outcome.policy_counts.insert(policy.as_str().to_owned(), Value::from(applied + 1));
         let next = match policy {
@@ -594,7 +683,6 @@ pub(crate) fn merge_imported_records(
             MergePolicy::MergeFields => {
                 let merged = merge_record_fields(&records[match_index], record, timestamp, editor);
                 if same_content(&records[match_index], &merged) && same_beepers(&records[match_index], &merged) {
-                    outcome.unchanged_count += 1;
                     continue;
                 }
                 merged
@@ -656,7 +744,32 @@ mod tests {
         let right = with(record("b", "ANA PÉREZ", "(922)000001"), "/contactMethods/emails", json!([{ "id": "x", "address": "ana@hospital.local", "isPrimary": false }]));
 
         assert_eq!(stable_merge_keys(&left), stable_merge_keys(&right));
-        assert_eq!(stable_merge_keys(&left), vec!["person|uci|||phones:922000001", "person|uci|||emails:ana@hospital.local", "person|ana pérez|phones:922000001"]);
+        assert_eq!(stable_merge_keys(&left), vec!["person|uci|||phones:922000001", "person|uci|||emails:ana@hospital.local", "name:ana perez|phones:922000001"]);
+    }
+
+    #[test]
+    fn the_name_key_keeps_a_leading_word_and_ignores_case_accents_and_spacing() {
+        let name_key = |name: &str| stable_merge_keys(&record("a", name, "111")).pop().unwrap();
+
+        assert_eq!(name_key("  A Coruña   Salud "), "name:a coruna salud|phones:111");
+        assert_eq!(name_key("A. Coruña"), "name:a. coruna|phones:111");
+        assert_eq!(name_key("ANTICOAGULACIÓN"), name_key("Anticoagulacio\u{301}n"));
+    }
+
+    #[test]
+    fn the_generic_placeholder_name_has_no_name_key() {
+        let keys = stable_merge_keys(&record("a", "Facultativo/a", "111"));
+
+        assert!(keys.iter().all(|key| !key.starts_with("name:")));
+        assert_eq!(keys.len(), 1);
+    }
+
+    #[test]
+    fn two_placeholder_rows_with_the_same_phones_are_not_merged_by_name() {
+        let stored = agenda_record("cnt_old", "agenda-1-x", "Facultativo/a", "other", Some("UCI"), &["111"]);
+        let incoming = agenda_record("cnt_csv_0001", "agenda-9-y", "FACULTATIVO/A", "other", Some("Urgencias"), &["111"]);
+
+        assert_eq!(merge(vec![stored], &[incoming], &[]).created_count, 1);
     }
 
     #[test]
@@ -711,6 +824,8 @@ mod tests {
             "matchingRecordSource": "existing",
             "conflictType": "phone-match",
             "conflictReasonKey": "conflict_reason.phone_match",
+            "selectedPolicy": "merge-fields",
+            "differingFields": [],
             "matchingFieldValue": "1-1-1",
             "customFieldsOnlyDiff": false
         }));
@@ -744,9 +859,9 @@ mod tests {
 
     #[test]
     fn a_difference_only_in_custom_fields_is_flagged() {
-        let stored = with(record("cnt_a", "Ana", "111"), "/customFields", json!([{ "id": "cf_1", "key": "Turno", "value": "Noche" }]));
+        let imported = with(record("cnt_csv_0001", "Ana", "111"), "/customFields", json!([{ "id": "cf_1", "key": "Turno", "value": "Noche" }]));
 
-        let conflicts = detect_conflicts(&[stored], &[record("cnt_csv_0001", "Ana", "111")]);
+        let conflicts = detect_conflicts(&[record("cnt_a", "Ana", "111")], &[imported]);
 
         assert_eq!(conflicts[0]["customFieldsOnlyDiff"], true);
     }
@@ -760,7 +875,7 @@ mod tests {
         let outcome = merge(vec![stored], &imported, &[]);
 
         assert_eq!(counts(&outcome), (0, 1, 0));
-        assert_eq!(outcome.contacts["records"][0]["beepers"], json!([{ "number": "2222" }]));
+        assert_eq!(outcome.contacts["records"][0]["beepers"], json!([{ "number": "1111" }, { "number": "2222" }]));
         assert_eq!(outcome.contacts["records"][0]["audit"]["updatedBy"], "Marta");
         assert_eq!(outcome.contacts["records"][0]["audit"]["createdBy"], "Antes");
     }
@@ -889,13 +1004,13 @@ mod tests {
     }
 
     #[test]
-    fn merge_fields_that_adds_nothing_counts_as_unchanged_and_does_not_touch_the_audit() {
+    fn merge_fields_that_adds_nothing_changes_nothing_and_does_not_touch_the_audit() {
         let stored = with(record("cnt_a", "Ana", "111"), "/notes", json!("Vieja"));
         let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/notes", json!("Nueva"))];
 
         let outcome = merge(vec![stored.clone()], &imported, &[(0, MergePolicy::MergeFields)]);
 
-        assert_eq!(counts(&outcome), (0, 0, 1));
+        assert_eq!(counts(&outcome), (0, 0, 0), "a decided conflict is not also counted as unchanged");
         assert_eq!(outcome.contacts["records"], json!([stored]));
     }
 
@@ -980,14 +1095,403 @@ mod tests {
     }
 
     #[test]
-    fn every_conflict_needs_a_policy_and_no_other_row_may_have_one() {
+    fn a_conflict_without_a_selection_takes_the_default_and_no_other_row_may_have_one() {
         let conflicts = [json!({ "recordIndex": 1 }), json!({ "recordIndex": 4 })];
 
-        assert_eq!(resolve_policies(&conflicts, &[(1, MergePolicy::Skip)]).unwrap_err(), UNRESOLVED_CONFLICTS);
+        assert_eq!(DEFAULT_POLICY, MergePolicy::MergeFields);
+        assert_eq!(resolve_policies(&conflicts, &[]).unwrap(), HashMap::from([(1, MergePolicy::MergeFields), (4, MergePolicy::MergeFields)]));
         assert_eq!(resolve_policies(&conflicts, &[(1, MergePolicy::Skip), (4, MergePolicy::Skip), (2, MergePolicy::Skip)]).unwrap_err(), STALE_POLICIES);
         assert_eq!(resolve_policies(&conflicts, &[(-1, MergePolicy::Skip)]).unwrap_err(), STALE_POLICIES);
-        let resolved = resolve_policies(&conflicts, &[(1, MergePolicy::Skip), (4, MergePolicy::MergeFields)]).unwrap();
-        assert_eq!(resolved, HashMap::from([(1, MergePolicy::Skip), (4, MergePolicy::MergeFields)]));
+        let resolved = resolve_policies(&conflicts, &[(1, MergePolicy::Skip), (4, MergePolicy::Overwrite)]).unwrap();
+        assert_eq!(resolved, HashMap::from([(1, MergePolicy::Skip), (4, MergePolicy::Overwrite)]));
         assert!(resolve_policies(&[], &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn every_detected_conflict_carries_the_default_policy_as_its_selection() {
+        let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/notes", json!("Nueva"))];
+
+        let conflicts = detect_conflicts(&[record("cnt_a", "Ana", "111")], &imported);
+
+        assert_eq!(conflicts[0]["selectedPolicy"], "merge-fields");
+    }
+
+    #[test]
+    fn a_row_without_a_selection_is_merged_not_overwritten() {
+        let stored = with(with(record("cnt_a", "Ana", "111"), "/notes", json!("Vieja")), "/externalId", json!("uci-1"));
+        let imported = [with(with(with(record("cnt_csv_0001", "Ana Cambiada", "111"), "/externalId", json!("uci-1")), "/notes", json!("Nueva")), "/organization/service", json!("Admisión"))];
+
+        let outcome = merge(vec![stored], &imported, &[]);
+
+        assert_eq!(counts(&outcome), (0, 1, 0));
+        let merged = &outcome.contacts["records"][0];
+        assert_eq!((merged["displayName"].as_str(), merged["notes"].as_str(), merged["organization"]["service"].as_str()), (Some("Ana"), Some("Vieja"), Some("Admisión")));
+        assert_eq!(Value::Object(outcome.policy_counts), json!({ "merge-fields": 1 }));
+    }
+
+    #[test]
+    fn a_value_the_file_gives_differently_from_a_stored_one_is_a_conflict_that_merging_leaves_unchanged() {
+        let stored = with(record("cnt_a", "Ana", "111"), "/notes", json!("Vieja"));
+        let imported = with(record("cnt_csv_0001", "Ana", "111"), "/notes", json!("Nueva"));
+
+        let conflicts = detect_conflicts(std::slice::from_ref(&stored), std::slice::from_ref(&imported));
+        let policies = resolve_policies(&conflicts, &[]).unwrap();
+        let kept = merge_imported_records(&dataset(vec![stored.clone()]), std::slice::from_ref(&imported), "Marta", NOW, &policies).unwrap();
+
+        assert_eq!((conflicts.len(), conflicts[0]["selectedPolicy"].as_str()), (1, Some("merge-fields")));
+        assert_eq!(counts(&kept), (0, 0, 0));
+        assert_eq!(kept.contacts["records"], json!([stored]));
+    }
+
+    #[test]
+    fn overwriting_a_differing_value_takes_the_file_and_the_next_import_finds_no_conflict() {
+        let stored = with(record("cnt_a", "Ana", "111"), "/notes", json!("Vieja"));
+        let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/notes", json!("Nueva"))];
+
+        let overwritten = merge(vec![stored], &imported, &[(0, MergePolicy::Overwrite)]);
+
+        assert_eq!(counts(&overwritten), (0, 1, 0));
+        assert_eq!(overwritten.contacts["records"][0]["notes"], "Nueva");
+        let stored_after: Vec<Value> = overwritten.contacts["records"].as_array().unwrap().clone();
+        assert!(detect_conflicts(&stored_after, &imported).is_empty());
+    }
+
+    #[test]
+    fn each_kept_value_that_differs_is_a_conflict_and_is_named() {
+        let plain = || record("cnt_a", "Ana", "111");
+        let incoming = || record("cnt_csv_0001", "Ana", "111");
+        let stored_with = |pointer: &str, value: Value| with(plain(), pointer, value);
+        let incoming_with = |pointer: &str, value: Value| with(incoming(), pointer, value);
+        let mut cases = vec![
+            ("displayName", plain(), with(incoming(), "/displayName", json!("Ana María"))),
+            ("notes", stored_with("/notes", json!("Vieja")), incoming_with("/notes", json!("Nueva"))),
+            ("department", plain(), incoming_with("/organization/department", json!("Urgencias"))),
+            ("customFields", stored_with("/customFields", json!([{ "id": "cf_1", "key": "Turno", "value": "Noche" }])), incoming_with("/customFields", json!([{ "id": "cf_2", "key": " turno ", "value": "Día" }]))),
+            ("phoneKind", plain(), incoming_with("/contactMethods/phones/0/kind", json!("mobile"))),
+        ];
+        for field in ["service", "area", "specialty", "role", "schedule"] {
+            cases.push((field, stored_with(&format!("/organization/{field}"), json!("Uno")), incoming_with(&format!("/organization/{field}"), json!("Dos"))));
+        }
+        for field in ["center", "building", "floor", "room", "sector", "section"] {
+            cases.push((field, stored_with("/location", json!({ field: "Uno" })), incoming_with("/location", json!({ field: "Dos" }))));
+        }
+        cases.push(("locationText", stored_with("/location", json!({ "text": "Ala norte" })), incoming_with("/location", json!({ "text": "Ala sur" }))));
+        for (name, stored, imported) in cases {
+            let conflicts = detect_conflicts(&[stored], &[imported]);
+            assert_eq!(conflicts.len(), 1, "{name} was not flagged");
+            assert!(conflicts[0]["differingFields"].as_array().unwrap().contains(&json!(name)), "{name} was not named: {}", conflicts[0]["differingFields"]);
+        }
+    }
+
+    #[test]
+    fn a_phone_kind_the_importer_defaulted_is_not_something_the_file_said() {
+        let stored = with(record("cnt_a", "Ana", "111"), "/contactMethods/phones/0/kind", json!("internal"));
+        let defaulted = with(record("cnt_csv_0001", "Ana", "111"), "/contactMethods/phones/0/kind", json!("other"));
+
+        assert!(detect_conflicts(std::slice::from_ref(&stored), &[defaulted]).is_empty());
+    }
+
+    #[test]
+    fn the_generic_placeholder_name_never_differs_from_a_stored_name() {
+        let stored = record("cnt_a", "Dra. Pérez", "111");
+        let imported = record("cnt_csv_0001", "Facultativo/a", "111");
+
+        assert!(detect_conflicts(&[stored], &[imported]).is_empty());
+    }
+
+    #[test]
+    fn a_stored_blank_value_counts_as_missing_and_is_filled() {
+        let stored = with(with(with(with(record("cnt_a", "Ana", "111"), "/organization/service", json!("")), "/notes", json!("  ")), "/externalId", json!("")), "/location", json!({ "text": "" }));
+        let mut incoming = with(with(record("cnt_csv_0001", "Ana", "111"), "/organization/service", json!("Citas")), "/notes", json!("Nota"));
+        incoming["externalId"] = json!("uci-1");
+        incoming["location"] = json!({ "text": "Ala sur" });
+
+        let conflicts = detect_conflicts(std::slice::from_ref(&stored), std::slice::from_ref(&incoming));
+        let outcome = merge(vec![stored], &[incoming], &[]);
+
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(counts(&outcome), (0, 1, 0));
+        let merged = &outcome.contacts["records"][0];
+        assert_eq!((merged["organization"]["service"].as_str(), merged["notes"].as_str(), merged["externalId"].as_str(), merged["location"]["text"].as_str()), (Some("Citas"), Some("Nota"), Some("uci-1"), Some("Ala sur")));
+        assert!(conflicts[0]["differingFields"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_conflict_that_merging_leaves_unchanged_is_counted_as_neither_updated_nor_unchanged() {
+        let stored = with(record("cnt_a", "Ana", "111"), "/notes", json!("Vieja"));
+        let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/notes", json!("Nueva")), record("cnt_csv_0002", "Luis", "222")];
+
+        let conflicts = detect_conflicts(std::slice::from_ref(&stored), &imported);
+        let policies = resolve_policies(&conflicts, &[]).unwrap();
+        let outcome = merge_imported_records(&dataset(vec![stored]), &imported, "Marta", NOW, &policies).unwrap();
+
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(counts(&outcome), (1, 0, 0));
+    }
+
+    #[test]
+    fn merging_keeps_the_stored_beepers_and_adds_the_ones_the_file_has_that_are_missing() {
+        let stored = with(record("cnt_a", "Ana", "111"), "/beepers", json!([{ "number": "1111" }, { "number": "3333", "label": "Noche" }]));
+        let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/beepers", json!([{ "number": " 3333 " }, { "number": "2222" }]))];
+
+        assert!(detect_conflicts(std::slice::from_ref(&stored), &imported).is_empty());
+        let first = merge(vec![stored], &imported, &[]);
+
+        assert_eq!(counts(&first), (0, 1, 0));
+        assert_eq!(first.contacts["records"][0]["beepers"], json!([{ "number": "1111" }, { "number": "3333", "label": "Noche" }, { "number": "2222" }]));
+        let second = merge_imported_records(&first.contacts, &imported, "Marta", NOW, &HashMap::new()).unwrap();
+        assert_eq!(counts(&second), (0, 0, 1));
+        assert_eq!(second.contacts["records"], first.contacts["records"]);
+    }
+
+    #[test]
+    fn a_pager_code_without_digits_or_with_letters_is_kept_and_compared_as_written() {
+        let stored = with(record("cnt_a", "Ana", "111"), "/beepers", json!([{ "number": "A12" }, { "number": "22-22" }]));
+        let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/beepers", json!([{ "number": " a12 " }, { "number": "B12" }, { "number": "S/N" }, { "number": "2222" }]))];
+
+        let outcome = merge(vec![stored], &imported, &[]);
+
+        let numbers: Vec<&str> = outcome.contacts["records"][0]["beepers"].as_array().unwrap().iter().map(|b| b["number"].as_str().unwrap()).collect();
+        assert_eq!(numbers, ["A12", "22-22", "B12", "S/N"]);
+    }
+
+    #[test]
+    fn an_email_repeated_in_the_file_keeps_the_primary_flag_of_the_later_row() {
+        let stored = record("cnt_a", "Ana", "111");
+        let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/contactMethods/emails", json!([{ "address": "a@x.es", "isPrimary": false }, { "address": "a@x.es", "isPrimary": true }]))];
+
+        let outcome = merge(vec![stored], &imported, &[]);
+
+        let emails = outcome.contacts["records"][0]["contactMethods"]["emails"].as_array().unwrap();
+        assert!(emails.iter().any(|email| email["isPrimary"] == json!(true)), "{emails:?}");
+    }
+
+    #[test]
+    fn kept_differences_names_exactly_the_fields_the_renderer_labels() {
+        let stored = json!({
+            "displayName": "Ana", "notes": "a",
+            "organization": { "department": "a", "service": "a", "area": "a", "specialty": "a", "role": "a", "schedule": "a" },
+            "location": { "center": "a", "building": "a", "floor": "a", "room": "a", "text": "a", "sector": "a", "section": "a" },
+            "customFields": [{ "key": "Turno", "value": "a" }],
+            "contactMethods": { "phones": [{ "number": "111", "kind": "internal" }] }
+        });
+        let mut imported = stored.clone();
+        imported["displayName"] = json!("Beatriz");
+        imported["notes"] = json!("b");
+        for field in ORGANIZATION_FIELDS { imported["organization"][field] = json!("b"); }
+        for field in LOCATION_FIELDS { imported["location"][field] = json!("b"); }
+        imported["customFields"][0]["value"] = json!("b");
+        imported["contactMethods"]["phones"][0]["kind"] = json!("mobile");
+
+        let mut named = kept_differences(&stored, &imported);
+        named.sort_unstable();
+
+        // The renderer labels these in CsvImportPreviewPanel (differing-field labels test).
+        let mut expected = vec!["displayName", "notes", "department", "service", "area", "specialty", "role", "schedule", "center", "building", "floor", "room", "locationText", "sector", "section", "customFields", "phoneKind"];
+        expected.sort_unstable();
+        assert_eq!(named, expected);
+    }
+
+    #[test]
+    fn a_blank_pager_number_is_never_added() {
+        let stored = with(record("cnt_a", "Ana", "111"), "/beepers", json!([{ "number": "1111" }]));
+        let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/beepers", json!([{ "number": "  " }]))];
+
+        assert_eq!(counts(&merge(vec![stored], &imported, &[])), (0, 0, 1));
+    }
+
+    #[test]
+    fn a_pager_repeated_inside_the_file_is_added_once() {
+        let stored = with(record("cnt_a", "Ana", "111"), "/beepers", json!([{ "number": "1111" }]));
+        let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/beepers", json!([{ "number": "2222" }, { "number": "22-22" }]))];
+
+        let outcome = merge(vec![stored], &imported, &[]);
+
+        assert_eq!(outcome.contacts["records"][0]["beepers"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_conflict_merged_by_default_also_keeps_the_stored_beepers() {
+        let stored = with(with(record("cnt_a", "Ana", "111"), "/notes", json!("Vieja")), "/beepers", json!([{ "number": "1111" }]));
+        let imported = [with(with(record("cnt_csv_0001", "Ana", "111"), "/organization/service", json!("Citas")), "/beepers", json!([{ "number": "2222" }]))];
+
+        let outcome = merge(vec![stored], &imported, &[(0, MergePolicy::MergeFields)]);
+
+        assert_eq!(outcome.contacts["records"][0]["beepers"], json!([{ "number": "1111" }, { "number": "2222" }]));
+    }
+
+    #[test]
+    fn values_that_are_empty_or_equal_after_normalisation_do_not_make_a_conflict() {
+        let stored = with(with(with(record("cnt_a", "Ana", "111"), "/notes", json!("Turno de Noche")), "/organization/service", json!("Admisión")), "/location", json!({ "text": "Ala norte" }));
+        let mut imported = with(record("cnt_csv_0001", " ANA ", "111"), "/notes", json!(" turno de noche "));
+        imported["organization"] = json!({ "department": "UCI", "service": "ADMISION", "area": "" });
+        imported["location"] = json!({ "text": "", "floor": "" });
+
+        assert!(detect_conflicts(&[stored], &[imported]).is_empty());
+    }
+
+    #[test]
+    fn rows_that_differ_only_in_external_id_or_type_stay_quiet() {
+        let stored = with(with(record("cnt_a", "Ana", "111"), "/externalId", json!("uci-1")), "/type", json!("service"));
+        let imported = [with(with(record("cnt_csv_0001", "Ana", "111"), "/externalId", json!("moved-9")), "/type", json!("other"))];
+
+        assert!(detect_conflicts(std::slice::from_ref(&stored), &imported).is_empty());
+        let outcome = merge(vec![stored.clone()], &imported, &[]);
+        assert_eq!(counts(&outcome), (0, 0, 1));
+        assert!(outcome.policy_counts.is_empty());
+        assert_eq!(outcome.contacts["records"], json!([stored]));
+    }
+
+    #[test]
+    fn merging_a_new_phone_keeps_the_label_of_the_stored_ones_and_numbers_the_added_one() {
+        let stored = with(with(record("cnt_a", "Ana", "111"), "/contactMethods/phones/0/label", json!("Secretaría")), "/externalId", json!("uci-1"));
+        let mut incoming = with(record("cnt_csv_0001", "Ana", "111"), "/externalId", json!("uci-1"));
+        incoming["contactMethods"]["phones"] = json!([
+            { "id": "p1", "label": "Número 1", "number": "111", "kind": "internal", "isPrimary": false },
+            { "id": "p2", "label": "Número 2", "number": "222", "kind": "internal", "isPrimary": false }
+        ]);
+
+        let outcome = merge(vec![stored], &[incoming], &[]);
+
+        let labels: Vec<&str> = outcome.contacts["records"][0]["contactMethods"]["phones"].as_array().unwrap().iter().map(|phone| phone["label"].as_str().unwrap()).collect();
+        assert_eq!(labels, ["Secretaría", "Número 2"]);
+    }
+
+    #[test]
+    fn importing_moved_and_retyped_rows_twice_under_the_default_changes_nothing_the_second_time() {
+        let stored: Vec<Value> = agenda_fixture(1, false).into_iter().map(|record| with(with(record, "/type", json!("service")), "/organization/department", Value::Null)).collect();
+        let moved: Vec<Value> = agenda_fixture(7, true).into_iter().map(|record| with(record, "/notes", json!("Nota del archivo"))).collect();
+        let dataset = dataset(stored);
+
+        let conflicts = detect_conflicts(dataset["records"].as_array().unwrap(), &moved);
+        let first = merge_imported_records(&dataset, &moved, "Marta", NOW, &resolve_policies(&conflicts, &[]).unwrap()).unwrap();
+        let second_conflicts = detect_conflicts(first.contacts["records"].as_array().unwrap(), &moved);
+        let second = merge_imported_records(&first.contacts, &moved, "Marta", "2026-03-02T10:00:00.000Z", &resolve_policies(&second_conflicts, &[]).unwrap()).unwrap();
+
+        assert_eq!((counts(&first), conflicts.len()), ((0, 3, 0), 3));
+        assert_eq!((counts(&second), second_conflicts.len()), ((0, 0, 3), 0));
+        assert!(second.policy_counts.is_empty());
+        assert_eq!(second.contacts["records"], first.contacts["records"]);
+        let kept = &first.contacts["records"][0];
+        assert_eq!((kept["type"].as_str(), kept["externalId"].as_str()), (Some("service"), Some("a-1-ANTICOAGULACIÓN")));
+        assert_eq!(kept["organization"]["department"], "A");
+    }
+
+    fn agenda_record(id: &str, external_id: &str, name: &str, record_type: &str, department: Option<&str>, phones: &[&str]) -> Value {
+        let numbers: Vec<Value> = phones.iter().enumerate().map(|(index, number)| json!({ "id": format!("ph_{index}"), "label": format!("Número {}", index + 1), "number": number, "kind": "internal", "isPrimary": false, "confidential": false, "noPatientSharing": false })).collect();
+        let mut organization = json!({ "service": name });
+        if let Some(department) = department {
+            organization["department"] = json!(department);
+        }
+        let mut record = with(record(id, name, "0"), "/contactMethods/phones", Value::Array(numbers));
+        record = with(record, "/type", json!(record_type));
+        record = with(record, "/organization", organization);
+        with(record, "/externalId", json!(external_id))
+    }
+
+    /// The shape the earlier import stored: no department, and a type the sheet no longer yields.
+    fn legacy_anticoagulation() -> Value {
+        agenda_record("cnt_old", "agenda-36-anticoagulacion-anticoagulacion", "Anticoagulación", "service", None, &["79425", "70319"])
+    }
+
+    #[test]
+    fn a_row_matches_the_stored_contact_with_the_same_name_and_phones_whatever_its_department_type_or_row() {
+        let incoming = agenda_record("cnt_csv_0001", "a-a-370-79425-70319", "ANTICOAGULACIÓN", "other", Some("A"), &["70319", "79425"]);
+
+        let outcome = merge(vec![legacy_anticoagulation()], &[incoming], &[(0, MergePolicy::Overwrite)]);
+
+        assert_eq!(outcome.created_count, 0);
+        assert_eq!(outcome.contacts["records"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn names_match_across_case_accents_composition_and_spacing() {
+        for incoming_name in ["ATENCIÓN AL PACIENTE", "atencion al paciente", "Atencio\u{301}n  al   Paciente ", "Atención al Paciente"] {
+            let stored = agenda_record("cnt_old", "agenda-1-x", "Atención al paciente", "service", None, &["111"]);
+            let incoming = agenda_record("cnt_csv_0001", "other-id", incoming_name, "other", Some("A"), &["111"]);
+
+            assert_eq!(merge(vec![stored], &[incoming], &[(0, MergePolicy::Overwrite)]).created_count, 0, "{incoming_name:?} did not match");
+        }
+    }
+
+    #[test]
+    fn a_name_that_differs_beyond_accents_does_not_match() {
+        let stored = agenda_record("cnt_old", "agenda-1-x", "Atención al paciente", "service", None, &["111"]);
+        let incoming = agenda_record("cnt_csv_0001", "other-id", "Atención al usuario", "service", None, &["111"]);
+
+        assert_eq!(merge(vec![stored], &[incoming], &[]).created_count, 1);
+    }
+
+    #[test]
+    fn a_number_repeated_in_a_phone_list_does_not_change_the_phone_set() {
+        let stored = agenda_record("cnt_old", "agenda-1-x", "Atención al paciente", "service", None, &["111", "222", "111"]);
+        let incoming = agenda_record("cnt_csv_0001", "other-id", "Atención al paciente", "other", Some("A"), &["222", "111"]);
+
+        assert_eq!(merge(vec![stored], &[incoming], &[(0, MergePolicy::Overwrite)]).created_count, 0);
+    }
+
+    #[test]
+    fn the_same_name_with_another_phone_set_is_a_new_contact() {
+        for phones in [&["79425"][..], &["70319"][..], &["70319", "11111"][..], &["79425", "70319", "11111"][..], &["79425", "11111"][..]] {
+            let incoming = agenda_record("cnt_csv_0001", "a-a-370", "ANTICOAGULACIÓN", "service", Some("A"), phones);
+
+            assert_eq!(merge(vec![legacy_anticoagulation()], &[incoming], &[]).created_count, 1, "{phones:?} matched");
+        }
+    }
+
+    #[test]
+    fn another_name_with_the_same_phones_is_not_matched_by_name() {
+        let incoming = agenda_record("cnt_csv_0001", "a-a-370", "A Coruña", "service", Some("A"), &["79425", "70319"]);
+
+        assert_eq!(merge(vec![legacy_anticoagulation()], &[incoming], &[]).created_count, 1);
+    }
+
+    fn agenda_fixture(first_row: usize, reversed: bool) -> Vec<Value> {
+        let mut rows = vec![("ANTICOAGULACIÓN", vec!["79425", "70319"]), ("COAGULACIÓN", vec!["79425"]), ("URGENCIAS", vec!["222", "223"])];
+        if reversed {
+            rows.reverse();
+        }
+        rows.iter()
+            .enumerate()
+            .map(|(offset, (name, phones))| agenda_record(&format!("cnt_csv_{offset:04}"), &format!("a-{}-{name}", first_row + offset), name, "other", Some("A"), phones))
+            .collect()
+    }
+
+    #[test]
+    fn importing_the_same_rows_again_creates_nothing_even_when_their_type_department_and_position_changed() {
+        let first = merge(vec![], &agenda_fixture(1, false), &[]);
+        let changed: Vec<Value> = agenda_fixture(7, true).into_iter().map(|record| with(with(record, "/type", json!("service")), "/organization/department", json!("B"))).collect();
+
+        let second = merge_imported_records(&first.contacts, &changed, "Marta", NOW, &(0..3).map(|index| (index, MergePolicy::Overwrite)).collect()).unwrap();
+
+        assert_eq!(counts(&first), (3, 0, 0));
+        assert_eq!((second.created_count, second.contacts["records"].as_array().unwrap().len()), (0, 3));
+    }
+
+    /// Accepted: inside one file the later row replaces the earlier one when
+    /// both share a name and a phone set, whatever their type or department.
+    #[test]
+    fn two_rows_of_one_file_with_the_same_name_and_phones_become_one_contact() {
+        let earlier = agenda_record("cnt_csv_0000", "a-1-x", "URGENCIAS", "service", Some("A"), &["222"]);
+        let later = agenda_record("cnt_csv_0001", "b-2-x", "Urgencias", "other", Some("B"), &["222"]);
+
+        let outcome = merge(vec![], &[earlier, later], &[(1, MergePolicy::Overwrite)]);
+
+        assert_eq!((outcome.created_count, outcome.updated_count), (1, 1));
+        assert_eq!(outcome.contacts["records"][0]["type"], "other");
+    }
+
+    #[test]
+    fn rows_inserted_on_top_and_reordered_still_match_the_stored_contacts() {
+        let stored: Vec<Value> = agenda_fixture(1, false)
+            .into_iter()
+            .map(|record| with(with(record, "/type", json!("service")), "/organization", json!({ "service": "legacy" })))
+            .collect();
+        let moved = agenda_fixture(7, true);
+
+        let outcome = merge(stored, &moved, &moved.iter().enumerate().map(|(index, _)| (index, MergePolicy::Overwrite)).collect::<Vec<_>>());
+
+        assert_eq!(outcome.created_count, 0);
+        assert_eq!(outcome.contacts["records"].as_array().unwrap().len(), 3);
     }
 }

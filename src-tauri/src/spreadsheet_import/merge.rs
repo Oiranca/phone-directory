@@ -9,7 +9,7 @@ use super::{
 };
 
 /// A placeholder name shared by unrelated Agenda rows; never an identity.
-const GENERIC_AGENDA_DISPLAY_NAME: &str = "facultativo/a";
+pub(crate) const GENERIC_AGENDA_DISPLAY_NAME: &str = "facultativo/a";
 const NO_VALID_PHONES_WARNING: &str = "[AVISO: registro combinado sin teléfonos válidos]";
 
 /// Identity of a row for merging, or `None` for a row without a name.

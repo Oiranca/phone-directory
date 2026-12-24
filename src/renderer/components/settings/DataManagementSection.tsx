@@ -7,7 +7,7 @@ import { ImportBackupNotice } from "./ImportBackupNotice";
 import { LoadingStatus } from "../feedback/LoadingStatus";
 import { useToast } from "../feedback/ToastRegion";
 import { useAppStore } from "../../store/useAppStore";
-import { toCompactToastMessage } from "../../utils/toastMessage";
+import { rejectionText, toCompactToastMessage } from "../../utils/toastMessage";
 import { describeBeeperImport } from "../../utils/beeperImportSummary";
 import { useFocusOnMount } from "../../hooks/useFocusOnMount";
 
@@ -22,6 +22,13 @@ const formatTimestamp = (value: string) => {
     dateStyle: "medium",
     timeStyle: "short"
   }).format(date);
+};
+
+// The backend rejects with a Spanish string naming the failing operation, I/O kind and OS code,
+// so a screenshot can diagnose the failure. An Error (English JS text) is never shown.
+const withTechnicalDetail = (message: string, error: unknown) => {
+  const detail = typeof error === "string" ? rejectionText(error).trim() : "";
+  return detail ? `${message} Detalle técnico: ${detail}` : message;
 };
 
 const yieldToRenderer = () => new Promise<void>((resolve) => {
@@ -102,6 +109,8 @@ export const DataManagementSection = () => {
   const countsQueueRef = useRef<Promise<unknown>>(Promise.resolve());
   const lastCountsRequestRef = useRef<{ importToken: string; policies: CsvImportPolicySelection[] } | null>(null);
   const [isRecomputingCounts, setIsRecomputingCounts] = useState(false);
+  // True from a policy change until the new policies show; Cerrar waits for it, not for the counts.
+  const [isCommittingPolicies, setIsCommittingPolicies] = useState(false);
   const [countsError, setCountsError] = useState<CountsError | null>(null);
   const pendingPolicyUpdatesRef = useRef<{
     preview: CsvImportPreviewWithConflicts;
@@ -131,10 +140,10 @@ export const DataManagementSection = () => {
       setIsLoading(true);
       const backupItems = await window.hospitalDirectory.listBackups();
       setBackups(backupItems);
-    } catch {
+    } catch (error) {
       pushToast({
         type: "error",
-        message: "No se pudo cargar la lista de copias de seguridad. Inténtalo de nuevo."
+        message: withTechnicalDetail("No se pudo cargar la lista de copias de seguridad. Inténtalo de nuevo.", error)
       });
     } finally {
       setIsLoading(false);
@@ -173,10 +182,10 @@ export const DataManagementSection = () => {
     try {
       const backupItems = await window.hospitalDirectory.listBackups();
       setBackups(backupItems);
-    } catch {
+    } catch (error) {
       pushToast({
         type: "error",
-        message: "No se pudo actualizar la lista de copias de seguridad. Inténtalo de nuevo."
+        message: withTechnicalDetail("No se pudo actualizar la lista de copias de seguridad. Inténtalo de nuevo.", error)
       });
     }
   };
@@ -256,6 +265,7 @@ export const DataManagementSection = () => {
       }
       lastCountsRequestRef.current = null;
       setIsRecomputingCounts(false);
+      setIsCommittingPolicies(false);
       setCountsError(null);
       setCsvPreview(null);
       const response = await window.hospitalDirectory.pickAndImportDataset();
@@ -284,6 +294,7 @@ export const DataManagementSection = () => {
 
       csvPreviewRef.current = preview;
       setIsRecomputingCounts(false);
+      setIsCommittingPolicies(false);
       setCountsError(null);
       setCsvPreview(preview);
 
@@ -338,27 +349,11 @@ export const DataManagementSection = () => {
       return;
     }
 
-    if ((preview.conflictCount ?? 0) > 0 && !preview.policiesResolved) {
-      pushToast({
-        type: "error",
-        message: "Resuelve todos los conflictos antes de importar."
-      });
-      return;
-    }
-
     const policySelections = (preview.conflictedRecords ?? []).flatMap((conflict) =>
       conflict.selectedPolicy
         ? [{ recordIndex: conflict.recordIndex, policy: conflict.selectedPolicy }]
         : []
     );
-
-    if (policySelections.length !== (preview.conflictedRecords ?? []).length) {
-      pushToast({
-        type: "error",
-        message: "Resuelve todos los conflictos antes de importar."
-      });
-      return;
-    }
 
     try {
       policyUpdateSequenceRef.current += 1;
@@ -416,13 +411,15 @@ export const DataManagementSection = () => {
     const sequence = ++policyUpdateSequenceRef.current;
     // A pending Reintentar would bump the sequence and drop this change.
     setCountsError(null);
+    // Closing is held until the policies show (the discard check reads them); the counts hold only Confirmar.
+    setIsCommittingPolicies(true);
+    setIsRecomputingCounts(true);
     const selectedIndices = recordIndices === "all" ? null : new Set(recordIndices);
     const operations = pendingPolicyUpdatesRef.current?.preview === preview
       ? [...pendingPolicyUpdatesRef.current.operations, { selectedIndices, policy }]
       : [{ selectedIndices, policy }];
     pendingPolicyUpdatesRef.current = { preview, operations };
     const conflictedRecords = preview.conflictedRecords.slice();
-    let policiesResolved = true;
 
     for (let index = 0; index < conflictedRecords.length; index += 1) {
       const conflict = conflictedRecords[index]!;
@@ -437,10 +434,6 @@ export const DataManagementSection = () => {
         : { ...conflict, selectedPolicy };
       conflictedRecords[index] = updatedConflict;
 
-      if (!updatedConflict.selectedPolicy) {
-        policiesResolved = false;
-      }
-
       if ((index + 1) % 250 === 0 && index + 1 < conflictedRecords.length) {
         await yieldToRenderer();
         if (sequence !== policyUpdateSequenceRef.current) {
@@ -453,19 +446,18 @@ export const DataManagementSection = () => {
     startTransition(() => {
       setCsvPreview((current) =>
         current?.importToken === preview.importToken
-          ? { ...current, conflictedRecords, policiesResolved }
+          ? { ...current, conflictedRecords }
           : current
       );
+      setIsCommittingPolicies(false);
     });
 
-    if (policiesResolved) {
-      const policies = conflictedRecords.flatMap((conflict) =>
-        conflict.selectedPolicy
-          ? [{ recordIndex: conflict.recordIndex, policy: conflict.selectedPolicy }]
-          : []
-      );
-      await recomputeCounts(sequence, preview.importToken, policies);
-    }
+    const policies = conflictedRecords.flatMap((conflict) =>
+      conflict.selectedPolicy
+        ? [{ recordIndex: conflict.recordIndex, policy: conflict.selectedPolicy }]
+        : []
+    );
+    await recomputeCounts(sequence, preview.importToken, policies);
   };
 
   const recomputeCounts = async (
@@ -593,15 +585,15 @@ export const DataManagementSection = () => {
       // user sees what was chosen (not the system defaults) before confirming.
       const conflictedRecords = preview.conflictedRecords ?? [];
       const policyParts: string[] = [];
+      const overwriteCount = conflictedRecords.filter((c) => c.selectedPolicy === "overwrite").length;
       if (conflictedRecords.length > 0) {
         const skipCount = conflictedRecords.filter((c) => c.selectedPolicy === "skip").length;
-        const overwriteCount = conflictedRecords.filter((c) => c.selectedPolicy === "overwrite").length;
         const mergeCount = conflictedRecords.filter((c) => c.selectedPolicy === "merge-fields").length;
         if (skipCount > 0) policyParts.push(`${skipCount} ${skipCount === 1 ? "se omitirá" : "se omitirán"}`);
         if (overwriteCount > 0) policyParts.push(`${overwriteCount} ${overwriteCount === 1 ? "se sobrescribirá" : "se sobrescribirán"}`);
         if (mergeCount > 0) policyParts.push(`${mergeCount} ${mergeCount === 1 ? "se combinará" : "se combinarán"}`);
       }
-      const policyNote = policyParts.length > 0 ? ` Conflictos: ${policyParts.join(", ")}.` : "";
+      const policyNote = policyParts.length > 0 ? ` Conflictos: ${policyParts.join(", ")}.${overwriteCount > 0 ? " Los datos actuales se perderán." : ""}` : "";
       const confidenceWarning = preview.detectionConfidence === "low"
         ? " Formato incierto: revisa la vista previa."
         : "";
@@ -615,8 +607,9 @@ export const DataManagementSection = () => {
           preview.invalidRowCount > 0
             ? ` Se ${preview.invalidRowCount === 1 ? "omitirá" : "omitirán"} ${preview.invalidRowCount} ${preview.invalidRowCount === 1 ? "fila rechazada" : "filas rechazadas"}.`
             : ""
-        }${beeperReplacement}${policyNote}${confidenceWarning} Se creará una copia de seguridad antes de importar.`,
-        confirmLabel: "Confirmar importación"
+        }${policyNote}${beeperReplacement}${confidenceWarning} Se creará una copia de seguridad antes de importar.`,
+        confirmLabel: "Confirmar importación",
+        isDestructive: overwriteCount > 0
       };
     }
   })();
@@ -722,7 +715,7 @@ export const DataManagementSection = () => {
           <div className="min-w-0 rounded-3xl border border-amber-200 bg-amber-50/60 p-5">
             <p className="text-lg font-semibold text-amber-900">Importar</p>
             <p className="mt-2 text-sm text-amber-900/80">
-              Importa agenda, buscas o configuración. Los datos reemplazados se respaldan antes.
+              Importa agenda, buscas o configuración. Los datos que se sobrescriban se respaldan antes.
             </p>
             <p className="mt-1 text-xs text-amber-900/60">
               Formatos admitidos: JSON, CSV, ODS, XLS, XLSX
@@ -784,6 +777,7 @@ export const DataManagementSection = () => {
             onClose={() => {
               policyUpdateSequenceRef.current += 1;
               setIsRecomputingCounts(false);
+              setIsCommittingPolicies(false);
               setCountsError(null);
               void window.hospitalDirectory.cancelCsvImportPreview(csvPreview.importToken);
               if (csvPreviewRef.current?.importToken === csvPreview.importToken) csvPreviewRef.current = null;
@@ -791,6 +785,7 @@ export const DataManagementSection = () => {
               triggerButtonRef.current?.focus();
             }}
             isRecomputingCounts={isRecomputingCounts}
+            isCommittingPolicies={isCommittingPolicies}
             countsError={countsError}
             onRetryCounts={handleRetryCounts}
             headingRef={panelHeadingRef}
@@ -871,7 +866,7 @@ export const DataManagementSection = () => {
         message={confirmationContent?.message ?? ""}
         confirmLabel={confirmationContent?.confirmLabel ?? "Confirmar"}
         cancelLabel="Cancelar"
-        isDestructive={true}
+        isDestructive={confirmationContent !== null && "isDestructive" in confirmationContent ? confirmationContent.isDestructive : true}
         confirmDisabled={isMutating}
         cancelDisabled={isMutating}
         busyMessage={

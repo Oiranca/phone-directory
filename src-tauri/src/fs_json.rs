@@ -36,6 +36,32 @@ impl FileAccessError {
         self.kind
     }
 
+    /// The failing operation, I/O kind and raw OS code, in Spanish for the user, and nothing
+    /// else. It carries no file or directory name, because those can hold a username. The
+    /// I/O kind stays the raw Rust identifier.
+    pub fn technical_detail(&self) -> String {
+        let operation = match self.operation {
+            "create backup" => "crear copia de seguridad",
+            "create directory" => "crear directorio",
+            "create file" => "crear archivo",
+            "inspect backup" => "inspeccionar copia de seguridad",
+            "list backups" => "listar copias de seguridad",
+            "open directory" => "abrir directorio",
+            "read file" => "leer archivo",
+            "remove backup" => "eliminar copia de seguridad",
+            "replace file" => "reemplazar archivo",
+            "secure directory" => "proteger directorio",
+            "verify directory" => "verificar directorio",
+            "verify path" => "verificar ruta",
+            _ => "acceso al sistema de archivos",
+        };
+        let kind = kind_label(self.kind);
+        match self.raw_os_error {
+            Some(code) => format!("operación: {operation}; tipo de error: {kind}; código del sistema: {code}"),
+            None => format!("operación: {operation}; tipo de error: {kind}"),
+        }
+    }
+
     pub fn is_transient(&self) -> bool {
         if matches!(self.kind, io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) {
             return true;
@@ -63,6 +89,24 @@ impl fmt::Display for FileAccessError {
 }
 
 impl std::error::Error for FileAccessError {}
+
+/// Spanish name of an I/O kind with the raw Rust identifier kept for diagnosis.
+fn kind_label(kind: io::ErrorKind) -> String {
+    let name = match kind {
+        io::ErrorKind::PermissionDenied => "permiso denegado",
+        io::ErrorKind::NotFound => "no encontrado",
+        io::ErrorKind::AlreadyExists => "ya existe",
+        io::ErrorKind::InvalidInput => "entrada no válida",
+        io::ErrorKind::InvalidData => "datos no válidos",
+        io::ErrorKind::ReadOnlyFilesystem => "sistema de archivos de solo lectura",
+        io::ErrorKind::TimedOut => "tiempo de espera agotado",
+        io::ErrorKind::Interrupted => "operación interrumpida",
+        io::ErrorKind::WouldBlock => "recurso ocupado",
+        io::ErrorKind::UnexpectedEof => "fin de archivo inesperado",
+        _ => "otro",
+    };
+    format!("{name} ({kind:?})")
+}
 
 pub type FileAccessResult<T> = Result<T, FileAccessError>;
 
