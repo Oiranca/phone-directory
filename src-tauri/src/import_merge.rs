@@ -153,18 +153,27 @@ pub(crate) fn stable_merge_keys(record: &Value) -> Vec<String> {
             keys.push(by_name);
         }
     }
-    // The same name, service and department identify one contact whatever its
-    // phones: a file may list a service's numbers on several rows, or leave out
-    // its placement. The department is part of the identity, as in the
-    // spreadsheet importer, so one role in two department books stays two
-    // contacts; an empty department is a value of its own (empty matches empty,
-    // never a filled one). Last, so a phone or email match always wins.
-    let service = normalize_display_name(string_at(record, "/organization/service"));
-    if !display_name.is_empty() && display_name != GENERIC_AGENDA_DISPLAY_NAME && !service.is_empty() && !phones.is_empty() {
-        let department = normalize_display_name(string_at(record, "/organization/department"));
-        keys.push(format!("{NAME_SERVICE_KEY_PREFIX}{display_name}|service:{service}|department:{department}"));
-    }
+    // Last, so a phone or email match always wins.
+    keys.extend(name_service_key(record));
     keys
+}
+
+/// The key under which the same name, service and department identify one
+/// contact whatever its phones: a file may list a service's numbers on several
+/// rows, or leave out its placement. The department is part of the identity, as
+/// in the spreadsheet importer, so one role in two department books stays two
+/// contacts; an empty department is a value of its own (empty matches empty,
+/// never a filled one). `None` when the record has no name, only the generic
+/// placeholder name, no service or no phones.
+pub(crate) fn name_service_key(record: &Value) -> Option<String> {
+    let display_name = normalize_display_name(string_at(record, "/displayName"));
+    let service = normalize_display_name(string_at(record, "/organization/service"));
+    let has_phones = list_at(record, "/contactMethods/phones").iter().any(|phone| !normalized_phone(string_at(phone, "/number")).is_empty());
+    if display_name.is_empty() || display_name == GENERIC_AGENDA_DISPLAY_NAME || service.is_empty() || !has_phones {
+        return None;
+    }
+    let department = normalize_display_name(string_at(record, "/organization/department"));
+    Some(format!("{NAME_SERVICE_KEY_PREFIX}{display_name}|service:{service}|department:{department}"))
 }
 
 /// The first record index for each external id and stable key.
@@ -323,7 +332,7 @@ const LOCATION_FIELDS: [&str; 7] = ["center", "building", "floor", "room", "text
 /// nothing), the generic placeholder name and the kind "other" (the importers
 /// fill those in when the sheet has nothing), and the external id and type
 /// (not what a user reads; merging keeps the stored ones).
-fn kept_differences(existing: &Value, imported: &Value) -> Vec<&'static str> {
+pub(crate) fn kept_differences(existing: &Value, imported: &Value) -> Vec<&'static str> {
     let differs_at = |pointer: &str| texts_differ(existing.pointer(pointer), imported.pointer(pointer));
     let mut named = Vec::new();
     if compared_text(imported.get("displayName")).is_some_and(|name| name != GENERIC_AGENDA_DISPLAY_NAME) && differs_at("/displayName") {
@@ -561,7 +570,7 @@ pub(crate) fn resolve_policies(conflicts: &[Value], selections: &[PolicySelectio
     Ok(policies)
 }
 
-fn touch(record: &mut Value, timestamp: &str, editor: &str) {
+pub(crate) fn touch(record: &mut Value, timestamp: &str, editor: &str) {
     record["audit"]["updatedAt"] = Value::String(timestamp.to_owned());
     record["audit"]["updatedBy"] = Value::String(editor.to_owned());
 }
@@ -634,11 +643,11 @@ fn union_of_strings(stored: &[Value], imported: &[Value]) -> Value {
 }
 
 /// A value that says something: not absent, null or blank text.
-fn filled(value: Option<&Value>) -> Option<&Value> {
+pub(crate) fn filled(value: Option<&Value>) -> Option<&Value> {
     present(value).filter(|value| value.as_str().is_none_or(|text| !js_trim(text).is_empty()))
 }
 
-fn fill_missing(target: &mut Value, source: &Value, fields: &[&str]) {
+pub(crate) fn fill_missing(target: &mut Value, source: &Value, fields: &[&str]) {
     for field in fields {
         if filled(target.get(*field)).is_none() {
             if let Some(value) = filled(source.get(*field)) {
@@ -650,7 +659,7 @@ fn fill_missing(target: &mut Value, source: &Value, fields: &[&str]) {
 
 /// Fills the gaps of the stored record from the imported one. Stored values
 /// win, and so do the stored beepers: the file only adds the ones missing.
-fn merge_record_fields(current: &Value, imported: &Value, timestamp: &str, editor: &str) -> Value {
+pub(crate) fn merge_record_fields(current: &Value, imported: &Value, timestamp: &str, editor: &str) -> Value {
     let imported_phones = dedupe_phones(list_at(imported, "/contactMethods/phones").to_vec());
     let phones = dedupe_phones(list_at(current, "/contactMethods/phones").to_vec());
     let stored_phone_count = phones.len();

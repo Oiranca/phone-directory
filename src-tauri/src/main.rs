@@ -19,6 +19,7 @@ mod csv_reader;
 mod csv_import;
 mod import_rows;
 mod import_merge;
+mod stored_merge;
 mod spreadsheet_import;
 mod tabular_import;
 
@@ -615,6 +616,26 @@ fn merge_contacts(
     note_auto_backup_edit(&app, &paths, &edit_count);
     append_contact_audit(&audit_log, &paths, "update", keep_id, &contact_timestamp(), editor_name(&settings));
     Ok(merged)
+}
+
+#[tauri::command]
+fn preview_name_merge(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    stored_merge::preview(&current_managed_paths(&app)?)
+}
+
+#[tauri::command]
+fn confirm_name_merge(
+    app: tauri::AppHandle, fingerprint: String,
+    write_lock: State<'_, ContactWriteLock>, edit_count: State<'_, EditCount>, audit_log: State<'_, Mutex<audit_log::AuditLog>>,
+) -> Result<serde_json::Value, String> {
+    let _guard = write_lock.0.lock().map_err(|_| "contact write lock failed".to_owned())?;
+    let paths = current_managed_paths(&app)?;
+    let confirmed = stored_merge::confirm(&paths, &fingerprint, &audit_log)?;
+    // A merge that wrote nothing is not an edit; one that did counts once.
+    if confirmed.wrote {
+        note_auto_backup_edit(&app, &paths, &edit_count);
+    }
+    Ok(confirmed.result)
 }
 
 #[tauri::command]
@@ -1228,6 +1249,8 @@ fn main() {
             delete_record,
             detect_duplicates,
             merge_contacts,
+            preview_name_merge,
+            confirm_name_merge,
             create_backup,
             export_dataset,
             list_backups,
