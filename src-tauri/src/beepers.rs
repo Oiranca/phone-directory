@@ -221,10 +221,11 @@ fn merge_sheet_record(stored: &Map<String, Value>, incoming: &Map<String, Value>
 }
 
 /// Updates the imported pagers from a workbook's pager sheets, adds the new
-/// ones and returns how many the file holds and whether the store was written. A pager already stored keeps its id
-/// and its values, and one the file does not mention is kept as it is, with its
-/// team memberships, after the file's pagers. The previous file is backed up
-/// under `backup_prefix` first.
+/// ones and returns how many the file holds, and whether the store was written
+/// (a file that leaves it as it is writes and backs up nothing). A pager already
+/// stored keeps its id and its values, and one the file does not mention is kept
+/// as it is, with its team memberships, after the file's pagers. The previous
+/// file is backed up under `backup_prefix` first.
 pub(crate) fn import_sheet_records(paths: &ManagedPaths, incoming: &[Value], backup_prefix: &str) -> Result<(usize, bool), String> {
     let mut dataset = read_dataset(paths)?;
     let stored = array(&dataset, "importedRecords")?.clone();

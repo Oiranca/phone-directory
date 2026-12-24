@@ -695,10 +695,11 @@ fn import_csv_dataset(
     let _guard = write_lock.0.lock().map_err(|_| "contact write lock failed".to_owned())?;
     let paths = current_managed_paths(&app)?;
     let outcome = tabular_import::confirm_import(&paths, &pending, &import_token, &policies, &audit_log);
-    if outcome.as_ref().map_or_else(|error| error.data_changed, |_| true) {
+    // An import that wrote nothing is not an edit.
+    if outcome.as_ref().map_or_else(|error| error.data_changed, |confirmed| confirmed.wrote) {
         note_auto_backup_edit(&app, &paths, &edit_count);
     }
-    outcome.map_err(|error| error.message)
+    outcome.map(|confirmed| confirmed.result).map_err(|error| error.message)
 }
 
 #[tauri::command]

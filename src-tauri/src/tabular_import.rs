@@ -62,6 +62,21 @@ impl From<String> for ConfirmError {
     }
 }
 
+/// A confirmed import: the result the renderer receives and whether anything
+/// was written (contacts, settings, audit entry or pagers). A no-op is not an
+/// edit, so it is not counted toward the automatic backups.
+#[derive(Debug)]
+pub struct Confirmed {
+    pub result: Value,
+    pub wrote: bool,
+}
+
+/// The import went through but its result could not be read back. The contacts
+/// count as changed only when this import replaced them.
+fn applied_but_unrecorded(contacts_replaced: bool) -> ConfirmError {
+    ConfirmError { message: IMPORT_APPLIED_NOT_RECORDED.to_owned(), data_changed: contacts_replaced }
+}
+
 /// The parsed file measured against the contacts stored right now.
 struct ImportPlan {
     settings: Value,
@@ -200,7 +215,7 @@ pub fn confirm_import(
     token: &str,
     policies: &[Value],
     audit_log: &Mutex<AuditLog>,
-) -> Result<Value, ConfirmError> {
+) -> Result<Confirmed, ConfirmError> {
     let (import, selections) = {
         let mut slot = pending.0.lock().map_err(|_| STATE_UNAVAILABLE.to_owned())?;
         live_import(&mut slot, token)?;
@@ -267,7 +282,7 @@ fn record_import(paths: &ManagedPaths, plan: &ImportPlan, file_name: &str, beepe
 /// adds and updates nothing, and changes no pager, writes nothing at all: no
 /// backup (so repeated imports cannot push the last real backup out of the
 /// retained ones), no rewrite of the data, no audit entry, no import watermark.
-fn apply_import(paths: &ManagedPaths, parsed: &ParsedRows, file_name: &str, selections: &[PolicySelection], audit_log: &Mutex<AuditLog>) -> Result<Value, ConfirmError> {
+fn apply_import(paths: &ManagedPaths, parsed: &ParsedRows, file_name: &str, selections: &[PolicySelection], audit_log: &Mutex<AuditLog>) -> Result<Confirmed, ConfirmError> {
     require_importable(parsed)?;
     let plan = plan_import(paths, parsed, selections)?;
     let contacts_change = plan.merged.created_count + plan.merged.updated_count > 0;
@@ -277,8 +292,7 @@ fn apply_import(paths: &ManagedPaths, parsed: &ParsedRows, file_name: &str, sele
     }
     // The contacts are replaced from here on. Like the Electron import, a
     // failure past this point does not undo them; it tells the user they changed.
-    let applied_but_unrecorded = |_: String| ConfirmError { message: IMPORT_APPLIED_NOT_RECORDED.to_owned(), data_changed: contacts_change };
-    let stored = contacts_settings::read_configured_contacts(paths).map_err(|error| error.to_string()).map_err(applied_but_unrecorded)?;
+    let stored = contacts_settings::read_configured_contacts(paths).map_err(|_| applied_but_unrecorded(contacts_change))?;
     // Like the directory update, a failed record is reported on the result so the
     // renderer reloads the replaced data and warns, instead of failing the import.
     let (beeper_status, beepers_change) = persist_beepers(paths, parsed);
@@ -291,7 +305,7 @@ fn apply_import(paths: &ManagedPaths, parsed: &ParsedRows, file_name: &str, sele
         }
     };
 
-    let mut result = crate::import_result_value(stored, &settings).map_err(applied_but_unrecorded)?;
+    let mut result = crate::import_result_value(stored, &settings).map_err(|_| applied_but_unrecorded(contacts_change))?;
     result["warningCount"] = parsed.preview["warningCount"].clone();
     result["invalidRowCount"] = parsed.preview["invalidRowCount"].clone();
     result["createdCount"] = plan.merged.created_count.into();
@@ -303,7 +317,7 @@ fn apply_import(paths: &ManagedPaths, parsed: &ParsedRows, file_name: &str, sele
     if record_failed {
         result["recordFailed"] = Value::Bool(true);
     }
-    Ok(result)
+    Ok(Confirmed { result, wrote: contacts_change || beepers_change })
 }
 
 #[cfg(test)]
@@ -381,6 +395,10 @@ mod tests {
         }
 
         fn confirm_detailed(&self, token: &str, policies: &Value) -> Result<Value, ConfirmError> {
+            self.confirm_outcome(token, policies).map(|confirmed| confirmed.result)
+        }
+
+        fn confirm_outcome(&self, token: &str, policies: &Value) -> Result<Confirmed, ConfirmError> {
             confirm_import(&self.paths, &self.pending, token, policies.as_array().unwrap(), &self.audit_log)
         }
 
@@ -857,6 +875,47 @@ mod tests {
         assert_eq!(fs::read(&workspace.paths.beepers_file_path).unwrap(), pagers);
         assert_eq!(workspace.beeper_backups(), 1);
         assert_eq!(workspace.audit_entries().len(), entries);
+    }
+
+    #[test]
+    fn only_an_import_that_wrote_something_counts_as_an_edit() {
+        let workspace = workspace();
+        let wrote = |rows: &[&str], policies: Value| {
+            let (_, preview) = workspace.previewed(rows);
+            workspace.confirm_outcome(&token(&preview), &policies).unwrap().wrote
+        };
+
+        assert!(wrote(&[NEW_ROW], json!([])), "a real change");
+        assert!(!wrote(&[NEW_ROW], json!([])), "the same file again");
+        assert!(!wrote(&[CONFLICTING_ROW], json!([{ "recordIndex": 0, "policy": "skip" }])), "a conflict skipped");
+
+        let preview = workspace.preview(&workspace.workbook(PAGERS_WORKBOOK, "buscas.xlsx")).unwrap();
+        assert!(workspace.confirm_outcome(&token(&preview), &json!([])).unwrap().wrote, "pagers only");
+        let again = workspace.preview(&workspace.workbook(PAGERS_WORKBOOK, "buscas.xlsx")).unwrap();
+        assert!(!workspace.confirm_outcome(&token(&again), &json!([])).unwrap().wrote, "the same pagers again");
+    }
+
+    #[test]
+    fn pagers_that_cannot_be_stored_are_recorded_even_when_the_contacts_do_not_change() {
+        let workspace = workspace();
+        let preview = workspace.preview(&workspace.workbook(AGENDA_WORKBOOK, "agenda.ods")).unwrap();
+        workspace.confirm(&token(&preview), &json!([])).unwrap();
+        let again = workspace.preview(&workspace.workbook(AGENDA_WORKBOOK, "agenda.ods")).unwrap();
+        fs::write(&workspace.paths.beepers_file_path, "not json").unwrap();
+        let entries = workspace.audit_entries().len();
+
+        let confirmed = workspace.confirm_outcome(&token(&again), &json!([])).unwrap();
+
+        assert_eq!(confirmed.result["createdCount"], 0);
+        assert_eq!(confirmed.result["beeperImportStatus"]["status"], "partial-failure");
+        assert_eq!(workspace.audit_entries().len(), entries + 1);
+        assert!(confirmed.wrote);
+    }
+
+    #[test]
+    fn an_unreadable_result_marks_the_data_changed_only_when_this_import_replaced_it() {
+        assert!(applied_but_unrecorded(true).data_changed);
+        assert!(!applied_but_unrecorded(false).data_changed);
     }
 
     #[test]
