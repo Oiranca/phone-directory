@@ -26,6 +26,7 @@ const makeRecord = (id: string, displayName: string, department: string, legacyH
 
 const sindicatos = Array.from({ length: 11 }, (_, index) => makeRecord(`s${index}`, index === 3 ? "Delegado Zeta" : `Delegado ${index}`, "Sindicatos"));
 const records = [...sindicatos, makeRecord("a1", "Mostrador", "Almacenes")];
+const BOX = { left: 100, right: 500, top: 100, bottom: 400, width: 400, height: 300, x: 100, y: 100, toJSON: () => ({}) };
 const item = (label: string) => DIRECTORY_INDEX_ITEMS.find((candidate) => candidate.label === label)!;
 
 const renderModal = (label: string, onClose = vi.fn()) => {
@@ -98,13 +99,13 @@ describe("DirectoryServiceModal", () => {
   describe("fixed frame", () => {
     const sizeClasses = (element: HTMLElement) => element.className.split(/\s+/).filter((name) => /^(h-|max-h-|min-h-|w-|max-w-)/.test(name));
 
-    it("sets a fixed height, so the dialog does not resize while searching", () => {
+    it("has the fixed-height class on the dialog", () => {
       const { dialog } = renderModal("Sindicatos");
 
       expect(sizeClasses(dialog)).toContain("h-[min(90vh,52rem)]");
     });
 
-    it("gives the result list the classes that make it scroll inside the frame, with a minimum height", () => {
+    it("has the scroll and minimum-height classes on the result list", () => {
       const { dialog } = renderModal("Sindicatos");
 
       const list = within(dialog).getByRole("list", { name: "Resultados de Sindicatos" });
@@ -113,80 +114,91 @@ describe("DirectoryServiceModal", () => {
     });
   });
 
-  it("scrolls the result list back to the top when the query changes", () => {
-    const { dialog } = renderModal("Sindicatos");
-    const list = within(dialog).getByRole("list", { name: "Resultados de Sindicatos" });
-    list.scrollTop = 120;
+  describe("result list scroll", () => {
+    const scrolledList = (dialog: HTMLElement) => {
+      const list = within(dialog).getByRole("list", { name: "Resultados de Sindicatos" });
+      list.scrollTop = 120;
+      return list;
+    };
 
-    fireEvent.change(within(dialog).getByLabelText("Buscar"), { target: { value: "Delegado" } });
+    it("goes back to the top when the query changes", () => {
+      const { dialog } = renderModal("Sindicatos");
+      const list = scrolledList(dialog);
 
-    expect(list.scrollTop).toBe(0);
+      fireEvent.change(within(dialog).getByLabelText("Buscar"), { target: { value: "Delegado" } });
+
+      expect(list.scrollTop).toBe(0);
+    });
+
+    it("goes back to the top when the page changes", () => {
+      const { dialog } = renderModal("Sindicatos");
+      const list = scrolledList(dialog);
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Ir a la página 2" }));
+
+      expect(list.scrollTop).toBe(0);
+    });
   });
 
-  describe("outside click, with the real events on the real overlay element", () => {
-    const BOX = { left: 100, right: 500, top: 100, bottom: 400, width: 400, height: 300, x: 100, y: 100, toJSON: () => ({}) };
-
-    it("closes when the press and the release both land on the dialog element, outside its box", () => {
+  describe("backdrop click, with real events on the dialog element", () => {
+    const setup = () => {
       const { dialog, onClose } = renderModal("Sindicatos");
       dialog.getBoundingClientRect = () => BOX as DOMRect;
+      return { dialog, onClose, title: within(dialog).getByRole("heading", { name: "Sindicatos" }) };
+    };
+    const OUTSIDE = { clientX: 10, clientY: 10 };
+    const INSIDE = { clientX: 200, clientY: 200 };
 
-      fireEvent.mouseDown(dialog, { clientX: 5, clientY: 5 });
-      fireEvent.mouseUp(dialog, { clientX: 5, clientY: 5 });
-      fireEvent.click(dialog, { clientX: 5, clientY: 5 });
+    it("closes when the press and the release both land outside the dialog box", () => {
+      const { dialog, onClose } = setup();
+
+      fireEvent.mouseDown(dialog, OUTSIDE);
+      fireEvent.click(dialog, OUTSIDE);
 
       expect(onClose).toHaveBeenCalledTimes(1);
     });
 
-    it("does not close when the click lands on the content", () => {
-      const { dialog, onClose } = renderModal("Sindicatos");
-      const title = within(dialog).getByRole("heading", { name: "Sindicatos" });
+    it("does not close when the press and the release both land inside the box", () => {
+      const { dialog, onClose } = setup();
 
-      fireEvent.mouseDown(title, { clientX: 5, clientY: 5 });
-      fireEvent.click(title, { clientX: 5, clientY: 5 });
-
-      expect(onClose).not.toHaveBeenCalled();
-    });
-
-    it("does not close when a press inside the content is released on the backdrop", () => {
-      const { dialog, onClose } = renderModal("Sindicatos");
-      const title = within(dialog).getByRole("heading", { name: "Sindicatos" });
-
-      fireEvent.mouseDown(title, { clientX: 5, clientY: 5 });
-      fireEvent.click(dialog, { clientX: 5, clientY: 5 });
+      fireEvent.mouseDown(dialog, INSIDE);
+      fireEvent.click(dialog, INSIDE);
 
       expect(onClose).not.toHaveBeenCalled();
     });
 
-    it("does not close when a press on the backdrop is released inside the dialog box", () => {
-      const { dialog, onClose } = renderModal("Sindicatos");
-      dialog.getBoundingClientRect = () => BOX as DOMRect;
+    it("does not close when the press is inside the box and the release outside", () => {
+      const { dialog, onClose } = setup();
 
-      fireEvent.mouseDown(dialog, { clientX: 10, clientY: 10 });
-      fireEvent.click(dialog, { clientX: 200, clientY: 200 });
+      fireEvent.mouseDown(dialog, INSIDE);
+      fireEvent.click(dialog, OUTSIDE);
 
       expect(onClose).not.toHaveBeenCalled();
     });
-  });
 
-  describe("backdrop click", () => {
-    const BOX = { left: 100, right: 500, top: 100, bottom: 400, width: 400, height: 300, x: 100, y: 100, toJSON: () => ({}) };
+    it("does not close when the press is outside the box and the release inside", () => {
+      const { dialog, onClose } = setup();
 
-    it("closes when pressed and released outside the dialog box", () => {
-      const { dialog, onClose } = renderModal("Sindicatos");
-      dialog.getBoundingClientRect = () => BOX as DOMRect;
+      fireEvent.mouseDown(dialog, OUTSIDE);
+      fireEvent.click(dialog, INSIDE);
 
-      fireEvent.mouseDown(dialog, { clientX: 10, clientY: 10 });
-      fireEvent.click(dialog, { clientX: 10, clientY: 10 });
-
-      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(onClose).not.toHaveBeenCalled();
     });
 
-    it("does not close when the click lands inside the dialog box", () => {
-      const { dialog, onClose } = renderModal("Sindicatos");
-      dialog.getBoundingClientRect = () => BOX as DOMRect;
+    it("does not close when the press lands on the content", () => {
+      const { dialog, onClose, title } = setup();
 
-      fireEvent.mouseDown(dialog, { clientX: 200, clientY: 200 });
-      fireEvent.click(dialog, { clientX: 200, clientY: 200 });
+      fireEvent.mouseDown(title, OUTSIDE);
+      fireEvent.click(dialog, OUTSIDE);
+
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("does not close when the release lands on the content", () => {
+      const { dialog, onClose, title } = setup();
+
+      fireEvent.mouseDown(dialog, OUTSIDE);
+      fireEvent.click(title, OUTSIDE);
 
       expect(onClose).not.toHaveBeenCalled();
     });

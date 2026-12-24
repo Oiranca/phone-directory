@@ -100,7 +100,7 @@ export const DirectoryServiceModal = ({ item, records, onClose }: DirectoryServi
           </p>
         </div>
         {results.length === 0 ? (
-          <div className="flex-1">
+          <div className="flex flex-1 flex-col justify-center">
             <StatePanel
               title="Sin resultados"
               message={hasSearchText ? "No se han encontrado resultados para esta búsqueda." : "No hay contactos en este servicio."}
