@@ -63,9 +63,9 @@ export const DirectoryServiceModal = ({ item, records, onClose }: DirectoryServi
         event.preventDefault();
         onClose();
       }}
-      className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border-0 p-6 shadow-xl backdrop:bg-slate-900/50 focus:outline-hidden"
+      className="h-[min(90vh,52rem)] w-full max-w-2xl overflow-hidden rounded-3xl border-0 p-6 shadow-xl backdrop:bg-slate-900/50 focus:outline-hidden"
     >
-      <div className="flex max-h-[calc(90vh-3rem)] flex-col gap-4">
+      <div className="flex h-full min-h-0 flex-col gap-4">
         <div className="flex items-center justify-between gap-4">
           <h2 id={titleId} className="text-xl font-semibold text-scs-ink">{item.label}</h2>
           <button
@@ -99,16 +99,18 @@ export const DirectoryServiceModal = ({ item, records, onClose }: DirectoryServi
           </p>
         </div>
         {results.length === 0 ? (
-          <StatePanel
-            title="Sin resultados"
-            message={hasSearchText ? "No se han encontrado resultados para esta búsqueda." : "No hay contactos en este servicio."}
-          />
+          <div className="min-h-0 flex-1">
+            <StatePanel
+              title="Sin resultados"
+              message={hasSearchText ? "No se han encontrado resultados para esta búsqueda." : "No hay contactos en este servicio."}
+            />
+          </div>
         ) : (
           <ul
             ref={listRef}
             tabIndex={0}
             aria-label={`Resultados de ${item.label}`}
-            className="focus-ring -m-2 flex min-h-48 flex-1 flex-col gap-3 overflow-y-auto p-2"
+            className="focus-ring -m-2 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2 [scrollbar-gutter:stable]"
           >
             {pageRecords.map((record) => (
               <DirectoryResultCard key={record.id} record={record} />
