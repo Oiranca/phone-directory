@@ -17,18 +17,15 @@ export const describeBeeperImport = (counts: BeeperImportCounts): string => {
   const repeated = counts.parsedBeepersCellCount - incoming;
   const fromFile = count(incoming, "busca", "buscas");
 
-  const update = `Se completarán los datos que falten en los buscas guardados que estén en el archivo y se añadirán los nuevos; el archivo tiene ${fromFile}.`;
+  // Nothing can be said about the stored buscas when they cannot be read.
+  if (current == null) {
+    return `Los buscas guardados no se pueden leer; ${incoming === 1 ? "el busca del archivo podría" : `los ${incoming} buscas del archivo podrían`} no guardarse.`;
+  }
+
   const lead =
     current === 0
       ? `No hay buscas guardados; ${incoming === 1 ? "se importará" : "se importarán"} ${fromFile} del archivo.`
-      : current == null
-        ? `Los buscas guardados no se pueden leer; los buscas del archivo (${incoming}) podrían no guardarse.`
-        : update;
-
-  // Nothing can be said about the stored buscas when they cannot be read.
-  if (current == null) {
-    return lead;
-  }
+      : `Se completarán los datos que falten en los buscas guardados que estén en el archivo y se añadirán los nuevos; el archivo tiene ${fromFile}.`;
 
   const sentences = [lead];
   if (repeated > 0) {

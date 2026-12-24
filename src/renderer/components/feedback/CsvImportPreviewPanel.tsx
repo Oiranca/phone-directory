@@ -54,7 +54,7 @@ const POLICY_LABELS: Record<MergePolicy, string> = {
 };
 
 /** Spanish names of the fields the backend reports in `differingFields`. */
-export const DIFFERING_FIELD_LABELS: Record<string, string> = {
+const DIFFERING_FIELD_LABELS: Record<string, string> = {
   displayName: "nombre",
   notes: "notas",
   department: "departamento",
@@ -66,7 +66,7 @@ export const DIFFERING_FIELD_LABELS: Record<string, string> = {
   center: "centro",
   building: "edificio",
   floor: "planta",
-  room: "hab.",
+  room: "habitación",
   locationText: "ubicación",
   sector: "sector",
   section: "sección",

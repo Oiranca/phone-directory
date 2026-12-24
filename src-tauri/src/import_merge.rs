@@ -510,7 +510,9 @@ fn phone_key(phone: &Value) -> String {
 /// A pager is keyed on its digits when its code is plain numeric text ("22-22"
 /// equals "2222"), and on the trimmed lowercase text when it has letters or no
 /// digits ("A12" differs from "B12", "S/N" is kept). Only a blank code has an
-/// empty key, and blank codes are never added.
+/// empty key, and blank codes are never added. A stored pager annotated with
+/// letters ("1111 (noche)") therefore has a text key and does not match the
+/// file's plain "1111": that one is added once, then stays stable.
 fn beeper_key(beeper: &Value) -> String {
     let text = lowered(string_at(beeper, "/number"));
     let digits = normalized_phone(&text);
@@ -526,11 +528,13 @@ fn social_key(social: &Value) -> String {
 }
 
 /// The stored entries followed by the imported ones the stored list lacks.
-fn with_missing_entries(stored: &[Value], imported: &[Value], key: fn(&Value) -> String) -> Vec<Value> {
+/// With `once_per_key` an entry repeated inside the file is added once; the
+/// contact methods keep every row, as `keep_first_primary` settles their flags.
+fn with_missing_entries(stored: &[Value], imported: &[Value], key: fn(&Value) -> String, once_per_key: bool) -> Vec<Value> {
     let mut known: HashSet<String> = stored.iter().map(key).collect();
     let missing: Vec<&Value> = imported.iter().filter(|entry| {
         let key = key(entry);
-        !key.is_empty() && known.insert(key)
+        !key.is_empty() && !known.contains(&key) && (!once_per_key || known.insert(key))
     }).collect();
     stored.iter().chain(missing).cloned().collect()
 }
@@ -579,12 +583,12 @@ fn merge_record_fields(current: &Value, imported: &Value, timestamp: &str, edito
     let imported_phones = dedupe_phones(list_at(imported, "/contactMethods/phones").to_vec());
     let phones = dedupe_phones(list_at(current, "/contactMethods/phones").to_vec());
     let stored_phone_count = phones.len();
-    let mut phones = with_missing_entries(&phones, &imported_phones, phone_key);
+    let mut phones = with_missing_entries(&phones, &imported_phones, phone_key, false);
     for (index, phone) in phones.iter_mut().enumerate().skip(stored_phone_count) {
         phone["label"] = Value::String(format!("Número {}", index + 1));
     }
-    let mut emails = with_missing_entries(list_at(current, "/contactMethods/emails"), list_at(imported, "/contactMethods/emails"), email_key);
-    let mut socials = with_missing_entries(list_at(current, "/contactMethods/socials"), list_at(imported, "/contactMethods/socials"), social_key);
+    let mut emails = with_missing_entries(list_at(current, "/contactMethods/emails"), list_at(imported, "/contactMethods/emails"), email_key, false);
+    let mut socials = with_missing_entries(list_at(current, "/contactMethods/socials"), list_at(imported, "/contactMethods/socials"), social_key, false);
     for entries in [&mut phones, &mut emails, &mut socials] {
         keep_first_primary(entries);
     }
@@ -606,7 +610,7 @@ fn merge_record_fields(current: &Value, imported: &Value, timestamp: &str, edito
         merged["customFields"] = Value::Array(custom_fields);
     }
     if !list_at(imported, "/beepers").is_empty() {
-        merged["beepers"] = json!(with_missing_entries(list_at(current, "/beepers"), list_at(imported, "/beepers"), beeper_key));
+        merged["beepers"] = json!(with_missing_entries(list_at(current, "/beepers"), list_at(imported, "/beepers"), beeper_key, true));
     }
     touch(&mut merged, timestamp, editor);
     merged
@@ -659,7 +663,7 @@ pub(crate) fn merge_imported_records(
         // to the record as it stands now.
         let changes_nothing = merge_changes_nothing(&records[match_index], record) || stored.get(match_index).is_some_and(|original| merge_changes_nothing(original, record));
         if selected.is_none() && changes_nothing {
-            let beepers = with_missing_entries(list_at(&records[match_index], "/beepers"), list_at(record, "/beepers"), beeper_key);
+            let beepers = with_missing_entries(list_at(&records[match_index], "/beepers"), list_at(record, "/beepers"), beeper_key, true);
             if beepers.len() > list_at(&records[match_index], "/beepers").len() {
                 records[match_index]["beepers"] = Value::Array(beepers);
                 touch(&mut records[match_index], timestamp, editor);
@@ -1249,6 +1253,43 @@ mod tests {
 
         let numbers: Vec<&str> = outcome.contacts["records"][0]["beepers"].as_array().unwrap().iter().map(|b| b["number"].as_str().unwrap()).collect();
         assert_eq!(numbers, ["A12", "22-22", "B12", "S/N"]);
+    }
+
+    #[test]
+    fn an_email_repeated_in_the_file_keeps_the_primary_flag_of_the_later_row() {
+        let stored = record("cnt_a", "Ana", "111");
+        let imported = [with(record("cnt_csv_0001", "Ana", "111"), "/contactMethods/emails", json!([{ "address": "a@x.es", "isPrimary": false }, { "address": "a@x.es", "isPrimary": true }]))];
+
+        let outcome = merge(vec![stored], &imported, &[]);
+
+        let emails = outcome.contacts["records"][0]["contactMethods"]["emails"].as_array().unwrap();
+        assert!(emails.iter().any(|email| email["isPrimary"] == json!(true)), "{emails:?}");
+    }
+
+    #[test]
+    fn kept_differences_names_exactly_the_fields_the_renderer_labels() {
+        let stored = json!({
+            "displayName": "Ana", "notes": "a",
+            "organization": { "department": "a", "service": "a", "area": "a", "specialty": "a", "role": "a", "schedule": "a" },
+            "location": { "center": "a", "building": "a", "floor": "a", "room": "a", "text": "a", "sector": "a", "section": "a" },
+            "customFields": [{ "key": "Turno", "value": "a" }],
+            "contactMethods": { "phones": [{ "number": "111", "kind": "internal" }] }
+        });
+        let mut imported = stored.clone();
+        imported["displayName"] = json!("Beatriz");
+        imported["notes"] = json!("b");
+        for field in ORGANIZATION_FIELDS { imported["organization"][field] = json!("b"); }
+        for field in LOCATION_FIELDS { imported["location"][field] = json!("b"); }
+        imported["customFields"][0]["value"] = json!("b");
+        imported["contactMethods"]["phones"][0]["kind"] = json!("mobile");
+
+        let mut named = kept_differences(&stored, &imported);
+        named.sort_unstable();
+
+        // The renderer labels these in CsvImportPreviewPanel (differing-field labels test).
+        let mut expected = vec!["displayName", "notes", "department", "service", "area", "specialty", "role", "schedule", "center", "building", "floor", "room", "locationText", "sector", "section", "customFields", "phoneKind"];
+        expected.sort_unstable();
+        assert_eq!(named, expected);
     }
 
     #[test]

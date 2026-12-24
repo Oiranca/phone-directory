@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConflictRecordSummary, CsvImportPreview, CsvImportPreviewWithConflicts } from "../../../shared/types/contact";
-import { CsvImportPreviewPanel, DIFFERING_FIELD_LABELS } from "./CsvImportPreviewPanel";
+import { CsvImportPreviewPanel } from "./CsvImportPreviewPanel";
 
 const basePreview: CsvImportPreviewWithConflicts = {
   importToken: "test-token",
@@ -750,6 +750,7 @@ describe("CsvImportPreviewPanel", () => {
     });
 
     it("names every field the backend can report in Spanish and never shows a raw key", () => {
+      // Pinned by the Rust test kept_differences_names_exactly_the_fields_the_renderer_labels.
       const rustKeys = ["displayName", "notes", "department", "service", "area", "specialty", "role", "schedule", "center", "building", "floor", "room", "locationText", "sector", "section", "customFields", "phoneKind"];
       renderPanel({
         ...customFieldsOnlyConflictPreview,
@@ -763,9 +764,20 @@ describe("CsvImportPreviewPanel", () => {
       expect(labels).toHaveLength(rustKeys.length);
       expect(new Set(labels).size).toBe(rustKeys.length);
       for (const key of rustKeys) {
-        expect(DIFFERING_FIELD_LABELS[key]).toBeTruthy();
-        if (DIFFERING_FIELD_LABELS[key] !== key) expect(line).not.toContain(key);
+        // "sector" is the same word in Spanish; every other key must not leak.
+        if (key !== "sector") expect(line).not.toContain(key);
       }
+    });
+
+    it("writes the room label without a doubled period", () => {
+      renderPanel({
+        ...customFieldsOnlyConflictPreview,
+        conflictedRecords: [
+          { ...customFieldsOnlyConflictPreview.conflictedRecords[0]!, customFieldsOnlyDiff: false, differingFields: ["room"] }
+        ]
+      });
+
+      expect(screen.getByText("Distinto en: habitación.")).toBeInTheDocument();
     });
 
     it("leaves a custom-field-only difference to its own note", () => {
