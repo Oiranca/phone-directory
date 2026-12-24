@@ -27,6 +27,7 @@ use crate::import_rows::{build_rows_preview, ParsedRows};
 use beepers::{parse_beeper_sheets, BeeperSheet, BeepersParseResult, ParsedBeeperRecord};
 use deadline::Deadline;
 use grid::CellBudget;
+pub(crate) use text::normalize_display_name;
 use profile::{detect_sheet_profile, is_beepers_sheet, summarize_detected_format, DetectionConfidence, SheetParser};
 use row::ImportRow;
 use workbook::SheetData;

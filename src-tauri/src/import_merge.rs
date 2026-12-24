@@ -11,6 +11,7 @@ use crate::{
     import_rows::js_trim,
     json_import::{dedupe_phones, label_phones_sequentially, strip_legacy_phone_flags},
     normalized_phone,
+    spreadsheet_import::normalize_display_name,
 };
 
 pub(crate) const INVALID_POLICIES: &str = "Las políticas de conflicto no tienen un formato válido.";
@@ -98,6 +99,12 @@ fn lowered(value: &str) -> String {
     js_trim(value).to_lowercase()
 }
 
+/// A name as it is compared between an import and the stored data: case,
+/// accents, composed or decomposed letters and runs of spaces do not count.
+fn matching_name(display_name: &str) -> String {
+    normalize_display_name(display_name)
+}
+
 fn external_id(record: &Value) -> Option<&str> {
     record["externalId"].as_str().filter(|id| !id.is_empty())
 }
@@ -108,14 +115,18 @@ fn present(value: Option<&Value>) -> Option<&Value> {
 }
 
 /// The keys under which a record is considered the same contact as another:
-/// its type, placement and phones or emails, or its type, name and phones.
+/// its type, placement and phones or emails, or its name and phones.
+///
+/// The name key leaves out the type, the department and the placement: those
+/// change between imports of the same sheet, and the same name with the same
+/// set of phones is the same contact.
 pub(crate) fn stable_merge_keys(record: &Value) -> Vec<String> {
     let mut phones: Vec<String> = list_at(record, "/contactMethods/phones").iter().map(|phone| normalized_phone(string_at(phone, "/number"))).filter(|number| !number.is_empty()).collect();
     phones.sort();
     let mut emails: Vec<String> = list_at(record, "/contactMethods/emails").iter().map(|email| lowered(string_at(email, "/address"))).filter(|address| !address.is_empty()).collect();
     emails.sort();
     let record_type = lowered(string_at(record, "/type"));
-    let display_name = lowered(string_at(record, "/displayName"));
+    let display_name = matching_name(string_at(record, "/displayName"));
     let base = [record_type.clone(), lowered(string_at(record, "/organization/department")), lowered(string_at(record, "/organization/service")), lowered(string_at(record, "/location/text"))].join("|");
 
     let mut keys = Vec::new();
@@ -126,7 +137,7 @@ pub(crate) fn stable_merge_keys(record: &Value) -> Vec<String> {
         keys.push(format!("{base}|emails:{}", emails.join(",")));
     }
     if !display_name.is_empty() && !phones.is_empty() {
-        let by_name = format!("{record_type}|{display_name}|phones:{}", phones.join(","));
+        let by_name = format!("name:{display_name}|phones:{}", phones.join(","));
         if !keys.contains(&by_name) {
             keys.push(by_name);
         }
@@ -656,7 +667,14 @@ mod tests {
         let right = with(record("b", "ANA PÉREZ", "(922)000001"), "/contactMethods/emails", json!([{ "id": "x", "address": "ana@hospital.local", "isPrimary": false }]));
 
         assert_eq!(stable_merge_keys(&left), stable_merge_keys(&right));
-        assert_eq!(stable_merge_keys(&left), vec!["person|uci|||phones:922000001", "person|uci|||emails:ana@hospital.local", "person|ana pérez|phones:922000001"]);
+        assert_eq!(stable_merge_keys(&left), vec!["person|uci|||phones:922000001", "person|uci|||emails:ana@hospital.local", "name:ana perez|phones:922000001"]);
+    }
+
+    #[test]
+    fn a_matching_name_only_normalizes_it_and_never_drops_a_leading_word() {
+        assert_eq!(matching_name("  A Coruña   Salud "), "a coruna salud");
+        assert_eq!(matching_name("A. Coruña"), "a. coruna");
+        assert_eq!(matching_name("ANTICOAGULACIÓN"), matching_name("Anticoagulacio\u{301}n"));
     }
 
     #[test]
@@ -989,5 +1007,102 @@ mod tests {
         let resolved = resolve_policies(&conflicts, &[(1, MergePolicy::Skip), (4, MergePolicy::MergeFields)]).unwrap();
         assert_eq!(resolved, HashMap::from([(1, MergePolicy::Skip), (4, MergePolicy::MergeFields)]));
         assert!(resolve_policies(&[], &[]).unwrap().is_empty());
+    }
+
+    fn agenda_record(id: &str, external_id: &str, name: &str, record_type: &str, department: Option<&str>, phones: &[&str]) -> Value {
+        let numbers: Vec<Value> = phones.iter().enumerate().map(|(index, number)| json!({ "id": format!("ph_{index}"), "label": format!("Número {}", index + 1), "number": number, "kind": "internal", "isPrimary": false, "confidential": false, "noPatientSharing": false })).collect();
+        let mut organization = json!({ "service": name });
+        if let Some(department) = department {
+            organization["department"] = json!(department);
+        }
+        let mut record = with(record(id, name, "0"), "/contactMethods/phones", Value::Array(numbers));
+        record = with(record, "/type", json!(record_type));
+        record = with(record, "/organization", organization);
+        with(record, "/externalId", json!(external_id))
+    }
+
+    /// The shape the earlier import stored: no department, and a type the sheet no longer yields.
+    fn legacy_anticoagulation() -> Value {
+        agenda_record("cnt_old", "agenda-36-anticoagulacion-anticoagulacion", "Anticoagulación", "service", None, &["79425", "70319"])
+    }
+
+    #[test]
+    fn a_row_matches_the_stored_contact_with_the_same_name_and_phones_whatever_its_department_type_or_row() {
+        let incoming = agenda_record("cnt_csv_0001", "a-a-370-79425-70319", "ANTICOAGULACIÓN", "other", Some("A"), &["70319", "79425"]);
+
+        let outcome = merge(vec![legacy_anticoagulation()], &[incoming], &[(0, MergePolicy::Overwrite)]);
+
+        assert_eq!(outcome.created_count, 0);
+        assert_eq!(outcome.contacts["records"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn names_match_across_case_accents_composition_and_spacing() {
+        for incoming_name in ["ATENCIÓN AL PACIENTE", "atencion al paciente", "Atencio\u{301}n  al   Paciente ", "Atención al Paciente"] {
+            let stored = agenda_record("cnt_old", "agenda-1-x", "Atención al paciente", "service", None, &["111"]);
+            let incoming = agenda_record("cnt_csv_0001", "other-id", incoming_name, "other", Some("A"), &["111"]);
+
+            assert_eq!(merge(vec![stored], &[incoming], &[(0, MergePolicy::Overwrite)]).created_count, 0, "{incoming_name:?} did not match");
+        }
+    }
+
+    #[test]
+    fn a_name_that_differs_beyond_accents_does_not_match() {
+        let stored = agenda_record("cnt_old", "agenda-1-x", "Atención al paciente", "service", None, &["111"]);
+        let incoming = agenda_record("cnt_csv_0001", "other-id", "Atención al usuario", "service", None, &["111"]);
+
+        assert_eq!(merge(vec![stored], &[incoming], &[]).created_count, 1);
+    }
+
+    #[test]
+    fn the_same_name_with_another_phone_set_is_a_new_contact() {
+        for phones in [&["79425"][..], &["70319"][..], &["70319", "11111"][..], &["79425", "70319", "11111"][..], &["79425", "11111"][..]] {
+            let incoming = agenda_record("cnt_csv_0001", "a-a-370", "ANTICOAGULACIÓN", "service", Some("A"), phones);
+
+            assert_eq!(merge(vec![legacy_anticoagulation()], &[incoming], &[]).created_count, 1, "{phones:?} matched");
+        }
+    }
+
+    #[test]
+    fn another_name_with_the_same_phones_is_not_matched_by_name() {
+        let incoming = agenda_record("cnt_csv_0001", "a-a-370", "A Coruña", "service", Some("A"), &["79425", "70319"]);
+
+        assert_eq!(merge(vec![legacy_anticoagulation()], &[incoming], &[]).created_count, 1);
+    }
+
+    fn agenda_fixture(first_row: usize, reversed: bool) -> Vec<Value> {
+        let mut rows = vec![("ANTICOAGULACIÓN", vec!["79425", "70319"]), ("COAGULACIÓN", vec!["79425"]), ("URGENCIAS", vec!["222", "223"])];
+        if reversed {
+            rows.reverse();
+        }
+        rows.iter()
+            .enumerate()
+            .map(|(offset, (name, phones))| agenda_record(&format!("cnt_csv_{offset:04}"), &format!("a-{}-{name}", first_row + offset), name, "other", Some("A"), phones))
+            .collect()
+    }
+
+    #[test]
+    fn importing_the_same_file_twice_creates_nothing_the_second_time() {
+        let file = agenda_fixture(1, false);
+
+        let first = merge(vec![], &file, &[]);
+        let second = merge_imported_records(&first.contacts, &file, "Marta", NOW, &HashMap::new()).unwrap();
+
+        assert_eq!(counts(&first), (3, 0, 0));
+        assert_eq!((second.created_count, second.contacts["records"].as_array().unwrap().len()), (0, 3));
+    }
+
+    #[test]
+    fn rows_inserted_on_top_and_reordered_still_match_the_stored_contacts() {
+        let stored: Vec<Value> = agenda_fixture(1, false)
+            .into_iter()
+            .map(|record| with(with(record, "/type", json!("service")), "/organization", json!({ "service": "legacy" })))
+            .collect();
+        let moved = agenda_fixture(7, true);
+
+        let outcome = merge(stored, &moved, &moved.iter().enumerate().map(|(index, _)| (index, MergePolicy::Overwrite)).collect::<Vec<_>>());
+
+        assert_eq!(outcome.created_count, 0);
+        assert_eq!(outcome.contacts["records"].as_array().unwrap().len(), 3);
     }
 }
