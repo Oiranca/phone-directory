@@ -15,7 +15,7 @@ use crate::{
     audit_log::AuditLog,
     backups,
     data_paths::ManagedPaths,
-    import_merge::{fill_missing, kept_differences, merge_record_fields_labelling, name_service_key},
+    import_merge::{email_key, fill_missing, phone_key, social_key, kept_differences, merge_record_fields_labelling, name_service_key},
     spreadsheet_import::normalize_display_name,
     json_import::sha256_hex,
 };
@@ -117,6 +117,47 @@ fn hidden_differences(survivor: &Value, discarded: &Value) -> Vec<&'static str> 
         named.push("type");
     }
     named.extend(["person", "source"].into_iter().filter(|field| group_differs(field)));
+    named.extend(lost_entry_details(survivor, discarded));
+    named
+}
+
+/// The discarded cards' entries that repeat one of the survivor's (same number,
+/// address or account) are dropped whole, so what only they say is lost: a phone's
+/// label, notes and external numbers, and the label of an email or social account.
+fn lost_entry_details(survivor: &Value, discarded: &Value) -> Vec<&'static str> {
+    fn repeated<'a>(survivor: &'a Value, discarded: &'a Value, list: &str, key: fn(&Value) -> String) -> Vec<(&'a Value, &'a Value)> {
+        let kept = survivor.pointer(list).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        let other = discarded.pointer(list).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        other.iter().filter(|entry| !key(entry).is_empty()).filter_map(|entry| kept.iter().find(|stored| key(stored) == key(entry)).map(|stored| (stored, entry))).collect()
+    }
+    // A text the discarded entry has that the kept one does not say.
+    let lost_text = |kept: &Value, other: &Value, field: &str, generic_is_nothing: bool| {
+        let text = text_of(other.get(field));
+        let says_something = !text.is_empty() && !(generic_is_nothing && is_generic_label(other[field].as_str().unwrap_or_default()));
+        says_something && text != text_of(kept.get(field))
+    };
+    let numbers = |entry: &Value| -> HashSet<String> {
+        entry.get("externalNumbers").and_then(Value::as_array).map_or_else(HashSet::new, |list| list.iter().filter_map(|item| item["number"].as_str()).map(crate::normalized_phone).collect())
+    };
+    let phones = repeated(survivor, discarded, "/contactMethods/phones", phone_key);
+    let emails = repeated(survivor, discarded, "/contactMethods/emails", email_key);
+    let socials = repeated(survivor, discarded, "/contactMethods/socials", social_key);
+    let mut named = Vec::new();
+    if phones.iter().any(|(kept, other)| lost_text(kept, other, "label", true)) {
+        named.push("phoneLabel");
+    }
+    if phones.iter().any(|(kept, other)| lost_text(kept, other, "notes", false)) {
+        named.push("phoneNotes");
+    }
+    if phones.iter().any(|(kept, other)| !numbers(other).is_subset(&numbers(kept))) {
+        named.push("phoneExternalNumbers");
+    }
+    if emails.iter().any(|(kept, other)| lost_text(kept, other, "label", false)) {
+        named.push("emailLabel");
+    }
+    if socials.iter().any(|(kept, other)| lost_text(kept, other, "label", false)) {
+        named.push("socialLabel");
+    }
     named
 }
 
@@ -687,5 +728,45 @@ mod tests {
             [crate::NAME_MERGE_PATHS, crate::NAME_MERGE_BUSY],
             ["No se pudo acceder a los datos de la aplicación. No se ha cambiado nada.", "Otra operación está guardando contactos. Inténtalo de nuevo."]
         );
+    }
+
+    #[test]
+    fn what_only_a_repeated_phone_says_is_listed_as_lost() {
+        let other = with(with(with(card("b", "Admisión", "Urgencias", "HJC", &["111"]), "/contactMethods/phones/0/label", json!("Citas")), "/contactMethods/phones/0/notes", json!("Solo mañanas")), "/contactMethods/phones/0/externalNumbers", json!([{ "number": "928000003" }]));
+        let workspace = workspace(vec![card("a", "Admisión", "Urgencias", "HJC", &["111"]), other]);
+
+        assert_eq!(workspace.preview()["differingGroups"][0]["fields"], json!(["phoneLabel", "phoneNotes", "phoneExternalNumbers"]));
+    }
+
+    #[test]
+    fn a_repeated_phone_with_a_generic_label_or_nothing_extra_loses_nothing() {
+        let same = with(with(card("b", "Admisión", "Urgencias", "HJC", &["111"]), "/contactMethods/phones/0/label", json!("Número 3")), "/contactMethods/phones/0/externalNumbers", json!([]));
+        let workspace = workspace(vec![card("a", "Admisión", "Urgencias", "HJC", &["111"]), same]);
+
+        assert_eq!(workspace.preview()["differingGroupCount"], 0);
+    }
+
+    #[test]
+    fn the_label_of_a_repeated_email_or_social_account_is_listed_as_lost() {
+        let account = |id: &str, email_label: &str, social_label: &str| {
+            let record = with(card(id, "Admisión", "Urgencias", "HJC", &["1"]), "/contactMethods/emails", json!([{ "id": "e", "label": email_label, "address": "a@b.es", "isPrimary": false }]));
+            with(record, "/contactMethods/socials", json!([{ "id": "s", "label": social_label, "platform": "web", "handle": "h", "isPrimary": false }]))
+        };
+        let workspace = workspace(vec![account("a", "Principal", "Oficial"), account("b", "Secundario", "Antigua")]);
+
+        assert_eq!(workspace.preview()["differingGroups"][0]["fields"], json!(["emailLabel", "socialLabel"]));
+    }
+
+    #[test]
+    fn a_row_with_the_name_and_phones_of_a_merged_card_joins_it_only_when_the_service_matches() {
+        let workspace = workspace(vec![card("a", "Admisión", "Urgencias", "HJC", &["111"]), card("b", "Admisión", "Urgencias", "HJC", &["222"])]);
+        workspace.confirm_previewed();
+        let stored: Value = serde_json::from_slice(&workspace.bytes()).unwrap();
+        let created = |row: Value| crate::import_merge::merge_imported_records(&stored, &[row], "Marta", "2026-03-01T10:00:00.000Z", &HashMap::new()).unwrap().created_count;
+
+        let same_service = card("file", "Admisión", "Urgencias", "HJC", &["222"]);
+        let other_service = card("file", "Admisión", "Citas", "HJC", &["222"]);
+
+        assert_eq!((created(same_service), created(other_service)), (0, 1));
     }
 }

@@ -20,4 +20,9 @@ export const DIFFERING_FIELD_LABELS: Record<string, string> = {
   type: "tipo de contacto",
   person: "datos de la persona",
   source: "origen",
+  phoneLabel: "etiqueta de teléfono",
+  phoneNotes: "notas de teléfono",
+  phoneExternalNumbers: "números externos del teléfono",
+  emailLabel: "etiqueta de correo",
+  socialLabel: "etiqueta de red social",
 };

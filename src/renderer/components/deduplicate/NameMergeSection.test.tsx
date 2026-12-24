@@ -78,6 +78,15 @@ describe("NameMergeSection", () => {
     expect(item).toHaveTextContent("Admisión (2 contactos): distinto en cargo, ubicación");
   });
 
+  it("names the phone, email and social details a merge loses in Spanish", async () => {
+    previewNameMerge.mockResolvedValue({ ...preview, differingGroups: [{ displayName: "Admisión", cardCount: 2, fields: ["phoneLabel", "phoneNotes", "phoneExternalNumbers", "emailLabel", "socialLabel"] }] });
+    renderSection();
+
+    const dialog = await openDialog();
+
+    expect(within(dialog).getByRole("listitem")).toHaveTextContent("distinto en etiqueta de teléfono, notas de teléfono, números externos del teléfono, etiqueta de correo, etiqueta de red social");
+  });
+
   it("shows no warning or list when no group loses values", async () => {
     previewNameMerge.mockResolvedValue(plainPreview);
     renderSection();

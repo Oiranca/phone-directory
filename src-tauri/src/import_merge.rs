@@ -598,7 +598,7 @@ fn keep_first_primary(entries: &mut [Value]) {
     }
 }
 
-fn phone_key(phone: &Value) -> String {
+pub(crate) fn phone_key(phone: &Value) -> String {
     let number = normalized_phone(string_at(phone, "/number"));
     if number.is_empty() { number } else { format!("{number}|{}", normalized_phone(string_at(phone, "/extension"))) }
 }
@@ -615,11 +615,11 @@ fn beeper_key(beeper: &Value) -> String {
     if digits.is_empty() || text.chars().any(char::is_alphabetic) { text } else { digits }
 }
 
-fn email_key(email: &Value) -> String {
+pub(crate) fn email_key(email: &Value) -> String {
     lowered(string_at(email, "/address"))
 }
 
-fn social_key(social: &Value) -> String {
+pub(crate) fn social_key(social: &Value) -> String {
     format!("{}|{}|{}", string_at(social, "/platform"), lowered(string_at(social, "/handle")), lowered(string_at(social, "/url")))
 }
 
