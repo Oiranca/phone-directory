@@ -124,7 +124,7 @@ const NAME_SERVICE_KEY_PREFIX: &str = "name-service:";
 
 /// The keys under which a record is considered the same contact as another:
 /// its type, placement and phones or emails, or its name (compared without
-/// case, accents or extra spaces) and phones, or its name and service.
+/// case, accents or extra spaces) and phones, or its name, service and department.
 ///
 /// The name key leaves out the type, the department and the placement: those
 /// change between imports of the same sheet, and the same name with the same
@@ -423,16 +423,26 @@ struct StoredMatch {
     conflict_type: ConflictType,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn conflict_entry(import_index: usize, imported: &Value, existing: &Value, matching_index: usize, source: &str, conflict_type: ConflictType, matched_by: ConflictType, kept: Vec<&'static str>) -> Value {
+/// What an imported row collided with, for the conflict entry.
+struct ConflictOrigin {
+    /// The matching record's index among the stored records, or the index of
+    /// the first imported row of the card the rows joined.
+    index: usize,
+    /// `"existing"` for a stored record, `"import"` for rows of the same file.
+    source: &'static str,
+    conflict_type: ConflictType,
+    matched_by: ConflictType,
+}
+
+fn conflict_entry(import_index: usize, imported: &Value, existing: &Value, origin: &ConflictOrigin, kept: Vec<&'static str>) -> Value {
     json!({
         "recordIndex": import_index,
         "importedRecord": conflict_summary(imported),
         "matchingRecord": conflict_summary(existing),
-        "matchingRecordIndex": matching_index,
-        "matchingRecordSource": source,
-        "conflictType": conflict_type.as_str(),
-        "conflictReasonKey": matched_by.reason_key(),
+        "matchingRecordIndex": origin.index,
+        "matchingRecordSource": origin.source,
+        "conflictType": origin.conflict_type.as_str(),
+        "conflictReasonKey": origin.matched_by.reason_key(),
         "selectedPolicy": DEFAULT_POLICY.as_str(),
         "differingFields": kept,
         "customFieldsOnlyDiff": differs_only_in_custom_fields(existing, imported),
@@ -443,8 +453,11 @@ fn conflict_entry(import_index: usize, imported: &Value, existing: &Value, match
 ///
 /// A row that only matches an earlier row of the same file by phone or email
 /// is not a conflict: nothing it collides with exists yet. One that joins an
-/// earlier row by name and service is, when it gives a differing value the
-/// joined card keeps. Each row's keys are still indexed, as
+/// earlier row by name, service and department is, when it gives a differing
+/// value the joined card keeps. The rows that match no stored record are
+/// indexed as the merge indexes the cards it creates (a joined row adds the
+/// keys of the merged card, not its own), so a later row reaches the same
+/// card here as in the merge. Each row's keys are still indexed, as
 /// `None` or as the stored record the row matched, so a later row can reach
 /// that stored record through them.
 pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Value> {
@@ -463,10 +476,10 @@ pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Valu
         })
         .collect();
 
-    // The rows that matched no stored record, by name-and-service key: the
-    // first row's index and the card the rows joined to it make by default.
-    let mut joined_rows: HashMap<String, usize> = HashMap::new();
-    let mut joined_rows_records: Vec<(usize, Value)> = Vec::new();
+    // The cards the rows that match no stored record make: the index of each
+    // card's first row and the card the rows joined to it make by default.
+    let mut file_cards = MatchIndexes::default();
+    let mut file_card_rows: Vec<(usize, Value)> = Vec::new();
     let mut conflicts = Vec::new();
     for (import_index, record) in imported.iter().enumerate() {
         let stable_keys = stable_merge_keys(record);
@@ -478,29 +491,36 @@ pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Valu
             let existing = &stored[found.record_index];
             let kept = kept_differences(existing, record);
             if !merge_changes_nothing(existing, record) || !kept.is_empty() {
-                let mut conflict = conflict_entry(import_index, record, existing, found.record_index, "existing", found.conflict_type, matched_by, kept);
+                let origin = ConflictOrigin { index: found.record_index, source: "existing", conflict_type: found.conflict_type, matched_by };
+                let mut conflict = conflict_entry(import_index, record, existing, &origin, kept);
                 if let Some(value) = shared_contact_value(matched_by, record, existing) {
                     conflict["matchingFieldValue"] = Value::String(value);
                 }
                 conflicts.push(conflict);
             }
-        } else if let Some(key) = stable_keys.last().filter(|key| key.starts_with(NAME_SERVICE_KEY_PREFIX)) {
-            // A row that joins an earlier row of the file by name and service
-            // loses the fields that differ from it, so they are named here and
-            // the second import, which meets the stored card, says the same.
-            match joined_rows.get(key) {
-                Some(&slot) => {
-                    let (first_index, joined) = &joined_rows_records[slot];
-                    let kept = kept_differences(joined, record);
-                    if !kept.is_empty() {
-                        conflicts.push(conflict_entry(import_index, record, joined, *first_index, "import", ConflictType::NameService, ConflictType::NameService, kept));
+        } else {
+            match file_cards.find(record) {
+                Some(slot) => {
+                    let (first_index, joined) = &file_card_rows[slot];
+                    // A row that joins an earlier row of the file by name and
+                    // service loses the fields that differ from it, so they
+                    // are named here and the second import, which meets the
+                    // stored card, says the same.
+                    let joins_by_name_and_service = stable_keys.last().filter(|key| key.starts_with(NAME_SERVICE_KEY_PREFIX)).is_some_and(|key| file_cards.by_stable_key.get(key) == Some(&slot));
+                    if joins_by_name_and_service {
+                        let kept = kept_differences(joined, record);
+                        if !kept.is_empty() {
+                            let origin = ConflictOrigin { index: *first_index, source: "import", conflict_type: ConflictType::NameService, matched_by: ConflictType::NameService };
+                            conflicts.push(conflict_entry(import_index, record, joined, &origin, kept));
+                        }
                     }
                     let merged = merge_record_fields(joined, record, "", "");
-                    joined_rows_records[slot].1 = merged;
+                    file_cards.add(&merged, slot);
+                    file_card_rows[slot].1 = merged;
                 }
                 None => {
-                    joined_rows.insert(key.clone(), joined_rows_records.len());
-                    joined_rows_records.push((import_index, record.clone()));
+                    file_cards.add(record, file_card_rows.len());
+                    file_card_rows.push((import_index, record.clone()));
                 }
             }
         }
@@ -1642,6 +1662,39 @@ mod tests {
 
         assert_eq!(conflicts.len(), 1);
         assert_eq!((conflicts[0]["recordIndex"].clone(), conflicts[0]["differingFields"].clone()), (json!(2), json!(["floor"])));
+    }
+
+    /// The row's name differs from the first row's, so the merge joins it by phones and
+    /// never indexes its own name and service: the third row is a new card, not a join.
+    #[test]
+    fn a_row_joined_by_phones_does_not_make_a_later_row_join_it_by_name_and_service() {
+        let first = with(card("cnt_csv_0000", "Alfa", "SECRETARÍA", &["111"]), "/location", json!({ "building": "A" }));
+        let joined_by_phones = with(card("cnt_csv_0001", "Beta", "SECRETARÍA", &["111"]), "/location", json!({ "building": "A" }));
+        let later = with(card("cnt_csv_0002", "Beta", "SECRETARÍA", &["222"]), "/location", json!({ "building": "B" }));
+        let rows = [first, joined_by_phones, later];
+
+        let conflicts = detect_conflicts(&[], &rows);
+        let outcome = merge(vec![], &rows, &[]);
+
+        assert!(conflicts.is_empty());
+        assert_eq!((outcome.created_count, record_count(&outcome)), (2, 2));
+    }
+
+    /// Accepted: rows sharing the whole phone set are labelled by the name-service key in
+    /// the first import (the stored card does not exist yet) and by the phone key in the second.
+    #[test]
+    fn rows_sharing_every_phone_and_differing_in_placement_change_label_between_the_first_and_second_import() {
+        let rows = [secretariat("cnt_csv_0000", "111", "A", "1"), secretariat("cnt_csv_0001", "111", "B", "2")];
+
+        let first_conflicts = detect_conflicts(&[], &rows);
+        let first = merge(vec![], &rows, &[]);
+        let second_conflicts = detect_conflicts(first.contacts["records"].as_array().unwrap(), &rows);
+
+        assert_eq!((first_conflicts.len(), second_conflicts.len()), (1, 1));
+        assert_eq!((first_conflicts[0]["conflictType"].clone(), second_conflicts[0]["conflictType"].clone()), (json!("name-service-match"), json!("phone-match")));
+        for conflict in [&first_conflicts[0], &second_conflicts[0]] {
+            assert_eq!((conflict["recordIndex"].clone(), conflict["differingFields"].clone()), (json!(1), json!(["building", "floor"])));
+        }
     }
 
     fn in_department(record: Value, department: &str) -> Value {
