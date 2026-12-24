@@ -13,11 +13,8 @@
 - Rows of one file that join by name and service now report differing placement as a conflict.
 - A card is also matched through the id of a contact that was merged into it earlier.
 - Overwrite keeps the ids of the replaced contact, so a later import cannot recreate it.
+- A file row with the same name and phones as a contact that was merged into another, but a different service, is treated as a new contact.
 - The service links of the Agenda left rail are brighter and slightly larger.
-
-### Known limits
-
-- A file row with the same name and phone set as a merged contact but a different service is treated as a new contact.
 
 ## [0.19.0] - 2026-12-24
 

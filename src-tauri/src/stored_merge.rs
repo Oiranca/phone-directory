@@ -137,7 +137,7 @@ fn lost_entry_details(survivor: &Value, discarded: &Value) -> Vec<&'static str> 
         says_something && text != text_of(kept.get(field))
     };
     let numbers = |entry: &Value| -> HashSet<String> {
-        entry.get("externalNumbers").and_then(Value::as_array).map_or_else(HashSet::new, |list| list.iter().filter_map(|item| item["number"].as_str()).map(crate::normalized_phone).collect())
+        entry.get("externalNumbers").and_then(Value::as_array).map_or_else(HashSet::new, |list| list.iter().filter_map(|item| item["number"].as_str()).map(crate::normalized_phone).filter(|number| !number.is_empty()).collect())
     };
     let phones = repeated(survivor, discarded, "/contactMethods/phones", phone_key);
     let emails = repeated(survivor, discarded, "/contactMethods/emails", email_key);
@@ -768,5 +768,13 @@ mod tests {
         let other_service = card("file", "Admisión", "Citas", "HJC", &["222"]);
 
         assert_eq!((created(same_service), created(other_service)), (0, 1));
+    }
+
+    #[test]
+    fn a_blank_external_number_of_a_repeated_phone_is_not_a_lost_field() {
+        let other = with(card("b", "Admisión", "Urgencias", "HJC", &["111"]), "/contactMethods/phones/0/externalNumbers", json!([{ "number": "" }]));
+        let workspace = workspace(vec![card("a", "Admisión", "Urgencias", "HJC", &["111"]), other]);
+
+        assert_eq!(workspace.preview()["differingGroupCount"], 0);
     }
 }
