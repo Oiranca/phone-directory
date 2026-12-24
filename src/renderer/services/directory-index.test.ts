@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { DIRECTORY_INDEX_ITEMS } from "./directory-index";
+import { DIRECTORY_INDEX_ITEMS, isInServiceDepartments } from "./directory-index";
 import type { ContactRecord } from "../../shared/types/contact";
-import { searchRecords } from "./search.service";
-import type { DirectoryFilters } from "./search.service";
+import { normalizeSearchQuery } from "./search.service";
 // The header navigation's labels are the navigation's single source; importing them keeps this guard in step with it.
 import { NAV_LABELS } from "../components/layout/TopNav";
-
-const FILTERS: DirectoryFilters = { selectedType: "all", selectedArea: "all", selectedTags: [], showInactive: true };
 
 const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").trim().toLocaleLowerCase("es");
 
@@ -20,12 +17,16 @@ describe("DIRECTORY_INDEX_ITEMS", () => {
     ]);
   });
 
-  it("has no duplicate labels or queries", () => {
+  it("has no duplicate labels", () => {
     const labels = DIRECTORY_INDEX_ITEMS.map((item) => fold(item.label));
-    const queries = DIRECTORY_INDEX_ITEMS.map((item) => fold(item.query));
 
     expect(new Set(labels).size).toBe(labels.length);
-    expect(new Set(queries).size).toBe(queries.length);
+  });
+
+  it("never lists the same department under two services", () => {
+    const departments = DIRECTORY_INDEX_ITEMS.flatMap((item) => item.departments.map(normalizeSearchQuery));
+
+    expect(new Set(departments).size).toBe(departments.length);
   });
 
   it("gives every item a unique URL-safe slug", () => {
@@ -45,18 +46,17 @@ describe("DIRECTORY_INDEX_ITEMS", () => {
   });
 });
 
-// Department each importer gives a contact of that sheet: the named service
-// sheets in SERVICE_SHEETS (spreadsheet-import.service.ts, spreadsheet_import/profile.rs),
-// otherwise the sheet's own name. Only the capitalisation of the named ones differs from the label.
-const IMPORTED_DEPARTMENT: Record<string, string> = {
-  "Admisión central": "Admisión Central",
-  Rayos: "Rayos",
-  Secretarías: "Secretarías",
-  Urgencias: "Urgencias",
-  "Hospitales de día": "Hospitales de día",
-  UMI: "UMI",
-  Supervisores: "Supervisores-as"
-};
+// Departments the importer gives the contacts of the agenda file's tabs (a tab's
+// name, title-cased, without underscores). "Supervisores-as" is the department
+// older imports gave the supervisors.
+const IMPORTED_DEPARTMENTS = [
+  "Telefonos Emergencias", "Corporativos", "Plantas HospitalizacióN", "Urgencias", "Trabajadores Sociales",
+  "QuiróFanos", "Admisión Central", "Almacenes", "Rayos", "AtencióN Al Usuario", "Hospitales de día", "Umi",
+  "Secretarías", "Sindicatos", "Telecomunicaciones", "Adm Citas Ccee MañAna", "Adm Citas Ccee Tarde",
+  "Citas Varios Servicios", "Ccee 2 A Izquierda", "Ccee 2 Bloque Central", "Ccee 5ª", "Ccee 5 Bloque Central",
+  "Supervisores Por Planta", "Supervisores Por Servicios", "Supervisores-as", "Direcciones Y Subdirecciones",
+  "RehabilitacióN", "Laboratorios", "Polivalente", "Juan Carlos 1º", "Salud Mental", "Centros de salud"
+].map(normalizeSearchQuery);
 
 const recordInDepartment = (id: string, department: string): ContactRecord => ({
   id,
@@ -73,17 +73,42 @@ const recordInDepartment = (id: string, department: string): ContactRecord => ({
   audit: { createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", createdBy: "test", updatedBy: "test" }
 });
 
-describe("DIRECTORY_INDEX_ITEMS queries", () => {
-  it.each(DIRECTORY_INDEX_ITEMS.map((item) => [item.label, item] as const))(
-    "%s finds a contact carrying the department its importer produces",
-    (label, item) => {
-      const imported = recordInDepartment("imported", IMPORTED_DEPARTMENT[label] ?? label);
-      const unrelated = recordInDepartment("unrelated", "Zzz departamento ajeno");
+describe("DIRECTORY_INDEX_ITEMS departments", () => {
+  it("maps every service to a department the importer produces, except Geriatría, which has no tab", () => {
+    const withoutTab = DIRECTORY_INDEX_ITEMS
+      .filter((item) => !item.departments.some((department) => IMPORTED_DEPARTMENTS.includes(normalizeSearchQuery(department))))
+      .map((item) => item.label);
 
-      const found = searchRecords([unrelated, imported], item.query, FILTERS).map((record) => record.id);
+    expect(withoutTab).toEqual(["Geriatría"]);
+  });
 
-      expect(found).toContain("imported");
-      expect(found).not.toContain("unrelated");
+  it("lists a contact under its service whatever the case or accents of the stored department", () => {
+    const quirofanos = DIRECTORY_INDEX_ITEMS.find((item) => item.label === "Quirófanos")!;
+
+    expect(isInServiceDepartments(recordInDepartment("a", "QuiróFanos"), quirofanos)).toBe(true);
+    expect(isInServiceDepartments(recordInDepartment("b", "  quirofanos "), quirofanos)).toBe(true);
+  });
+
+  it("keeps a contact of the Quirófanos tab out of Admisión central and Emergencias", () => {
+    const quirofanos = recordInDepartment("q", "Quirófanos");
+    const byLabel = (label: string) => DIRECTORY_INDEX_ITEMS.find((item) => item.label === label)!;
+
+    expect(isInServiceDepartments(quirofanos, byLabel("Admisión central"))).toBe(false);
+    expect(isInServiceDepartments(quirofanos, byLabel("Emergencias"))).toBe(false);
+    expect(isInServiceDepartments(recordInDepartment("e", "Telefonos Emergencias"), byLabel("Emergencias"))).toBe(true);
+  });
+
+  it("lists every supervisors' tab under Supervisores", () => {
+    const supervisores = DIRECTORY_INDEX_ITEMS.find((item) => item.label === "Supervisores")!;
+
+    for (const department of ["Supervisores Por Planta", "Supervisores Por Servicios", "Supervisores-as"]) {
+      expect(isInServiceDepartments(recordInDepartment("s", department), supervisores), department).toBe(true);
     }
-  );
+  });
+
+  it("lists no contact without a department", () => {
+    const record = { ...recordInDepartment("n", "x"), organization: {} };
+
+    expect(DIRECTORY_INDEX_ITEMS.some((item) => isInServiceDepartments(record, item))).toBe(false);
+  });
 });

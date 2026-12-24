@@ -49,7 +49,7 @@ const normalizeSearchText = (value: string) =>
     .replace(/\p{M}/gu, "")
     .toLocaleLowerCase("es");
 
-const normalizeSearchQuery = (value: string) =>
+export const normalizeSearchQuery = (value: string) =>
   normalizeSearchText(value).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 const recordSearchTextCache = new WeakMap<ContactRecord, string>();

@@ -1,10 +1,13 @@
+import type { ContactRecord } from "../../shared/types/contact";
+import { normalizeSearchQuery } from "./search.service";
+
 export interface DirectoryIndexItem {
   /** Text shown in the Agenda sub-navigation and as the modal title. */
   label: string;
   /** URL-safe id used in the `servicio` search parameter. */
   slug: string;
-  /** Search text whose results the modal lists; matched by the regular directory search. */
-  query: string;
+  /** Departments whose contacts the modal lists, compared normalised (case, accents, spacing). */
+  departments: readonly string[];
 }
 
 /** URL search parameter that opens a service's modal on the Agenda page. */
@@ -23,7 +26,7 @@ const toSlug = (label: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 
-const sortByLabel = (entries: Array<Pick<DirectoryIndexItem, "label" | "query">>): readonly DirectoryIndexItem[] =>
+const sortByLabel = (entries: Array<Pick<DirectoryIndexItem, "label" | "departments">>): readonly DirectoryIndexItem[] =>
   entries
     .map((entry) => ({ ...entry, slug: toSlug(entry.label) }))
     .sort((a, b) => collator.compare(a.label, b.label));
@@ -32,34 +35,45 @@ const sortByLabel = (entries: Array<Pick<DirectoryIndexItem, "label" | "query">>
 // collation, accents ignored). Entries with their own navigation section (Juan
 // Carlos I, Polivalente, Centros de Salud, Salud Mental, Buscas) are not listed.
 //
-// The importers tag every contact with its sheet's name as `department`, so an
-// item's query is the label itself and finds that sheet once it is imported.
-// The one exception is Supervisores: "Supervisores-as" is the name of the
-// sheet that holds every supervisor.
+// The importers tag every contact with the name of its sheet (tab) as
+// `department`, title-cased and without underscores, so each item lists the
+// departments of the tabs that belong to it, taken from the tab names of the
+// agenda file ("Agenda_Telefónica ... ACTUALIZADA.ods"). Matching is exact on
+// the normalised department, never free text: a contact whose name or notes
+// merely mention a service does not belong to it.
 //
-// A service's contacts are found with the same free-text search as the Agenda
-// (searchRecords), on purpose, not by exact department equality.
+// Where an index option is not a tab name, the mapping is the conservative one:
+// "Supervisores" is the supervisors' tabs, "Citas" the appointment tabs, and
+// "Emergencias" the emergency-phones tab. "Supervisores-as" is the department
+// older imports gave the supervisors. "Geriatría" has no tab in that file, so
+// it lists nothing until one exists.
 export const DIRECTORY_INDEX_ITEMS: readonly DirectoryIndexItem[] = sortByLabel([
-  { label: "Admisión central", query: "Admisión central" },
-  { label: "Almacenes", query: "Almacenes" },
-  { label: "Atención al usuario", query: "Atención al usuario" },
-  { label: "Citas", query: "Citas" },
-  { label: "Consultas externas planta 5", query: "Consultas externas planta 5" },
-  { label: "Corporativos", query: "Corporativos" },
-  { label: "Direcciones y subdirecciones", query: "Direcciones y subdirecciones" },
-  { label: "Emergencias", query: "Emergencias" },
-  { label: "Geriatría", query: "Geriatría" },
-  { label: "Hospitales de día", query: "Hospitales de día" },
-  { label: "Laboratorios", query: "Laboratorios" },
-  { label: "Plantas Hospitalización", query: "Plantas Hospitalización" },
-  { label: "Quirófanos", query: "Quirófanos" },
-  { label: "Rayos", query: "Rayos" },
-  { label: "Rehabilitación", query: "Rehabilitación" },
-  { label: "Secretarías", query: "Secretarías" },
-  { label: "Sindicatos", query: "Sindicatos" },
-  { label: "Supervisores", query: "Supervisores-as" },
-  { label: "Telecomunicaciones", query: "Telecomunicaciones" },
-  { label: "Trabajadoras sociales", query: "Trabajadoras sociales" },
-  { label: "UMI", query: "UMI" },
-  { label: "Urgencias", query: "Urgencias" }
+  { label: "Admisión central", departments: ["Admisión Central"] },
+  { label: "Almacenes", departments: ["Almacenes"] },
+  { label: "Atención al usuario", departments: ["Atención Al Usuario"] },
+  { label: "Citas", departments: ["Adm Citas Ccee Mañana", "Adm Citas Ccee Tarde", "Citas Varios Servicios"] },
+  { label: "Consultas externas planta 5", departments: ["Ccee 5ª", "Ccee 5 Bloque Central"] },
+  { label: "Corporativos", departments: ["Corporativos"] },
+  { label: "Direcciones y subdirecciones", departments: ["Direcciones Y Subdirecciones"] },
+  { label: "Emergencias", departments: ["Telefonos Emergencias"] },
+  { label: "Geriatría", departments: ["Geriatría"] },
+  { label: "Hospitales de día", departments: ["Hospitales de día"] },
+  { label: "Laboratorios", departments: ["Laboratorios"] },
+  { label: "Plantas Hospitalización", departments: ["Plantas Hospitalización"] },
+  { label: "Quirófanos", departments: ["Quirófanos"] },
+  { label: "Rayos", departments: ["Rayos"] },
+  { label: "Rehabilitación", departments: ["Rehabilitación"] },
+  { label: "Secretarías", departments: ["Secretarías"] },
+  { label: "Sindicatos", departments: ["Sindicatos"] },
+  { label: "Supervisores", departments: ["Supervisores Por Planta", "Supervisores Por Servicios", "Supervisores-as"] },
+  { label: "Telecomunicaciones", departments: ["Telecomunicaciones"] },
+  { label: "Trabajadoras sociales", departments: ["Trabajadores Sociales"] },
+  { label: "UMI", departments: ["UMI"] },
+  { label: "Urgencias", departments: ["Urgencias"] }
 ]);
+
+/** True when the record's department is one of the item's departments. */
+export const isInServiceDepartments = (record: ContactRecord, item: DirectoryIndexItem): boolean => {
+  const department = normalizeSearchQuery(record.organization.department ?? "");
+  return item.departments.some((name) => normalizeSearchQuery(name) === department);
+};

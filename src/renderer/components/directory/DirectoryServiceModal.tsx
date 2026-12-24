@@ -3,6 +3,7 @@ import type { ContactRecord } from "../../../shared/types/contact";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
 import { searchRecords } from "../../services/search.service";
 import type { DirectoryFilters } from "../../services/search.service";
+import { isInServiceDepartments } from "../../services/directory-index";
 import type { DirectoryIndexItem } from "../../services/directory-index";
 import { StatePanel } from "../feedback/StatePanel";
 import { DirectoryPagination, RESULTS_PER_PAGE } from "./DirectoryPagination";
@@ -30,8 +31,8 @@ export const DirectoryServiceModal = ({ item, records, onClose }: DirectoryServi
   const [currentPage, setCurrentPage] = useState(1);
   const backdropClose = useBackdropClose(onClose);
 
-  // Same free-text search as the Agenda, on purpose: a service is whatever the Agenda's search finds for its query.
-  const serviceRecords = useMemo(() => searchRecords(records, item.query, FILTERS), [records, item.query]);
+  // A service is the contacts whose department is one of its sheets; the box then searches inside that subset.
+  const serviceRecords = useMemo(() => records.filter((record) => isInServiceDepartments(record, item)), [records, item]);
   const results = useMemo(() => searchRecords(serviceRecords, innerQuery, FILTERS), [serviceRecords, innerQuery]);
   const totalPages = Math.max(1, Math.ceil(results.length / RESULTS_PER_PAGE));
   const pageRecords = results.slice((currentPage - 1) * RESULTS_PER_PAGE, currentPage * RESULTS_PER_PAGE);

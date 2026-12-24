@@ -44,6 +44,26 @@ describe("DirectoryServiceModal", () => {
     expect(within(dialog).queryByText("Mostrador")).not.toBeInTheDocument();
   });
 
+  it("lists a contact by its department, not by a service name in its text", () => {
+    const mentioning = [
+      makeRecord("q1", "QX Programados Tarde (Administrativo)", "Quirófanos"),
+      makeRecord("q2", "Teléfono Emergencias - Quirófano", "Quirófanos"),
+      makeRecord("e1", "Puesto de guardia", "Telefonos Emergencias"),
+      makeRecord("ad1", "Mostrador", "Admisión Central")
+    ];
+    const open = (label: string) => {
+      cleanup();
+      render(<DirectoryServiceModal item={item(label)} records={mentioning} onClose={vi.fn()} />);
+      return screen.getByRole("dialog", { name: label });
+    };
+
+    expect(within(open("Admisión central")).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(open("Admisión central")).queryByText(/QX Programados/)).not.toBeInTheDocument();
+    expect(within(open("Emergencias")).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(open("Emergencias")).queryByText(/Teléfono Emergencias/)).not.toBeInTheDocument();
+    expect(within(open("Quirófanos")).getAllByRole("listitem")).toHaveLength(2);
+  });
+
   it("filters inside the dialog with its own search and says 1 resultado", () => {
     const { dialog } = renderModal("Sindicatos");
 
