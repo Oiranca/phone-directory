@@ -42,6 +42,9 @@ const sortByLabel = (entries: Array<Pick<DirectoryIndexItem, "label" | "departme
 // the normalised department, never free text: a contact whose name or notes
 // merely mention a service does not belong to it.
 //
+// A record with no department (older imports) is listed by its `service` field
+// instead, when that equals the service's label or one of its departments.
+//
 // Where an index option is not a tab name, the mapping is the conservative one:
 // "Supervisores" is the supervisors' tabs, "Citas" the appointment tabs, and
 // "Emergencias" the emergency-phones tab. "Supervisores-as" is the department
@@ -72,8 +75,18 @@ export const DIRECTORY_INDEX_ITEMS: readonly DirectoryIndexItem[] = sortByLabel(
   { label: "Urgencias", departments: ["Urgencias"] }
 ]);
 
-/** True when the record's department is one of the item's departments. */
+/**
+ * True when the record belongs to the service. A record with a department is
+ * decided by that department alone. Older stored records have none, so they
+ * fall back to their `service` field, which must equal (normalised, never a
+ * substring) the service's label or one of its departments.
+ */
 export const isInServiceDepartments = (record: ContactRecord, item: DirectoryIndexItem): boolean => {
   const department = normalizeSearchQuery(record.organization.department ?? "");
-  return item.departments.some((name) => normalizeSearchQuery(name) === department);
+  const matches = (names: readonly string[], value: string) => names.some((name) => normalizeSearchQuery(name) === value);
+
+  if (department !== "") return matches(item.departments, department);
+
+  const service = normalizeSearchQuery(record.organization.service ?? "");
+  return matches([item.label, ...item.departments], service);
 };

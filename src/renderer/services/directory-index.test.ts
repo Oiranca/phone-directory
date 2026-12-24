@@ -106,9 +106,36 @@ describe("DIRECTORY_INDEX_ITEMS departments", () => {
     }
   });
 
-  it("lists no contact without a department", () => {
-    const record = { ...recordInDepartment("n", "x"), organization: {} };
+  describe("a record with no department", () => {
+    const byLabel = (label: string) => DIRECTORY_INDEX_ITEMS.find((item) => item.label === label)!;
+    const withService = (service: string | undefined, department?: string) => ({
+      ...recordInDepartment("n", "x"),
+      organization: { ...(service === undefined ? {} : { service }), ...(department === undefined ? {} : { department }) }
+    });
 
-    expect(DIRECTORY_INDEX_ITEMS.some((item) => isInServiceDepartments(record, item))).toBe(false);
+    it("is listed by its service name, ignoring case and accents", () => {
+      expect(isInServiceDepartments(withService("QUIRÓFANOS"), byLabel("Quirófanos"))).toBe(true);
+      expect(isInServiceDepartments(withService("  hospitales de dia "), byLabel("Hospitales de día"))).toBe(true);
+    });
+
+    it("is never listed under another service, so a Quirófanos record stays out of Admisión central", () => {
+      expect(isInServiceDepartments(withService("QUIRÓFANOS"), byLabel("Admisión central"))).toBe(false);
+      expect(isInServiceDepartments(withService("QUIRÓFANOS"), byLabel("Emergencias"))).toBe(false);
+    });
+
+    it("needs the whole service name, not part of it", () => {
+      expect(isInServiceDepartments(withService("Quirófanos de urgencias"), byLabel("Quirófanos"))).toBe(false);
+      expect(isInServiceDepartments(withService("Quirófano"), byLabel("Quirófanos"))).toBe(false);
+    });
+
+    it("lets a department outrank the service", () => {
+      expect(isInServiceDepartments(withService("QUIRÓFANOS", "Urgencias"), byLabel("Quirófanos"))).toBe(false);
+      expect(isInServiceDepartments(withService("QUIRÓFANOS", "Urgencias"), byLabel("Urgencias"))).toBe(true);
+    });
+
+    it("matches nothing without a service either", () => {
+      expect(DIRECTORY_INDEX_ITEMS.some((item) => isInServiceDepartments(withService(undefined), item))).toBe(false);
+      expect(DIRECTORY_INDEX_ITEMS.some((item) => isInServiceDepartments(withService("  "), item))).toBe(false);
+    });
   });
 });
