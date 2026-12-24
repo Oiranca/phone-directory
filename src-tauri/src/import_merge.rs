@@ -94,6 +94,9 @@ pub(crate) struct MergeOutcome {
     pub updated_count: usize,
     pub unchanged_count: usize,
     pub policy_counts: Map<String, Value>,
+    /// Per row: the stored card it reached and whether it updated one (the preview's twin, for tests).
+    #[cfg(test)]
+    pub trace: Vec<(Option<usize>, bool)>,
 }
 
 fn string_at<'a>(value: &'a Value, pointer: &str) -> &'a str {
@@ -471,10 +474,17 @@ fn conflict_entry(import_index: usize, imported: &Value, existing: &Value, origi
 /// value the joined card keeps. The rows that match no stored record are
 /// indexed as the merge indexes the cards it creates (a joined row adds the
 /// keys of the merged card, not its own), so a later row reaches the same
-/// card here as in the merge. Each row's keys are still indexed, as
-/// `None` or as the stored record the row matched, so a later row can reach
-/// that stored record through them.
+/// card here as in the merge. What every row indexes is the card it reached or
+/// made as the default merge leaves it (the stored values win), never its own
+/// keys: `None` for a card of the file, the stored record otherwise.
 pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Value> {
+    detect_conflicts_reaching(stored, imported).0
+}
+
+/// The conflicts, and for each row the stored card it reaches (`None`: a new
+/// card, in the file or not).
+fn detect_conflicts_reaching(stored: &[Value], imported: &[Value]) -> (Vec<Value>, Vec<Option<usize>>) {
+    let mut reaching = Vec::with_capacity(imported.len());
     let stored_indexes = MatchIndexes::of(stored);
     // The ids of merged cards are looked up after the stored external ids, as `MatchIndexes::find` does.
     let mut by_external_id: HashMap<String, Option<StoredMatch>> = HashMap::new();
@@ -499,10 +509,15 @@ pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Valu
     let mut working: Vec<Value> = stored.to_vec();
     for (import_index, record) in imported.iter().enumerate() {
         let stable_keys = stable_merge_keys(record);
-        let by_id = external_id(record).and_then(|id| by_external_id.get(id).copied().flatten());
-        let by_key = || stable_keys.iter().find_map(|key| by_stable_key.get(key).copied().flatten());
-        let matched = by_id.map(|found| (found, ConflictType::ExternalId)).or_else(|| by_key().map(|found| (found, found.conflict_type)));
+        // One lookup, as `MatchIndexes::find`: the first id or key that is known decides, and a
+        // card of the file (`None`) stops the search as much as a stored one.
+        let matched = match external_id(record).and_then(|id| by_external_id.get(id).copied()) {
+            Some(hit) => hit.map(|found| (found, ConflictType::ExternalId)),
+            None => stable_keys.iter().find_map(|key| by_stable_key.get(key).copied()).and_then(|hit| hit.map(|found| (found, found.conflict_type))),
+        };
+        reaching.push(matched.map(|(found, _)| found.record_index));
 
+        let mut in_file_card: Option<Value> = None;
         if let Some((found, matched_by)) = matched {
             let existing = &stored[found.record_index];
             let kept = kept_differences(existing, record);
@@ -534,7 +549,8 @@ pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Valu
                     }
                     let merged = merge_record_fields(joined, record, "", "");
                     file_cards.add(&merged, slot);
-                    file_card_rows[slot].1 = merged;
+                    file_card_rows[slot].1 = merged.clone();
+                    in_file_card = Some(merged);
                 }
                 None => {
                     file_cards.add(record, file_card_rows.len());
@@ -552,7 +568,7 @@ pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Valu
                 working[found.record_index] = merged.clone();
                 merged
             }
-            None => record.clone(),
+            None => in_file_card.unwrap_or_else(|| record.clone()),
         };
         if let Some(id) = external_id(&indexed) {
             by_external_id.entry(id.to_owned()).or_insert(reached);
@@ -562,7 +578,7 @@ pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Valu
             by_stable_key.entry(key).or_insert(reached.map(|found| StoredMatch { conflict_type, ..found }));
         }
     }
-    conflicts
+    (conflicts, reaching)
 }
 
 /// Checks the shape of the selections the renderer sent.
@@ -768,10 +784,29 @@ pub(crate) fn merge_imported_records(
     let stored = current["records"].as_array().ok_or_else(|| "contacts dataset is invalid".to_owned())?;
     let mut records = stored.clone();
     let mut indexes = MatchIndexes::of(&records);
-    let mut outcome = MergeOutcome { contacts: Value::Null, created_count: 0, updated_count: 0, unchanged_count: 0, policy_counts: Map::new() };
+    let mut outcome = MergeOutcome {
+        contacts: Value::Null,
+        created_count: 0,
+        updated_count: 0,
+        unchanged_count: 0,
+        policy_counts: Map::new(),
+        #[cfg(test)]
+        trace: Vec::new(),
+    };
+    #[cfg(test)]
+    let mut pending: Option<(Option<usize>, usize)> = None;
 
     for (import_index, record) in imported.iter().enumerate() {
-        let Some(match_index) = indexes.find(record) else {
+        #[cfg(test)]
+        if let Some((reached, before)) = pending.take() {
+            outcome.trace.push((reached, outcome.updated_count > before));
+        }
+        let found = indexes.find(record);
+        #[cfg(test)]
+        {
+            pending = Some((found.filter(|index| *index < stored.len()), outcome.updated_count));
+        }
+        let Some(match_index) = found else {
             let mut created = record.clone();
             created["id"] = Value::String(crate::record_id(&records)?);
             created["audit"] = json!({ "createdAt": timestamp, "updatedAt": timestamp, "createdBy": editor, "updatedBy": editor });
@@ -817,6 +852,10 @@ pub(crate) fn merge_imported_records(
         outcome.updated_count += 1;
     }
 
+    #[cfg(test)]
+    if let Some((reached, before)) = pending.take() {
+        outcome.trace.push((reached, outcome.updated_count > before));
+    }
     let mut contacts = current.clone();
     contacts["records"] = Value::Array(records);
     crate::rebuild_metadata(&mut contacts, editor, timestamp)?;
@@ -1040,6 +1079,79 @@ mod tests {
         let (preview, created) = preview_and_merge(vec![stored], rows);
 
         assert_eq!((preview.contains(&json!(2)), created), (true, 0));
+    }
+
+    #[test]
+    fn a_row_that_creates_a_file_card_stops_the_search_before_a_later_key_reaches_a_stored_card() {
+        let stored = service_card("cnt_s", "SY", &["9"]);
+        let rows = vec![service_card("f0", "", &["1"]), service_card("f1", "SY", &["1"])];
+
+        let (preview, created) = preview_and_merge(vec![stored], rows);
+
+        assert_eq!((preview.contains(&json!(1)), created), (false, 1));
+    }
+
+    #[test]
+    fn a_row_that_joins_a_file_card_leaves_the_keys_of_the_merged_card_not_its_own() {
+        let card = |id: &str, service: &str, department: &str, phone: &str, external_id: Option<&str>| {
+            let card = with(service_card(id, service, &[phone]), "/organization/department", json!(department));
+            external_id.map_or(card.clone(), |external_id| with(card, "/externalId", json!(external_id)))
+        };
+        let stored = card("cnt_s", "SY", "UCI", "1", None);
+        // The first row creates a card, the second joins it by id (the card keeps service SY and no
+        // department), and the third reaches the stored card by name, service and department, not the file card.
+        let rows = vec![card("f1", "SY", "", "2", Some("e2")), card("f2", "SZ", "UCI", "3", Some("e2")), card("f3", "SY", "UCI", "3", None)];
+
+        let (preview, created) = preview_and_merge(vec![stored], rows);
+
+        assert_eq!((preview.contains(&json!(2)), created), (true, 1));
+    }
+
+    /// Small deterministic generator, so the parity test needs no dependency and always runs the same cases.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((self.0 >> 33) as usize) % bound
+        }
+    }
+
+    fn random_card(random: &mut Lcg, id: &str, external_ids: bool) -> Value {
+        let service = ["", "SY", "SZ"][random.below(3)];
+        let phone_count = 1 + random.below(2);
+        let phones: Vec<String> = (0..phone_count).map(|_| (1 + random.below(3)).to_string()).collect();
+        let phones: Vec<&str> = phones.iter().map(String::as_str).collect();
+        let mut card = with(service_card(id, service, &phones), "/displayName", json!(["Admisión", "Citas"][random.below(2)]));
+        card = with(card, "/organization/department", json!(["", "UCI"][random.below(2)]));
+        if external_ids && random.below(2) == 0 {
+            card = with(card, "/externalId", json!(format!("e{}", random.below(3))));
+        }
+        card
+    }
+
+    /// The preview and the default merge must reach the same stored card for every row, and a row
+    /// that updates a stored card must be a conflict.
+    #[test]
+    fn the_preview_reaches_the_same_stored_cards_as_the_default_merge() {
+        let mut random = Lcg(0x5eed);
+        let mut divergences = Vec::new();
+        for case in 0..3_000 {
+            let external_ids = case % 2 == 0;
+            let stored: Vec<Value> = (0..1 + random.below(3)).map(|index| random_card(&mut random, &format!("cnt_{index}"), external_ids)).collect();
+            let rows: Vec<Value> = (0..1 + random.below(4)).map(|index| random_card(&mut random, &format!("file_{index}"), external_ids)).collect();
+
+            let (conflicts, reaching) = detect_conflicts_reaching(&stored, &rows);
+            let outcome = merge(stored.clone(), &rows, &[]);
+
+            let listed = |row: usize| conflicts.iter().any(|conflict| conflict["recordIndex"] == row);
+            let diverges = outcome.trace.iter().enumerate().any(|(row, (reached, updated))| reaching[row] != *reached || (*updated && reached.is_some() && !listed(row)));
+            if diverges {
+                divergences.push(case);
+            }
+        }
+
+        assert_eq!(divergences.len(), 0, "diverging cases: {:?}", &divergences[..divergences.len().min(5)]);
     }
 
     #[test]
