@@ -17,4 +17,7 @@ export const DIFFERING_FIELD_LABELS: Record<string, string> = {
   section: "sección",
   customFields: "campo personalizado",
   phoneKind: "tipo de teléfono",
+  type: "tipo de contacto",
+  person: "datos de la persona",
+  source: "origen",
 };

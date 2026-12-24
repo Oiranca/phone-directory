@@ -44,6 +44,8 @@ const mockDetectDuplicates = vi.fn().mockResolvedValue({
 });
 
 const mockMergeContacts = vi.fn().mockResolvedValue(survivorRecord);
+const mockPreviewNameMerge = vi.fn();
+const mockConfirmNameMerge = vi.fn();
 
 const renderPage = () =>
   render(
@@ -60,7 +62,9 @@ describe("DeduplicatePage", () => {
       configurable: true,
       value: {
         detectDuplicates: mockDetectDuplicates,
-        mergeContacts: mockMergeContacts
+        mergeContacts: mockMergeContacts,
+        previewNameMerge: mockPreviewNameMerge,
+        confirmNameMerge: mockConfirmNameMerge
       }
     });
   });
@@ -82,8 +86,23 @@ describe("DeduplicatePage", () => {
   it("offers the merge by name and service above the pairs", async () => {
     renderPage();
 
-    expect(await screen.findByRole("button", { name: "Unir por nombre y servicio" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Unir por nombre, servicio y departamento" })).toBeInTheDocument();
     expect(await screen.findAllByText("Admisión General")).toHaveLength(2);
+  });
+
+  it("reloads the duplicate pairs after merging by name", async () => {
+    mockPreviewNameMerge.mockResolvedValue({ groupCount: 1, removedCount: 1, addedPhoneCount: 1, differingGroupCount: 0, differingGroups: [], fingerprint: "abc" });
+    mockConfirmNameMerge.mockResolvedValue({ groupCount: 1, removedCount: 1, addedPhoneCount: 1, differingGroupCount: 0, contacts: defaultContacts });
+    HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close = function close() { this.removeAttribute("open"); };
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Unir por nombre, servicio y departamento" }));
+    const dialog = await screen.findByRole("dialog");
+    mockDetectDuplicates.mockClear();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Unir" }));
+
+    await waitFor(() => expect(mockDetectDuplicates).toHaveBeenCalledTimes(1));
   });
 
   it("renders department and phone number for each record", async () => {

@@ -178,6 +178,12 @@ describe("serialization parity — derived types round-trip identically", () => 
     expect(appSettingsSchema.parse(fixture).ui.autoBackup.retentionCount).toBe(5);
   });
 
+  it("auditLogEntrySchema accepts the bulk-merge action", () => {
+    const entry = { timestamp: "2026-04-13T00:00:00Z", editor: "System", action: "bulk-merge", changes: null, reason: null };
+
+    expect(auditLogEntrySchema.parse(entry).action).toBe("bulk-merge");
+  });
+
   it("AuditLogEntry round-trips through auditLogEntrySchema", () => {
     const fixture: AuditLogEntry = {
       timestamp: "2026-04-13T00:00:00Z",

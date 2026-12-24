@@ -29,7 +29,7 @@ const renderSection = () =>
   );
 
 const openDialog = async () => {
-  fireEvent.click(screen.getByRole("button", { name: "Unir por nombre y servicio" }));
+  fireEvent.click(screen.getByRole("button", { name: "Unir por nombre, servicio y departamento" }));
   return screen.findByRole("dialog");
 };
 
@@ -50,7 +50,7 @@ describe("NameMergeSection", () => {
   it("shows nothing but the heading, the sentence and the button until asked", () => {
     renderSection();
 
-    expect(screen.getByRole("heading", { name: "Unir tarjetas con el mismo nombre y servicio" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Unir contactos con el mismo nombre, servicio y departamento" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(previewNameMerge).not.toHaveBeenCalled();
   });
@@ -60,7 +60,8 @@ describe("NameMergeSection", () => {
 
     const dialog = await openDialog();
 
-    expect(within(dialog).getByText(/2 grupos: 3 tarjetas desaparecen y 4 teléfonos se añaden\. Antes de unir se hace una copia de seguridad\./)).toBeInTheDocument();
+    expect(within(dialog).getByText("También se unen los pares que marcaste como no duplicados.")).toBeInTheDocument();
+    expect(within(dialog).getByText("2 nombres repetidos: se quitan 3 contactos y se añaden 4 teléfonos a los contactos que se quedan. Antes se guarda una copia de seguridad.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Unir" })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeInTheDocument();
   });
@@ -70,10 +71,10 @@ describe("NameMergeSection", () => {
 
     const dialog = await openDialog();
 
-    expect(within(dialog).getByRole("alert")).toHaveTextContent("1 grupo tiene datos distintos en las tarjetas que desaparecen");
-    expect(within(dialog).getByRole("alert")).toHaveTextContent("los demás se pierden");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("1 nombre tiene datos que no coinciden entre sus contactos. Al unir se pierden: cargo, ubicación.");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Al unir se pierden");
     const item = within(dialog).getByRole("listitem");
-    expect(item).toHaveTextContent("Admisión (2 tarjetas): distinto en cargo, ubicación");
+    expect(item).toHaveTextContent("Admisión (2 contactos): distinto en cargo, ubicación");
   });
 
   it("shows no warning or list when no group loses values", async () => {
@@ -90,9 +91,9 @@ describe("NameMergeSection", () => {
     previewNameMerge.mockResolvedValue({ ...plainPreview, groupCount: 0, removedCount: 0, addedPhoneCount: 0 });
     renderSection();
 
-    fireEvent.click(screen.getByRole("button", { name: "Unir por nombre y servicio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unir por nombre, servicio y departamento" }));
 
-    expect(await screen.findByText("No hay tarjetas que unir.")).toBeInTheDocument();
+    expect(await screen.findByText("No hay contactos que unir: ninguno tiene el mismo nombre, servicio y departamento que otro.")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -102,7 +103,7 @@ describe("NameMergeSection", () => {
     const dialog = await openDialog();
     fireEvent.click(within(dialog).getByRole("button", { name: "Unir" }));
 
-    expect(await screen.findByText("Se unieron 2 grupos: 3 tarjetas menos y 4 teléfonos añadidos.")).toBeInTheDocument();
+    expect(await screen.findByText("Se unieron 2 nombres repetidos: se quitaron 3 contactos y se añadieron 4 teléfonos.")).toBeInTheDocument();
     expect(confirmNameMerge).toHaveBeenCalledWith("abc");
     expect(useAppStore.getState().contacts).toEqual(defaultContacts);
     expect(onMerged).toHaveBeenCalledTimes(1);
@@ -116,7 +117,7 @@ describe("NameMergeSection", () => {
     const dialog = await openDialog();
     fireEvent.click(within(dialog).getByRole("button", { name: "Unir" }));
 
-    expect(await within(dialog).findByText("Uniendo tarjetas…")).toBeInTheDocument();
+    expect(await within(dialog).findByText("Uniendo contactos…")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Unir" })).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeDisabled();
   });
@@ -137,9 +138,36 @@ describe("NameMergeSection", () => {
     previewNameMerge.mockRejectedValue(new Error(""));
     renderSection();
 
-    fireEvent.click(screen.getByRole("button", { name: "Unir por nombre y servicio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unir por nombre, servicio y departamento" }));
 
     expect(await screen.findByText("No se pudo preparar la unión. Inténtalo de nuevo.")).toBeInTheDocument();
+  });
+
+  it("shows a Spanish fallback instead of an unknown backend message", async () => {
+    confirmNameMerge.mockRejectedValue("contacts metadata is invalid");
+    renderSection();
+
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Unir" }));
+
+    expect(await screen.findByText("No se pudieron unir los contactos. No se ha cambiado nada.")).toBeInTheDocument();
+    expect(screen.queryByText("contacts metadata is invalid")).not.toBeInTheDocument();
+  });
+
+  it("keeps the focus on the button and ignores a second click while it searches", async () => {
+    previewNameMerge.mockReturnValue(new Promise(() => undefined));
+    renderSection();
+    const trigger = screen.getByRole("button", { name: "Unir por nombre, servicio y departamento" });
+    trigger.focus();
+
+    fireEvent.click(trigger);
+    fireEvent.click(trigger);
+
+    expect(await screen.findByText("Buscando contactos que unir…")).toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(trigger).not.toBeDisabled();
+    expect(trigger).toHaveAttribute("aria-disabled", "true");
+    expect(previewNameMerge).toHaveBeenCalledTimes(1);
   });
 
   it("puts focus on Cancelar and cancels with Escape without merging", async () => {
@@ -155,7 +183,7 @@ describe("NameMergeSection", () => {
 
   it("returns focus to the button after cancelling", async () => {
     renderSection();
-    const trigger = screen.getByRole("button", { name: "Unir por nombre y servicio" });
+    const trigger = screen.getByRole("button", { name: "Unir por nombre, servicio y departamento" });
     trigger.focus();
 
     const dialog = await openDialog();
