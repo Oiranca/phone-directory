@@ -37,8 +37,7 @@ impl FileAccessError {
     }
 
     /// The failing operation, I/O kind and raw OS code, in Spanish for the user, and nothing
-    /// else. It carries no file or directory name, because those can hold a username. The
-    /// I/O kind stays the raw Rust identifier.
+    /// else. It carries no file or directory name, because those can hold a username.
     pub fn technical_detail(&self) -> String {
         let operation = match self.operation {
             "create backup" => "crear copia de seguridad",
@@ -90,7 +89,7 @@ impl fmt::Display for FileAccessError {
 
 impl std::error::Error for FileAccessError {}
 
-/// Spanish name of an I/O kind with the raw Rust identifier kept for diagnosis.
+/// Spanish name of an I/O kind.
 fn kind_label(kind: io::ErrorKind) -> String {
     let name = match kind {
         io::ErrorKind::PermissionDenied => "permiso denegado",
@@ -105,7 +104,7 @@ fn kind_label(kind: io::ErrorKind) -> String {
         io::ErrorKind::UnexpectedEof => "fin de archivo inesperado",
         _ => "otro",
     };
-    format!("{name} ({kind:?})")
+    name.to_owned()
 }
 
 pub type FileAccessResult<T> = Result<T, FileAccessError>;

@@ -793,7 +793,7 @@ fn next_id(prefix: &str, records: &[Value]) -> Result<String, String> {
             return Ok(id);
         }
     }
-    Err("No se pudo crear el busca. Inténtalo de nuevo; si vuelve a pasar, avisa a informática.".to_owned())
+    Err("No se pudo crear el busca. Inténtalo de nuevo.".to_owned())
 }
 fn replace_optional_string(object: &mut Map<String, Value>, field: &str, value: Option<&Value>) {
     match value.and_then(Value::as_str) {

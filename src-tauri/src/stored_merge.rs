@@ -21,10 +21,10 @@ use crate::{
 };
 
 const STALE_CONTACTS: &str = "Los contactos han cambiado desde la vista previa. Vuelve a preparar la fusión.";
-const READ_FAILED: &str = "No se pudieron leer los contactos guardados. No se ha cambiado nada.";
-const BACKUP_FAILED: &str = "No se pudo crear la copia de seguridad. No se ha cambiado nada.";
-const WRITE_FAILED: &str = "No se pudieron guardar los contactos. Antes se hizo una copia de seguridad; puedes restaurarla en Configuración.";
-const INVALID_DATASET: &str = "Los contactos guardados no tienen un formato válido. No se ha cambiado nada; restaura una copia de seguridad en Configuración.";
+const READ_FAILED: &str = "No se pudieron leer los contactos guardados. No se ha cambiado nada. Inténtalo de nuevo.";
+const BACKUP_FAILED: &str = "No se pudo crear la copia de seguridad. No se ha cambiado nada. Inténtalo de nuevo.";
+const WRITE_FAILED: &str = "No se pudieron guardar los contactos. Antes se hizo una copia de seguridad. Inténtalo de nuevo.";
+const INVALID_DATASET: &str = "Los contactos guardados no tienen un formato válido. No se ha cambiado nada. Avisa a informática.";
 
 /// Groups of two or more stored records with the same name-service key, as
 /// record indexes. The first index of a group is the survivor; groups are in
@@ -788,15 +788,15 @@ mod tests {
             [STALE_CONTACTS, INVALID_DATASET, READ_FAILED, BACKUP_FAILED, WRITE_FAILED],
             [
                 "Los contactos han cambiado desde la vista previa. Vuelve a preparar la fusión.",
-                "Los contactos guardados no tienen un formato válido. No se ha cambiado nada; restaura una copia de seguridad en Configuración.",
-                "No se pudieron leer los contactos guardados. No se ha cambiado nada.",
-                "No se pudo crear la copia de seguridad. No se ha cambiado nada.",
-                "No se pudieron guardar los contactos. Antes se hizo una copia de seguridad; puedes restaurarla en Configuración.",
+                "Los contactos guardados no tienen un formato válido. No se ha cambiado nada. Avisa a informática.",
+                "No se pudieron leer los contactos guardados. No se ha cambiado nada. Inténtalo de nuevo.",
+                "No se pudo crear la copia de seguridad. No se ha cambiado nada. Inténtalo de nuevo.",
+                "No se pudieron guardar los contactos. Antes se hizo una copia de seguridad. Inténtalo de nuevo.",
             ]
         );
         assert_eq!(
             [crate::NAME_MERGE_PATHS, crate::NAME_MERGE_BUSY],
-            ["No se pudo acceder a los datos de la aplicación. No se ha cambiado nada.", "Otra operación está guardando contactos. Inténtalo de nuevo."]
+            ["No se pudo acceder a los datos de la aplicación. No se ha cambiado nada. Inténtalo de nuevo.", "Otra operación está guardando contactos. Inténtalo de nuevo."]
         );
     }
 

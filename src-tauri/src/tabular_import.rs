@@ -28,7 +28,7 @@ const PENDING_IMPORT_TTL: Duration = Duration::from_secs(5 * 60);
 const STALE_IMPORT: &str = "La vista previa caducó o se sustituyó por otra. Vuelve a seleccionar el archivo.";
 const SOURCE_CHANGED: &str = "El archivo seleccionado cambió después de la vista previa. Vuelve a seleccionar el archivo.";
 const NOTHING_TO_IMPORT: &str = "El archivo no contiene filas válidas para importar. Elige otro archivo.";
-const IMPORT_APPLIED_NOT_RECORDED: &str = "La importación se aplicó, pero no se pudo registrar por completo. Revisa el resultado en Contactos.";
+const IMPORT_APPLIED_NOT_RECORDED: &str = "La importación se aplicó, pero no se pudo registrar por completo. Cierra y vuelve a abrir la aplicación para ver el resultado.";
 const STATE_UNAVAILABLE: &str = "pending import state is unavailable";
 const BEEPERS_NOT_SAVED: &str = "No se pudieron guardar los buscas importados.";
 const MAX_IMPORTED_BEEPER_CELLS: u64 = 5000;
@@ -1100,7 +1100,7 @@ mod tests {
 
         assert!(workspace.preview(&broken).unwrap_err().contains("no pertenecen a la plantilla oficial"));
         assert_eq!(workspace.preview(&oversized).unwrap_err(), "El CSV supera el tamaño máximo permitido de 5 MB. Divide el archivo antes de importarlo.");
-        assert_eq!(workspace.preview(&workspace.directory.join("missing.csv")).unwrap_err(), "No se pudo acceder al archivo seleccionado. Elige el archivo de nuevo y comprueba que no esté abierto en otro programa.");
+        assert_eq!(workspace.preview(&workspace.directory.join("missing.csv")).unwrap_err(), "No se pudo acceder al archivo seleccionado. Vuelve a seleccionar el archivo.");
 
         workspace.assert_untouched(&before);
         assert!(workspace.confirm(&token(&preview), &json!([])).is_ok());
