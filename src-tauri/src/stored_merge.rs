@@ -74,7 +74,7 @@ fn absorb(survivor: &mut Value, discarded: &Value) {
         if !survivor.get(field).is_some_and(Value::is_object) {
             survivor[field] = Value::Object(Map::new());
         }
-        let keys: Vec<&str> = other.keys().map(String::as_str).filter(|key| field != "source" || fills_source_key(&survivor[field], key)).collect();
+        let keys: Vec<&str> = other.keys().map(String::as_str).filter(|key| field != "source" || fills_source_key(survivor, key)).collect();
         fill_missing(&mut survivor[field], &discarded[field], &keys);
     }
     let mut ids = strings_at(survivor, "mergedSourceIds");
@@ -95,9 +95,11 @@ const SOURCE_ROW_KEYS: [&str; 2] = ["externalId", "sheetRow"];
 
 /// Whether a discarded card's `source` key may fill a gap in the survivor's. The row keys never
 /// do: they name a row of the discarded card. The rest (the sheet) only fills a survivor that is
-/// not tied to a row yet, so the merged source never pairs a sheet with a row of another one.
-fn fills_source_key(survivor_source: &Value, key: &str) -> bool {
-    !SOURCE_ROW_KEYS.contains(&key) && !SOURCE_ROW_KEYS.iter().any(|row_key| survivor_source.get(*row_key).is_some())
+/// not tied to a row yet (by its source or its own external id), so the merged source never
+/// pairs a sheet with a row of another one.
+fn fills_source_key(survivor: &Value, key: &str) -> bool {
+    let tied_to_a_row = survivor.get("externalId").and_then(Value::as_str).is_some_and(|id| !id.is_empty()) || SOURCE_ROW_KEYS.iter().any(|row_key| survivor.pointer(&format!("/source/{row_key}")).is_some());
+    !SOURCE_ROW_KEYS.contains(&key) && !tied_to_a_row
 }
 
 fn text_of(value: Option<&Value>) -> String {
@@ -723,6 +725,16 @@ mod tests {
         let source = merged_source([json!({ "externalId": "uno-3", "sheetRow": "3" }), json!({ "externalId": "dos-8", "sheetSlug": "dos", "sheetRow": "8" })]);
 
         assert_eq!(source, json!({ "externalId": "uno-3", "sheetRow": "3" }));
+    }
+
+    #[test]
+    fn a_survivor_known_by_an_external_id_does_not_gain_the_sheet_of_another_one() {
+        let first = with(card("a", "Admisión", "Urgencias", "HJC", &["111"]), "/externalId", json!("uno-3"));
+        let second = with(card("b", "Admisión", "Urgencias", "HJC", &["222"]), "/source", json!({ "externalId": "dos-8", "sheetSlug": "dos", "sheetRow": "8" }));
+        let workspace = workspace(vec![first, second]);
+        workspace.confirm_previewed();
+
+        assert_eq!(workspace.records()[0]["source"], json!({}));
     }
 
     #[test]
