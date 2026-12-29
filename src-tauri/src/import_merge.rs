@@ -1133,29 +1133,27 @@ mod tests {
         }
     }
 
-    fn random_card(random: &mut Lcg, id: &str, external_ids: bool) -> Value {
+    fn random_card(random: &mut Lcg, id: &str) -> Value {
         let service = ["", "SY", "SZ"][random.below(3)];
         let phone_count = 1 + random.below(2);
         let phones: Vec<String> = (0..phone_count).map(|_| (1 + random.below(3)).to_string()).collect();
         let phones: Vec<&str> = phones.iter().map(String::as_str).collect();
         let mut card = with(service_card(id, service, &phones), "/displayName", json!(["Admisión", "Citas"][random.below(2)]));
         card = with(card, "/organization/department", json!(["", "UCI"][random.below(2)]));
-        if external_ids && random.below(2) == 0 {
+        // Three ids for up to seven cards: ids repeat between the stored cards and inside the file.
+        if random.below(4) != 0 {
             card = with(card, "/externalId", json!(format!("e{}", random.below(3))));
         }
         card
     }
 
-    /// The preview and the default merge must reach the same stored card for every row, and a row
-    /// that updates a stored card must be a conflict.
-    #[test]
-    fn the_preview_reaches_the_same_stored_cards_as_the_default_merge() {
-        let mut random = Lcg(0x5eed);
+    /// The cases of one seed where the preview and the default merge disagree.
+    fn diverging_cases(seed: u64, cases: usize) -> Vec<usize> {
+        let mut random = Lcg(seed);
         let mut divergences = Vec::new();
-        for case in 0..3_000 {
-            let external_ids = case % 2 == 0;
-            let stored: Vec<Value> = (0..1 + random.below(3)).map(|index| random_card(&mut random, &format!("cnt_{index}"), external_ids)).collect();
-            let rows: Vec<Value> = (0..1 + random.below(4)).map(|index| random_card(&mut random, &format!("file_{index}"), external_ids)).collect();
+        for case in 0..cases {
+            let stored: Vec<Value> = (0..1 + random.below(3)).map(|index| random_card(&mut random, &format!("cnt_{index}"))).collect();
+            let rows: Vec<Value> = (0..1 + random.below(4)).map(|index| random_card(&mut random, &format!("file_{index}"))).collect();
 
             let (conflicts, reaching) = detect_conflicts_reaching(&stored, &rows);
             let outcome = merge(stored.clone(), &rows, &[]);
@@ -1166,8 +1164,18 @@ mod tests {
                 divergences.push(case);
             }
         }
+        divergences
+    }
 
-        assert_eq!(divergences.len(), 0, "diverging cases: {:?}", &divergences[..divergences.len().min(5)]);
+    /// The preview and the default merge must reach the same stored card for every row, and a row
+    /// that updates a stored card must be a conflict. External ids repeat on every case, also
+    /// inside the file.
+    #[test]
+    fn the_preview_reaches_the_same_stored_cards_as_the_default_merge() {
+        for seed in [0x5eed, 0xbeef, 0xcafe, 0xf00d, 0x1234] {
+            let divergences = diverging_cases(seed, 300);
+            assert_eq!(divergences.len(), 0, "seed {seed:#x}, diverging cases: {:?}", &divergences[..divergences.len().min(5)]);
+        }
     }
 
     #[test]
