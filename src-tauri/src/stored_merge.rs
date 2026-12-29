@@ -15,7 +15,7 @@ use crate::{
     audit_log::AuditLog,
     backups,
     data_paths::ManagedPaths,
-    import_merge::{canonicalise_department, email_key, fill_missing, phone_key, social_key, kept_differences, merge_record_fields_labelling, name_service_key},
+    import_merge::{canonicalise_department, email_key, unify_department, fill_missing, phone_key, social_key, kept_differences, merge_record_fields_labelling, name_service_key},
     spreadsheet_import::normalize_display_name,
     json_import::sha256_hex,
 };
@@ -219,6 +219,7 @@ fn merge_stored_duplicates(current: &Value, editor: &str, timestamp: &str) -> Re
                 }
             }
             survivor = merge_record_fields_labelling(&survivor, &records[index], timestamp, editor, false);
+            unify_department(&mut survivor, &records[index]);
             absorb(&mut survivor, &records[index]);
             discarded[index] = true;
         }
@@ -421,6 +422,16 @@ mod tests {
 
         let records = workspace.records();
         assert_eq!((records.len(), records[0]["organization"]["department"].clone()), (1, json!("Quirofanos")));
+    }
+
+    #[test]
+    fn the_survivor_keeps_the_accents_a_discarded_card_writes_in_its_department() {
+        let workspace = workspace(vec![card("a", "Admisión", "Urgencias", "QUIROFANOS", &["111"]), card("b", "admision", "URGENCIAS", "quirófanos", &["222"])]);
+
+        workspace.preview();
+        workspace.confirm_previewed();
+
+        assert_eq!(workspace.records()[0]["organization"]["department"], json!("Quirófanos"));
     }
 
     #[test]

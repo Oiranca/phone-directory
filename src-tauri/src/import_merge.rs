@@ -97,6 +97,9 @@ pub(crate) struct MergeOutcome {
     /// Per row: the stored card it reached and whether it updated one (the preview's twin, for tests).
     #[cfg(test)]
     pub trace: Vec<(Option<usize>, bool)>,
+    /// The rows whose only update was a department rewrite: the preview lists no conflict for them.
+    #[cfg(test)]
+    pub department_only: Vec<usize>,
 }
 
 fn string_at<'a>(value: &'a Value, pointer: &str) -> &'a str {
@@ -140,7 +143,7 @@ pub(crate) fn stable_merge_keys(record: &Value) -> Vec<String> {
     emails.sort();
     let record_type = lowered(string_at(record, "/type"));
     let display_name = normalize_display_name(string_at(record, "/displayName"));
-    let base = [record_type.clone(), lowered(string_at(record, "/organization/department")), lowered(string_at(record, "/organization/service")), lowered(string_at(record, "/location/text"))].join("|");
+    let base = [record_type.clone(), lowered(&canonical_department(string_at(record, "/organization/department"))), lowered(string_at(record, "/organization/service")), lowered(string_at(record, "/location/text"))].join("|");
 
     let mut keys = Vec::new();
     if !phones.is_empty() {
@@ -567,7 +570,8 @@ fn detect_conflicts_reaching(stored: &[Value], imported: &[Value]) -> (Vec<Value
                         let origin = ConflictOrigin { index: *first_index, source: "import", conflict_type: joined_by, reason_key };
                         conflicts.push(conflict_entry(import_index, record, joined, &origin, kept));
                     }
-                    let merged = merge_record_fields(joined, record, "", "");
+                    let mut merged = merge_record_fields(joined, record, "", "");
+                    unify_department(&mut merged, record);
                     file_cards.add(&merged, slot);
                     file_card_rows[slot].1 = merged.clone();
                     in_file_card = Some(merged);
@@ -584,7 +588,8 @@ fn detect_conflicts_reaching(stored: &[Value], imported: &[Value]) -> (Vec<Value
         // row itself. A policy other than the default (Overwrite, Skip) is not simulated.
         let indexed = match matched {
             Some((found, _)) => {
-                let merged = merge_record_fields(&working[found.record_index], record, "", "");
+                let mut merged = merge_record_fields(&working[found.record_index], record, "", "");
+                unify_department(&mut merged, record);
                 working[found.record_index] = merged.clone();
                 merged
             }
@@ -718,37 +723,38 @@ fn department_text(record: &Value) -> Option<&str> {
     record.pointer(DEPARTMENT_FIELD).and_then(Value::as_str).filter(|text| !js_trim(text).is_empty())
 }
 
-/// Writes the department of the record in its canonical writing. True when that changed it.
-pub(crate) fn canonicalise_department(record: &mut Value) -> bool {
-    let Some(canonical) = department_text(record).map(canonical_department) else { return false };
-    let changed = department_text(record) != Some(canonical.as_str());
-    if changed {
+/// Writes the department of the record in its canonical writing.
+pub(crate) fn canonicalise_department(record: &mut Value) {
+    let Some(canonical) = department_text(record).map(canonical_department) else { return };
+    if department_text(record) != Some(canonical.as_str()) {
         record["organization"]["department"] = Value::String(canonical);
     }
-    changed
 }
 
 fn non_ascii_count(text: &str) -> usize {
     text.chars().filter(|c| !c.is_ascii()).count()
 }
 
-/// Gives a stored department the canonical writing of the imported one when
-/// both name the same department (they differ only in case, accents or spaces),
-/// so one department is not left in two writings. A department that says
-/// something else is left alone, and so is the accents the stored one has when
-/// the imported one lost them. True when the stored department changed.
-fn unify_department(stored: &mut Value, imported: &Value) -> bool {
+/// The writing a stored department takes when the imported one names the same
+/// department (they differ only in case, accents or spaces): its own canonical
+/// writing, or the imported one's when that keeps accents the stored one lost.
+/// `None` when the stored writing stays. The rewrite is monotonic: a stored
+/// department that is already canonical changes only to gain accents, so
+/// alternating writings of one department never flip it back and forth.
+pub(crate) fn unified_department(stored: &str, imported: &str) -> Option<String> {
+    if normalize_display_name(stored) != normalize_display_name(imported) {
+        return None;
+    }
+    let source = if non_ascii_count(imported) > non_ascii_count(stored) { imported } else { stored };
+    Some(canonical_department(source)).filter(|canonical| canonical != stored)
+}
+
+/// Writes the unified department into the stored record. True when it changed.
+pub(crate) fn unify_department(stored: &mut Value, imported: &Value) -> bool {
     let (Some(kept), Some(incoming)) = (department_text(stored), department_text(imported)) else { return false };
-    if normalize_display_name(kept) != normalize_display_name(incoming) {
-        return false;
-    }
-    let source = if non_ascii_count(kept) > non_ascii_count(incoming) { kept } else { incoming };
-    let canonical = canonical_department(source);
-    let changed = kept != canonical;
-    if changed {
-        stored["organization"]["department"] = Value::String(canonical);
-    }
-    changed
+    let Some(unified) = unified_department(kept, incoming) else { return false };
+    stored["organization"]["department"] = Value::String(unified);
+    true
 }
 
 /// Fills the gaps of the stored record from the imported one. Stored values
@@ -852,6 +858,8 @@ pub(crate) fn merge_imported_records(
         policy_counts: Map::new(),
         #[cfg(test)]
         trace: Vec::new(),
+        #[cfg(test)]
+        department_only: Vec::new(),
     };
     #[cfg(test)]
     let mut pending: Option<(Option<usize>, usize)> = None;
@@ -885,8 +893,13 @@ pub(crate) fn merge_imported_records(
         if selected.is_none() && changes_nothing {
             let beepers = with_missing_entries(list_at(&records[match_index], "/beepers"), list_at(record, "/beepers"), beeper_key, true);
             let department_unified = unify_department(&mut records[match_index], record);
-            if beepers.len() > list_at(&records[match_index], "/beepers").len() || department_unified {
-                if beepers.len() > list_at(&records[match_index], "/beepers").len() {
+            let beepers_added = beepers.len() > list_at(&records[match_index], "/beepers").len();
+            if beepers_added || department_unified {
+                #[cfg(test)]
+                if !beepers_added {
+                    outcome.department_only.push(import_index);
+                }
+                if beepers_added {
                     records[match_index]["beepers"] = Value::Array(beepers);
                 }
                 touch(&mut records[match_index], timestamp, editor);
@@ -905,9 +918,13 @@ pub(crate) fn merge_imported_records(
             MergePolicy::Overwrite => overwritten_record(&records[match_index], record, timestamp, editor),
             MergePolicy::MergeFields => {
                 let mut merged = merge_record_fields(&records[match_index], record, timestamp, editor);
-                unify_department(&mut merged, record);
-                if same_content(&records[match_index], &merged) && same_beepers(&records[match_index], &merged) {
+                let nothing_else_changed = same_content(&records[match_index], &merged) && same_beepers(&records[match_index], &merged);
+                if !unify_department(&mut merged, record) && nothing_else_changed {
                     continue;
+                }
+                #[cfg(test)]
+                if nothing_else_changed {
+                    outcome.department_only.push(import_index);
                 }
                 merged
             }
@@ -1188,7 +1205,7 @@ mod tests {
         let phones: Vec<String> = (0..phone_count).map(|_| (1 + random.below(3)).to_string()).collect();
         let phones: Vec<&str> = phones.iter().map(String::as_str).collect();
         let mut card = with(service_card(id, service, &phones), "/displayName", json!(["Admisión", "Citas"][random.below(2)]));
-        card = with(card, "/organization/department", json!(["", "UCI"][random.below(2)]));
+        card = with(card, "/organization/department", json!(["", "UCI", "Quirófanos", "QUIROFANOS", "quirófanos", "Planta  2", "PLANTA 2"][random.below(7)]));
         // Three ids for up to seven cards: ids repeat between the stored cards and inside the file.
         if random.below(4) != 0 {
             card = with(card, "/externalId", json!(format!("e{}", random.below(3))));
@@ -1208,7 +1225,10 @@ mod tests {
             let outcome = merge(stored.clone(), &rows, &[]);
 
             let listed = |row: usize| conflicts.iter().any(|conflict| conflict["recordIndex"] == row);
-            let diverges = outcome.trace.iter().enumerate().any(|(row, (reached, updated))| reaching[row] != *reached || (*updated && reached.is_some() && !listed(row)));
+            // A row that only rewrote a department lists no conflict by design: the writings differ in case
+            // or spaces only, and the preview names no difference there.
+            let unlisted_update = |row: usize, updated: bool, reached: Option<usize>| updated && reached.is_some() && !listed(row) && !outcome.department_only.contains(&row);
+            let diverges = outcome.trace.iter().enumerate().any(|(row, (reached, updated))| reaching[row] != *reached || unlisted_update(row, *updated, *reached));
             if diverges {
                 divergences.push(case);
             }
@@ -1222,7 +1242,7 @@ mod tests {
     #[test]
     fn the_preview_reaches_the_same_stored_cards_as_the_default_merge() {
         for seed in [0x5eed, 0xbeef, 0xcafe, 0xf00d, 0x1234] {
-            let divergences = diverging_cases(seed, 300);
+            let divergences = diverging_cases(seed, 1500);
             assert_eq!(divergences.len(), 0, "seed {seed:#x}, diverging cases: {:?}", &divergences[..divergences.len().min(5)]);
         }
     }
@@ -2287,6 +2307,64 @@ mod tests {
         let outcome = merge(vec![stored], &[incoming], &[(0, MergePolicy::Skip)]);
 
         assert_eq!(department_of(&outcome, 0), "QUIROFANOS");
+    }
+
+    /// Imports `rows` over `stored` and returns what is stored afterwards.
+    fn stored_after(stored: Vec<Value>, rows: &[Value]) -> (Vec<Value>, (usize, usize, usize)) {
+        let outcome = merge(stored, rows, &[]);
+        (outcome.contacts["records"].as_array().unwrap().clone(), counts(&outcome))
+    }
+
+    #[test]
+    fn a_stored_department_that_is_already_canonical_is_never_rewritten_by_another_writing() {
+        let mut stored = vec![secretariat_in("cnt_old", "UVI Pediátrica", &["111"])];
+        let mut updated = Vec::new();
+        for department in ["UVI PEDIÁTRICA", "UVI Pediátrica", "UVI PEDIÁTRICA", "UVI Pediátrica"] {
+            let (records, (_, changed, _)) = stored_after(stored, &[secretariat_in("cnt_csv_0000", department, &["111"])]);
+            updated.push(changed);
+            stored = records;
+        }
+
+        assert_eq!((updated, stored[0]["organization"]["department"].clone()), (vec![0, 0, 0, 0], json!("UVI Pediátrica")));
+    }
+
+    #[test]
+    fn two_rows_of_one_file_writing_a_department_differently_settle_it_for_good() {
+        let rows = [secretariat_in("cnt_csv_0000", "SALA ABC", &["111"]), secretariat_in("cnt_csv_0001", "Sala ABC", &["111"])];
+        let (first, _) = stored_after(vec![], &rows);
+
+        let (second, counts) = stored_after(first.clone(), &rows);
+
+        assert_eq!((counts, second), ((0, 0, 2), first));
+    }
+
+    #[test]
+    fn a_department_in_two_unicode_forms_of_one_accent_is_left_as_stored() {
+        let composed = "UVI Pedi\u{e1}trica";
+        let decomposed = "UVI Pedia\u{301}trica";
+        for (stored, incoming) in [(composed, decomposed), (decomposed, composed)] {
+            let (records, counts) = stored_after(vec![secretariat_in("cnt_old", stored, &["111"])], &[secretariat_in("cnt_csv_0000", incoming, &["111"])]);
+
+            assert_eq!((counts, records[0]["organization"]["department"].as_str().unwrap()), ((0, 0, 1), stored));
+        }
+    }
+
+    #[test]
+    fn rows_whose_departments_differ_only_in_inner_spaces_join_one_card() {
+        let row = |id: &str, name: &str, department: &str| in_department(card(id, name, "SECRETARÍA", &["111"]), department);
+
+        let outcome = merge(vec![], &[row("cnt_csv_0000", "Ana", "Planta  2"), row("cnt_csv_0001", "Luis", "Planta  2")], &[]);
+
+        assert_eq!((outcome.created_count, record_count(&outcome)), (1, 1));
+    }
+
+    #[test]
+    fn a_row_with_the_stored_department_spelled_with_two_spaces_still_joins_the_stored_card() {
+        let row = |id: &str, name: &str, department: &str| in_department(card(id, name, "SECRETARÍA", &["111"]), department);
+
+        let outcome = merge(vec![row("cnt_old", "Ana", "Planta  2")], &[row("cnt_csv_0000", "Luis", "Planta  2")], &[]);
+
+        assert_eq!(outcome.created_count, 0);
     }
 
     #[test]
