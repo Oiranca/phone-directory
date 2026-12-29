@@ -12,7 +12,7 @@ use crate::{
     import_rows::js_trim,
     json_import::{dedupe_phones, strip_legacy_phone_flags},
     normalized_phone,
-    spreadsheet_import::{canonical_department, normalize_display_name, GENERIC_AGENDA_DISPLAY_NAME},
+    spreadsheet_import::{canonical_department, is_shouted, normalize_display_name, GENERIC_AGENDA_DISPLAY_NAME},
 };
 
 pub(crate) const INVALID_POLICIES: &str = "Las políticas de conflicto no tienen un formato válido.";
@@ -747,7 +747,6 @@ fn unified_department(stored: &str, imported: &str) -> Option<String> {
     if normalize_display_name(stored) != normalize_display_name(imported) {
         return None;
     }
-    let is_shouted = |text: &str| !text.chars().any(|c| c.is_lowercase() && !matches!(c, 'ª' | 'º'));
     let source = if non_ascii_count(imported) <= non_ascii_count(stored) {
         stored.to_owned()
     } else if is_shouted(imported) && !is_shouted(stored) {

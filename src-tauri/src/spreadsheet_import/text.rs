@@ -141,10 +141,15 @@ const MAX_ACRONYM_LETTERS: usize = 4;
 /// A department with no lowercase letter is shouted: only the acronyms keep
 /// their capitals. In a mixed-case one a short all-capitals token is a
 /// deliberate acronym and is kept.
+/// A text with no lowercase letter. The ordinal marks (5ª, 2º) are lowercase
+/// letters that say nothing about the case of the words, so they do not count.
+pub fn is_shouted(text: &str) -> bool {
+    !text.chars().any(|c| c.is_lowercase() && !matches!(c, 'ª' | 'º'))
+}
+
 pub fn canonical_department(value: &str) -> String {
     let collapsed = collapse_js_whitespace(js_trim(value), " ");
-    // The ordinal marks (5ª, 2º) are lowercase letters that say nothing about the case of the words.
-    let is_shouted = !collapsed.chars().any(|c| c.is_lowercase() && !matches!(c, 'ª' | 'º'));
+    let is_shouted = is_shouted(&collapsed);
     // The text as words and the separators between them, so a word knows whether it is the first or the last.
     let mut pieces: Vec<(bool, String)> = Vec::new();
     for c in collapsed.chars() {
@@ -163,9 +168,10 @@ pub fn canonical_department(value: &str) -> String {
                 return text.clone();
             }
             word_index += 1;
-            let mut words = pieces.iter().filter(|(is_word, _)| *is_word).map(|(_, word)| word.as_str());
-            let previous_word = word_index.checked_sub(2).and_then(|index| words.clone().nth(index));
-            let next_word = words.nth(word_index);
+            let words: Vec<&str> = pieces.iter().filter(|(is_word, _)| *is_word).map(|(_, word)| word.as_str()).collect();
+            // The number of a floor (`3`, `5ª`) does not hide the place noun before it.
+            let previous_word = words[..word_index - 1].iter().rev().find(|word| !word.chars().all(|c| c.is_numeric() || matches!(c, 'ª' | 'º'))).copied();
+            let next_word = words.get(word_index).copied();
             canonical_department_word(text, WordPosition { is_first: word_index == 1, is_last: word_index == word_count, previous_word, next_word }, is_shouted)
         })
         .collect()
@@ -188,6 +194,8 @@ fn is_department_connector(word: &str, lowered: &str, position: WordPosition, is
     if !SINGLE_LETTER_CONNECTORS.contains(&lowered) {
         return true;
     }
+    // A shouted preposition `A` before a word that is not an article (`ATENCIÓN A DOMICILIO`) stays a
+    // capital: conservative and cosmetic, since it cannot be told from a block letter.
     match lowered {
         _ if position.is_last => false,
         "y" => true,
@@ -663,6 +671,12 @@ mod tests {
             ("PLANTA 5ª", "Planta 5ª"),
             // After a place noun a shouted A or E is a letter of the place, not a conjunction.
             ("BLOQUE E SUR", "Bloque E Sur"),
+            ("PLANTA 3 E NORTE", "Planta 3 E Norte"),
+            ("PLANTA 3 A NORTE", "Planta 3 A Norte"),
+            ("PLANTA 5ª E NORTE", "Planta 5ª E Norte"),
+            ("BLOQUE 2 A Y B", "Bloque 2 A y B"),
+            // Conservative: a shouted preposition before a word that is not an article stays a capital.
+            ("ATENCIÓN A DOMICILIO", "Atención A Domicilio"),
             ("BLOQUE A Y B", "Bloque A y B"),
             ("TORRE A Y TORRE B", "Torre A y Torre B"),
             ("PLANTA A DE HOSPITALIZACIÓN", "Planta A de Hospitalización"),
@@ -701,7 +715,7 @@ mod tests {
 
     #[test]
     fn canonical_department_is_idempotent_and_leaves_a_canonical_writing_byte_identical() {
-        for input in ["QUIROFANOS", "HOSPITALES DE DÍA", "DE LA PLANTA", "UCI NEONATAL", "SALA", "A LA ESPERA", "Sala ABC", "Planta A", "PLANTA A", "Bloque E", "S.A.", "UNIDAD II", "PLANTA IV", "Planta a", "Planta A Norte", "PLANTA A NORTE", "SALA 5ª", "ÁREA 2º", "BLOQUE E SUR", "BLOQUE A Y B", "TORRE A Y TORRE B", "PLANTA A DE HOSPITALIZACIÓN", "Edificio E Sur", "Bloque A y B", "ANESTESIA Y REANIMACIÓN", "CIRUGÍA E INVESTIGACIÓN", "PLANTA A LA ESPERA", "USM CANALEJAS", "Hospitales de Día", "De la Planta", "uci pediátrica", "CCEE 5ª", "Adm Citas CCEE Mañana", "Supervisores-as", "Ñandú ÁBC"] {
+        for input in ["QUIROFANOS", "HOSPITALES DE DÍA", "DE LA PLANTA", "UCI NEONATAL", "SALA", "A LA ESPERA", "Sala ABC", "Planta A", "PLANTA A", "Bloque E", "S.A.", "UNIDAD II", "PLANTA IV", "Planta a", "Planta A Norte", "PLANTA A NORTE", "SALA 5ª", "ÁREA 2º", "BLOQUE E SUR", "PLANTA 3 E NORTE", "PLANTA 3 A NORTE", "BLOQUE 2 A Y B", "ATENCIÓN A DOMICILIO", "BLOQUE A Y B", "TORRE A Y TORRE B", "PLANTA A DE HOSPITALIZACIÓN", "Edificio E Sur", "Bloque A y B", "ANESTESIA Y REANIMACIÓN", "CIRUGÍA E INVESTIGACIÓN", "PLANTA A LA ESPERA", "USM CANALEJAS", "Hospitales de Día", "De la Planta", "uci pediátrica", "CCEE 5ª", "Adm Citas CCEE Mañana", "Supervisores-as", "Ñandú ÁBC"] {
             let once = canonical_department(input);
             assert_eq!(canonical_department(&once), once, "{input}");
         }

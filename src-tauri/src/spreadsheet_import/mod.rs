@@ -30,7 +30,7 @@ use grid::CellBudget;
 pub(crate) use merge::GENERIC_AGENDA_DISPLAY_NAME;
 use profile::{detect_sheet_profile, is_beepers_sheet, summarize_detected_format, DetectionConfidence, SheetParser};
 use row::ImportRow;
-pub(crate) use text::{canonical_department, normalize_display_name};
+pub(crate) use text::{canonical_department, is_shouted, normalize_display_name};
 use workbook::SheetData;
 
 pub(crate) const MAX_IMPORT_SIZE_BYTES: usize = 5 * 1024 * 1024;
