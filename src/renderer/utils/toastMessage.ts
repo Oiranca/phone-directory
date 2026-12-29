@@ -13,7 +13,6 @@ const DIAGNOSTIC_SUFFIX_PATTERNS = [
 export const toCompactToastMessage = (error: unknown, fallback: string) => {
   const known = findBackendReason(error);
   if (known) return known.reason.selfContained ? known.text : `${fallback} ${known.text}`;
-  if (typeof error === "string") return fallback;
 
   if (!(error instanceof Error)) {
     return fallback;

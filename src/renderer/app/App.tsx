@@ -62,7 +62,7 @@ const RecoveryPanel = () => {
     } catch (error) {
       pushToast({
         type: "error",
-        message: toCompactToastMessage(error, "No se pudo importar una copia JSON válida.")
+        message: toCompactToastMessage(error, "No se pudo importar la copia.")
       });
     } finally {
       setIsImporting(false);
@@ -81,7 +81,7 @@ const RecoveryPanel = () => {
       }
       throw new Error("El JSON seleccionado no contiene un directorio para recuperar.");
     } catch (error) {
-      pushToast({ type: "error", message: toCompactToastMessage(error, "No se pudo importar una copia JSON válida.") });
+      pushToast({ type: "error", message: toCompactToastMessage(error, "No se pudo importar la copia.") });
     } finally {
       jsonConfirmInFlightRef.current = false;
       setIsImporting(false);

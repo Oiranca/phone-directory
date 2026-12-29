@@ -207,7 +207,7 @@ describe("CsvImportPreviewPanel", () => {
 
       expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Confirmar importación/ })).toHaveAccessibleDescription(
-        "No se pudieron recalcular los recuentos. Vuelve a seleccionar el archivo."
+        "La vista previa caducó o se sustituyó por otra. Vuelve a seleccionar el archivo."
       );
     });
   });

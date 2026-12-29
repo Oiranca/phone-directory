@@ -44,6 +44,15 @@ describe("findBackendReason", () => {
     expect(findBackendReason("Otra operación está guardando contactos. Inténtalo de nuevo.")?.reason.retryable).not.toBe(false);
   });
 
+  it("marks an empty file as not worth retrying", () => {
+    expect(findBackendReason("El archivo no contiene filas válidas para importar. Elige otro archivo.")?.reason.retryable).toBe(false);
+  });
+
+  it("ties the duplicate team number to its field", () => {
+    expect(findBackendReason('El número de equipo "9001" ya está registrado. Usa otro número.')?.reason.field).toBe("teamDisplayId");
+    expect(findBackendReason('El número de busca "B-1" ya está registrado. Usa otro número.')?.reason.field).toBeUndefined();
+  });
+
   it("marks both conflict reasons as not worth retrying", () => {
     expect(findBackendReason("Los conflictos no tienen un formato válido. Vuelve a seleccionar el archivo.")?.reason.retryable).toBe(false);
     expect(
@@ -58,8 +67,8 @@ describe("findTechnicalDetail", () => {
   });
 
   it.each([
-    "operación: listar copias de seguridad; tipo de error: permiso denegado (PermissionDenied); código del sistema: 5",
-    "operación: leer archivo; tipo de error: otro (Other)",
+    "operación: listar copias de seguridad; tipo de error: permiso denegado; código del sistema: 5",
+    "operación: leer archivo; tipo de error: otro",
     "no se pudo resolver la carpeta de datos"
   ])("passes the sanitised diagnostic through: %s", (detail) => {
     expect(findTechnicalDetail(` ${detail} `)).toBe(detail);
@@ -67,9 +76,11 @@ describe("findTechnicalDetail", () => {
 
   it.each([
     "invalid data in contacts.json: file is too large",
-    "operación: leer archivo; tipo de error: otro (Other); código del sistema: 5; ruta: /Users/foo",
-    "operación: leer /Users/foo/contacts.json; tipo de error: otro (Other)",
+    "operación: leer archivo; tipo de error: otro; código del sistema: 5; ruta: /Users/foo",
+    "operación: leer /Users/foo/contacts.json; tipo de error: otro",
     "broken refresh",
+    "operación: leer archivo; tipo de error: otro (Other)",
+    "operación: leer archivo; tipo de error: PermissionDenied",
     ""
   ])("hides anything else: %j", (detail) => {
     expect(findTechnicalDetail(detail)).toBeNull();

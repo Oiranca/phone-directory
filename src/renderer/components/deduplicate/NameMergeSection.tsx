@@ -59,7 +59,7 @@ export const NameMergeSection = ({ onMerged, hasDismissedPairs }: { onMerged: ()
         setPreview(result);
       }
     } catch (error) {
-      pushToast({ type: "error", message: reasonOf(error, "No se pudo preparar la unión. Inténtalo de nuevo.") });
+      pushToast({ type: "error", message: reasonOf(error, "No se pudo preparar la fusión. Inténtalo de nuevo.") });
     } finally {
       setIsPreviewing(false);
     }

@@ -635,13 +635,13 @@ describe("DataManagementSection (Configuración data section)", () => {
   it("appends the backend technical detail to the backup list load error", async () => {
     window.hospitalDirectory.listBackups = vi
       .fn()
-      .mockRejectedValue("operación: listar copias de seguridad; tipo de error: permiso denegado (PermissionDenied); código del sistema: 5");
+      .mockRejectedValue("operación: listar copias de seguridad; tipo de error: permiso denegado; código del sistema: 5");
 
     renderPage();
 
     expect(
       await screen.findByText(
-        "No se pudo cargar la lista de copias de seguridad. Inténtalo de nuevo. Detalle técnico: operación: listar copias de seguridad; tipo de error: permiso denegado (PermissionDenied); código del sistema: 5"
+        "No se pudo cargar la lista de copias de seguridad. Inténtalo de nuevo. Detalle técnico: operación: listar copias de seguridad; tipo de error: permiso denegado; código del sistema: 5"
       )
     ).toBeInTheDocument();
   });
@@ -663,13 +663,13 @@ describe("DataManagementSection (Configuración data section)", () => {
     expect(await screen.findByText("Datos e importación")).toBeInTheDocument();
     window.hospitalDirectory.listBackups = vi
       .fn()
-      .mockRejectedValue("operación: listar copias de seguridad; tipo de error: no encontrado (NotFound)");
+      .mockRejectedValue("operación: listar copias de seguridad; tipo de error: no encontrado");
 
     fireEvent.click(screen.getByRole("button", { name: "Actualizar" }));
 
     expect(
       await screen.findByText(
-        "No se pudo actualizar la lista de copias de seguridad. Inténtalo de nuevo. Detalle técnico: operación: listar copias de seguridad; tipo de error: no encontrado (NotFound)"
+        "No se pudo actualizar la lista de copias de seguridad. Inténtalo de nuevo. Detalle técnico: operación: listar copias de seguridad; tipo de error: no encontrado"
       )
     ).toBeInTheDocument();
   });
@@ -917,23 +917,16 @@ describe("DataManagementSection (Configuración data section)", () => {
     fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
 
     expect(
-      await screen.findByText("Importación aplicada, pero no se pudo registrar. Los datos ya están actualizados.")
+      await screen.findByText("La importación se aplicó, pero no se pudo registrar por completo. Los datos ya están actualizados.")
     ).toBeInTheDocument();
     expect(useAppStore.getState().contacts?.records[0]?.displayName).toBe("Directorio CSV");
     expect(screen.queryByText(/Importación completada/)).not.toBeInTheDocument();
   });
 
-  it("warns, and reloads the data, when the import was applied but rejected afterwards", async () => {
+  it("warns, and closes the preview, when the import was applied but rejected afterwards", async () => {
     window.hospitalDirectory.importCsvDataset = vi.fn().mockRejectedValue(
-      "La importación se aplicó, pero no se pudo registrar por completo. Revisa el resultado en Contactos."
+      "La importación se aplicó, pero no se pudo registrar por completo. Cierra y vuelve a abrir la aplicación para ver el resultado."
     );
-    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
-      contacts: {
-        ...defaultContacts,
-        records: [{ ...defaultContacts.records[0]!, id: "cnt_csv_imported", displayName: "Directorio CSV" }]
-      },
-      settings: editableSettings
-    });
 
     renderPage();
 
@@ -944,13 +937,13 @@ describe("DataManagementSection (Configuración data section)", () => {
     fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
 
     expect(
-      await screen.findByText("La importación se aplicó, pero no se pudo registrar por completo. Revisa el resultado en Contactos.")
+      await screen.findByText("La importación se aplicó, pero no se pudo registrar por completo. Cierra y vuelve a abrir la aplicación para ver el resultado.")
     ).toBeInTheDocument();
     expect(screen.getByText("Aviso:")).toBeInTheDocument();
-    await waitFor(() => expect(useAppStore.getState().contacts?.records[0]?.displayName).toBe("Directorio CSV"));
+    expect(screen.queryByRole("button", { name: /Confirmar importación/ })).not.toBeInTheDocument();
   });
 
-  it("shows an error, and does not reload, when the import was rejected with nothing applied", async () => {
+  it("shows an error when the import was rejected with nothing applied", async () => {
     window.hospitalDirectory.importCsvDataset = vi.fn().mockRejectedValue("El archivo no contiene filas válidas para importar. Elige otro archivo.");
 
     renderPage();
@@ -958,14 +951,13 @@ describe("DataManagementSection (Configuración data section)", () => {
     expect(await screen.findByText("Datos e importación")).toBeInTheDocument();
     await openImportPicker();
     expect(await screen.findByText("Vista previa importación")).toBeInTheDocument();
-    const loadsBefore = vi.mocked(window.hospitalDirectory.getBootstrapData).mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: /Confirmar importación/ }));
     fireEvent.click((await screen.findAllByRole("button", { name: "Confirmar importación" })).at(-1)!);
 
     expect(
       await screen.findByText("No se pudo importar el archivo seleccionado. El archivo no contiene filas válidas para importar. Elige otro archivo.")
     ).toBeInTheDocument();
-    expect(vi.mocked(window.hospitalDirectory.getBootstrapData).mock.calls).toHaveLength(loadsBefore);
+    expect(screen.queryByText("Aviso:")).not.toBeInTheDocument();
   });
 
   it("surfaces partial beeper import failure after contacts import succeeds", async () => {
@@ -1290,6 +1282,25 @@ describe("DataManagementSection (Configuración data section)", () => {
       expect(await screen.findByText("La vista previa caducó o se sustituyó por otra. Vuelve a seleccionar el archivo.")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Confirmar importación/ })).toBeDisabled();
+    });
+
+    it.each([
+      "La vista previa caducó o se sustituyó por otra. Vuelve a seleccionar el archivo.",
+      "El archivo no contiene filas válidas para importar. Elige otro archivo.",
+      "Los conflictos no tienen un formato válido. Vuelve a seleccionar el archivo.",
+      "Hay decisiones de conflicto para filas que ya no tienen conflicto. Vuelve a seleccionar el archivo."
+    ])("offers no retry, and gives the instruction once, for the recount rejection: %s", async (reason) => {
+      mockConflictPreview(1);
+      window.hospitalDirectory.resolveCsvImportCounts = vi.fn().mockRejectedValue(reason);
+
+      renderPage();
+      expect(await screen.findByText("Datos e importación")).toBeInTheDocument();
+      await openImportPicker();
+      fireEvent.click(await screen.findByRole("radio", { name: "Combinar" }));
+
+      expect(await screen.findByText(reason)).toBeInTheDocument();
+      expect(screen.getAllByText(reason)).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
     });
 
     it("removes the retry as soon as a new policy change starts so it cannot drop that change", async () => {

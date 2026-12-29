@@ -320,6 +320,27 @@ describe("App recovery flow", () => {
     expect(await screen.findByText("No se pudo importar una copia JSON válida.")).toBeInTheDocument();
   });
 
+  it("shows the error message in the recovery panel when confirmation is rejected with a known reason", async () => {
+    window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
+      recovery: {
+        reason: "invalid-contacts-json",
+        contactsFilePath: "/tmp/data/contacts.json",
+        message: "El archivo local contacts.json está dañado o tiene un formato no válido."
+      },
+      settings: editableSettings
+    });
+    window.hospitalDirectory.pickAndImportDataset = vi.fn().mockResolvedValue({ kind: "json-preview", preview: { importToken: "recovery-known", fileName: "contacts.json", detectedType: "contacts", recordCount: 0, currentRecordCount: null } });
+    window.hospitalDirectory.confirmJsonImport = vi.fn().mockRejectedValue("El archivo no es un JSON válido. Elige otro archivo.");
+
+    renderApp();
+
+    expect(await screen.findByText("Recuperación obligatoria")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Importar JSON válido" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Importar copia" }));
+
+    expect(await screen.findByText("No se pudo importar la copia. El archivo no es un JSON válido. Elige otro archivo.")).toBeInTheDocument();
+  });
+
   it("shows the error message in the recovery panel when resetDataset throws", async () => {
     window.hospitalDirectory.getBootstrapData = vi.fn().mockResolvedValue({
       recovery: {

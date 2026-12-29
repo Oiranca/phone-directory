@@ -256,21 +256,6 @@ describe("BeepersPage", () => {
     });
   });
 
-  it("shows a duplicate team number error beside the number field", async () => {
-    setupWindowApi({
-      addBeeperTeam: vi.fn().mockRejectedValue(new Error("El número de equipo ya está registrado."))
-    });
-    renderPage("/beeper/new");
-    await openTeamCreateForm();
-    fireEvent.change(screen.getByLabelText(/Nombre del equipo/i), { target: { value: "UCI" } });
-    fireEvent.change(screen.getByLabelText(/Número del equipo/i), { target: { value: "9001" } });
-    fireEvent.submit(screen.getByRole("form", { name: "Nuevo equipo" }));
-
-    const input = screen.getByLabelText(/Número del equipo/i);
-    await waitFor(() => expect(input).toHaveAttribute("aria-invalid", "true"));
-    expect(input).toHaveAccessibleDescription("El número de equipo ya está registrado.");
-  });
-
   describe("saving a new team", () => {
     const fillTeamForm = async () => {
       renderPage("/beeper/new");
@@ -498,8 +483,8 @@ describe("BeepersPage", () => {
       'Error al crear el busca. El número de busca "B-003" ya está registrado. Usa otro número.'
     ],
     [
-      "No se pudo crear el busca. Inténtalo de nuevo; si vuelve a pasar, avisa a informática.",
-      "No se pudo crear el busca. Inténtalo de nuevo; si vuelve a pasar, avisa a informática."
+      "No se pudo crear el busca. Inténtalo de nuevo.",
+      "No se pudo crear el busca. Inténtalo de nuevo."
     ],
     ["beepers JSON is too large", "Error al crear el busca."]
   ])("shows the reason of a string rejection from addBeeper only when it is a known Spanish one: %s", async (rejection, shown) => {
@@ -545,41 +530,30 @@ describe("BeepersPage", () => {
       return screen.getByRole("form", { name: /Editar busca/i });
     };
 
-    it("is required, and marked so, when the record has a holder type and no name", async () => {
-      await openImportedForm(mockImportedRecords[0]!);
+    it.each([["empty", ""], ["whitespace-only", "  "]])(
+      "sends an %s holder to the backend and shows its reason under the field, not in the banner",
+      async (_name, value) => {
+        const updateImportedBeeper = vi.fn(async (_id: string, payload: { assignedTo: string }) => {
+          if (!payload.assignedTo.trim()) throw holderReason;
+          return mockImportedRecords[0]!;
+        });
+        const form = await openImportedForm(mockImportedRecords[0]!, updateImportedBeeper as never);
+        const field = screen.getByLabelText(/Asignado a/i);
+        expect(field).not.toBeRequired();
+        fireEvent.change(field, { target: { value } });
+        fireEvent.submit(form);
 
-      const field = screen.getByLabelText(/Asignado a/i);
-      expect(field).toBeRequired();
-      expect(field.labels?.[0]?.querySelector("[aria-hidden=true]")?.textContent).toBe("*");
-    });
+        await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
+        expect(updateImportedBeeper).toHaveBeenCalledWith("ibsc_00000001", expect.objectContaining({ assignedTo: value }));
+        expect(screen.getByText(holderReason)).toHaveAttribute("role", "alert");
+        expect(field).toHaveAccessibleDescription(holderReason);
+        expect(screen.getAllByText(holderReason)).toHaveLength(1);
 
-    it("is not required when the record has a name", async () => {
-      await openImportedForm({ ...mockImportedRecords[0]!, holderType: undefined, name: "Ana Ruiz", category: "Residente" });
-
-      const field = screen.getByLabelText(/Asignado a/i);
-      expect(field).not.toBeRequired();
-      expect(field.labels?.[0]?.querySelector("[aria-hidden=true]")).toBeNull();
-    });
-
-    it("shows the reason under the field, not in the banner, when the backend rejects an empty holder", async () => {
-      const form = await openImportedForm(
-        mockImportedRecords[0]!,
-        vi.fn().mockRejectedValue(holderReason)
-      );
-      const field = screen.getByLabelText(/Asignado a/i);
-      fireEvent.change(field, { target: { value: "  " } });
-      fireEvent.submit(form);
-
-      await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
-      const message = screen.getByText(holderReason);
-      expect(message).toHaveAttribute("role", "alert");
-      expect(field).toHaveAccessibleDescription(holderReason);
-      expect(screen.getAllByText(holderReason)).toHaveLength(1);
-
-      fireEvent.change(field, { target: { value: "Ana" } });
-      expect(field).not.toHaveAttribute("aria-invalid");
-      expect(screen.queryByText(holderReason)).not.toBeInTheDocument();
-    });
+        fireEvent.change(field, { target: { value: "Ana" } });
+        expect(field).not.toHaveAttribute("aria-invalid");
+        expect(screen.queryByText(holderReason)).not.toBeInTheDocument();
+      }
+    );
   });
 
   it("opens edit form pre-populated with record data", async () => {

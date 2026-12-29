@@ -1,5 +1,5 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from "react";
-import { isRecoveryBootstrap, type BackupListItem, type CsvImportCounts, type CsvImportPolicySelection, type CsvImportPreviewWithConflicts, type JsonImportPreview, type MergePolicy } from "../../../shared/types/contact";
+import type { BackupListItem, CsvImportCounts, CsvImportPolicySelection, CsvImportPreviewWithConflicts, JsonImportPreview, MergePolicy } from "../../../shared/types/contact";
 import { ConfirmDialog } from "../feedback/ConfirmDialog";
 import { CsvImportPreviewPanel, type CountsError } from "../feedback/CsvImportPreviewPanel";
 import { ImportSteps, type ImportStep } from "../feedback/ImportSteps";
@@ -192,17 +192,6 @@ export const DataManagementSection = () => {
     }
   };
 
-  // An import that rejected after it was applied leaves the stored contacts newer than the screen.
-  const reloadAppliedData = async () => {
-    try {
-      const payload = await window.hospitalDirectory.getBootstrapData();
-      if (!isRecoveryBootstrap(payload)) initialize(payload);
-      await refreshBackups();
-    } catch {
-      // The toast already says what happened; the next load shows the data.
-    }
-  };
-
   const handleCreateBackup = async () => {
     try {
       setIsCreatingBackup(true);
@@ -382,7 +371,7 @@ export const DataManagementSection = () => {
       if (result.recordFailed) {
         pushToast({
           type: "warning",
-          message: "Importación aplicada, pero no se pudo registrar. Los datos ya están actualizados."
+          message: "La importación se aplicó, pero no se pudo registrar por completo. Los datos ya están actualizados."
         });
         return;
       }
@@ -403,8 +392,8 @@ export const DataManagementSection = () => {
         }`
       });
     } catch (error) {
+      setCsvPreview(null);
       pushToast(toFailureToast(error, "No se pudo importar el archivo seleccionado."));
-      if (findBackendReason(error)?.reason.applied) await reloadAppliedData();
     } finally {
       if (csvPreviewRef.current?.importToken === preview.importToken) csvPreviewRef.current = null;
       setIsImportingCsv(false);

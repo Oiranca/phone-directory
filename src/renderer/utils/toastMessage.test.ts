@@ -67,8 +67,8 @@ describe("toCompactToastMessage", () => {
     });
 
     it("shows a self-contained reason alone", () => {
-      expect(toCompactToastMessage("No se pudo crear el busca. Inténtalo de nuevo; si vuelve a pasar, avisa a informática.", "Error al crear el busca.")).toBe(
-        "No se pudo crear el busca. Inténtalo de nuevo; si vuelve a pasar, avisa a informática."
+      expect(toCompactToastMessage("No se pudo crear el busca. Inténtalo de nuevo.", "Error al crear el busca.")).toBe(
+        "No se pudo crear el busca. Inténtalo de nuevo."
       );
     });
 
@@ -112,10 +112,10 @@ describe("toFailureToast", () => {
 
   it("is a warning when the change was applied although the command failed", () => {
     expect(
-      toFailureToast("La importación se aplicó, pero no se pudo registrar por completo. Revisa el resultado en Contactos.", "Fallo.")
+      toFailureToast("La importación se aplicó, pero no se pudo registrar por completo. Cierra y vuelve a abrir la aplicación para ver el resultado.", "Fallo.")
     ).toEqual({
       type: "warning",
-      message: "La importación se aplicó, pero no se pudo registrar por completo. Revisa el resultado en Contactos."
+      message: "La importación se aplicó, pero no se pudo registrar por completo. Cierra y vuelve a abrir la aplicación para ver el resultado."
     });
   });
 });

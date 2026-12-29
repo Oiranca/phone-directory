@@ -696,7 +696,7 @@ describe("SettingsPage", () => {
 
   it.each([
     ["El archivo no es un JSON válido. Elige otro archivo.", "No se pudo guardar la configuración. El archivo no es un JSON válido. Elige otro archivo."],
-    ["No se pudo acceder a los datos de la aplicación. No se ha cambiado nada.", "No se pudo acceder a los datos de la aplicación. No se ha cambiado nada."],
+    ["No se pudo acceder a los datos de la aplicación. No se ha cambiado nada. Inténtalo de nuevo.", "No se pudo acceder a los datos de la aplicación. No se ha cambiado nada. Inténtalo de nuevo."],
     ["invalid data in settings.json: file is too large", "No se pudo guardar la configuración."]
   ])("shows the reason of a string rejection from saveSettings only when it is a known Spanish one: %s", async (rejection, shown) => {
     window.hospitalDirectory.saveSettings = vi.fn().mockRejectedValueOnce(rejection);

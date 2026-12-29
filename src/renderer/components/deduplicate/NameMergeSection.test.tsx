@@ -150,7 +150,7 @@ describe("NameMergeSection", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Unir por nombre, servicio y departamento" }));
 
-    expect(await screen.findByText("No se pudo preparar la unión. Inténtalo de nuevo.")).toBeInTheDocument();
+    expect(await screen.findByText("No se pudo preparar la fusión. Inténtalo de nuevo.")).toBeInTheDocument();
   });
 
   it("mentions the pairs marked as different only when there are some", async () => {
@@ -184,11 +184,11 @@ describe("NameMergeSection", () => {
 
   it.each([
     "Los contactos han cambiado desde la vista previa. Vuelve a preparar la fusión.",
-    "Los contactos guardados no tienen un formato válido. No se ha cambiado nada; restaura una copia de seguridad en Configuración.",
-    "No se pudieron leer los contactos guardados. No se ha cambiado nada.",
-    "No se pudo crear la copia de seguridad. No se ha cambiado nada.",
-    "No se pudieron guardar los contactos. Antes se hizo una copia de seguridad; puedes restaurarla en Configuración.",
-    "No se pudo acceder a los datos de la aplicación. No se ha cambiado nada.",
+    "Los contactos guardados no tienen un formato válido. No se ha cambiado nada. Avisa a informática.",
+    "No se pudieron leer los contactos guardados. No se ha cambiado nada. Inténtalo de nuevo.",
+    "No se pudo crear la copia de seguridad. No se ha cambiado nada. Inténtalo de nuevo.",
+    "No se pudieron guardar los contactos. Antes se hizo una copia de seguridad. Inténtalo de nuevo.",
+    "No se pudo acceder a los datos de la aplicación. No se ha cambiado nada. Inténtalo de nuevo.",
     "Otra operación está guardando contactos. Inténtalo de nuevo."
   ])("shows the backend message \"%s\" as it is", async (message) => {
     confirmNameMerge.mockRejectedValue(message);

@@ -235,7 +235,7 @@ const DuplicatePairs = () => {
           : current
       );
     } catch (error) {
-      setLoadError(toCompactToastMessage(error, "No se pudo cargar duplicados"));
+      setLoadError(toCompactToastMessage(error, "No se pudieron cargar los duplicados."));
     } finally {
       setIsLoading(false);
     }

@@ -148,13 +148,13 @@ describe("DirectoryUpdatePrompt", () => {
   });
 
   it("a failed apply shows the backend reason without claiming the data is untouched, and offers a retry", async () => {
-    vi.mocked(api.confirmDirectoryUpdate).mockRejectedValue("No se pudo importar el archivo combinado ni restaurar los buscas anteriores.");
+    vi.mocked(api.confirmDirectoryUpdate).mockRejectedValue("No se pudo importar el archivo y los buscas pueden haber quedado incompletos. Avisa a informática.");
     const { onApplied, onDefer } = renderPrompt();
     await openReview();
     fireEvent.click(screen.getByRole("button", { name: "Aplicar actualización" }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("No se pudo importar el archivo combinado ni restaurar los buscas anteriores.");
+    expect(alert).toHaveTextContent("No se pudo importar el archivo y los buscas pueden haber quedado incompletos. Avisa a informática.");
     expect(alert).not.toHaveTextContent("no han cambiado");
     expect(onApplied).not.toHaveBeenCalled();
     expect(onDefer).not.toHaveBeenCalled();
@@ -187,7 +187,7 @@ describe("DirectoryUpdatePrompt", () => {
   });
 
   it("puts focus on Reintentar after a rejected preview instead of dropping it to the page", async () => {
-    vi.mocked(api.previewDirectoryUpdate).mockRejectedValue("El archivo publicado cambió mientras se preparaba la actualización. Vuelve a intentarlo.");
+    vi.mocked(api.previewDirectoryUpdate).mockRejectedValue("El archivo publicado cambió mientras se preparaba la actualización. Inténtalo de nuevo.");
     renderPrompt();
     fireEvent.click(screen.getByRole("button", { name: "Revisar actualización" }));
     const retry = await screen.findByRole("button", { name: "Reintentar" });
@@ -217,7 +217,7 @@ describe("DirectoryUpdatePrompt", () => {
   });
 
   it("a refused preview shows the backend reason, stays open and still allows skipping", async () => {
-    vi.mocked(api.previewDirectoryUpdate).mockRejectedValue("El archivo publicado no contiene un directorio y no se puede aplicar.");
+    vi.mocked(api.previewDirectoryUpdate).mockRejectedValue("El archivo publicado no contiene un directorio y no se puede aplicar. No se ha cambiado nada.");
     const { onDefer, onSkip } = renderPrompt();
     fireEvent.click(screen.getByRole("button", { name: "Revisar actualización" }));
 

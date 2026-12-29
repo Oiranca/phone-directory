@@ -79,10 +79,6 @@ const titleCaseWords = (value: string): string => {
   });
 };
 
-// The backend asks for a holder on an imported record that has a holder type and no name.
-const isHolderLayout = (record: ImportedBeeperRecord | undefined) =>
-  record !== undefined && record.name === undefined && record.category === undefined && record.holderType !== undefined;
-
 const joinIds = (...ids: Array<string | false | undefined>): string | undefined => {
   const present = ids.filter(Boolean);
   return present.length > 0 ? present.join(" ") : undefined;
@@ -164,7 +160,6 @@ export const BeepersPage = () => {
   const [teamDisplayIdError, setTeamDisplayIdError] = useState("");
 
   const firstFieldRef = useRef<HTMLInputElement>(null);
-  const assignedToRef = useRef<HTMLInputElement>(null);
   const [assignedToError, setAssignedToError] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const editTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -441,7 +436,6 @@ export const BeepersPage = () => {
     } catch (err) {
       if (findBackendReason(err)?.text === HOLDER_REQUIRED_REASON) {
         setAssignedToError(HOLDER_REQUIRED_REASON);
-        assignedToRef.current?.focus();
       } else {
         setFormError(
           toCompactToastMessage(
@@ -521,13 +515,11 @@ export const BeepersPage = () => {
       navigate("/beeper");
     } catch (err) {
       const message = toCompactToastMessage(err, "No se pudo guardar el equipo.");
-      if (/número de equipo|ya está registrado/i.test(message)) setTeamDisplayIdError(message);
+      if (findBackendReason(err)?.reason.field === "teamDisplayId") setTeamDisplayIdError(message);
       else setTeamError(message);
       setIsSavingTeam(false);
     }
   };
-
-  const holderRequired = !editingImportedId || isHolderLayout(importedRecords.find((record) => record.id === editingImportedId));
 
   const formTitle = editingId || editingImportedId
     ? "Editar busca"
@@ -770,13 +762,12 @@ export const BeepersPage = () => {
             </div>
             <div>
               <label htmlFor="form-assigned-to" className="mb-2 block text-sm font-medium text-slate-700">
-                Asignado a / Titular {holderRequired && <span aria-hidden="true" className="text-red-600">*</span>}
+                Asignado a / Titular {!editingImportedId && <span aria-hidden="true" className="text-red-600">*</span>}
               </label>
               <input
-                ref={assignedToRef}
                 id="form-assigned-to"
                 type="text"
-                required={holderRequired}
+                required={!editingImportedId}
                 aria-invalid={assignedToError ? true : undefined}
                 aria-describedby={joinIds(assignedToError && "form-assigned-to-error")}
                 value={formData.assignedTo}
