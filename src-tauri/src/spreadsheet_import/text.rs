@@ -112,11 +112,12 @@ pub fn normalize_display_name(value: &str) -> String {
     collapse_js_whitespace(&strip_diacritics_nfkd(js_trim(value)).to_lowercase(), " ")
 }
 
-/// Acronyms a department keeps in capitals whatever case they arrive in. A
-/// token of four letters or fewer that is already all capitals is kept as well.
+/// Acronyms a department keeps in capitals whatever case they arrive in. In a
+/// mixed-case department a token of four letters or fewer that is already all
+/// capitals is kept as well; in a shouted one (no lowercase letter) only these stay.
 const DEPARTMENT_ACRONYMS: [&str; 5] = ["UCI", "UMI", "HJC", "HJCI", "CCEE"];
 /// Spanish connectors a department writes in lowercase unless they start it.
-const DEPARTMENT_CONNECTORS: [&str; 13] = ["de", "del", "la", "las", "el", "los", "y", "e", "en", "a", "para", "con", "por"];
+const DEPARTMENT_CONNECTORS: [&str; 14] = ["de", "del", "la", "las", "el", "los", "al", "y", "e", "en", "a", "para", "con", "por"];
 /// A short all-capitals token is an acronym, not a shouted word.
 const MAX_ACRONYM_LETTERS: usize = 4;
 
@@ -124,16 +125,21 @@ const MAX_ACRONYM_LETTERS: usize = 4;
 /// and the connectors in lowercase. Only letter case changes (and whitespace
 /// collapses); accents and spelling are never touched, and the result is its
 /// own canonical form.
+///
+/// A department with no lowercase letter is shouted: only the acronyms keep
+/// their capitals. In a mixed-case one a short all-capitals token is a
+/// deliberate acronym and is kept.
 pub fn canonical_department(value: &str) -> String {
     let collapsed = collapse_js_whitespace(js_trim(value), " ");
     let mut canonical = String::with_capacity(collapsed.len());
     let mut word = String::new();
     let mut is_first_word = true;
+    let is_shouted = !collapsed.chars().any(char::is_lowercase);
     let mut flush = |word: &mut String, canonical: &mut String| {
         if word.is_empty() {
             return;
         }
-        canonical.push_str(&canonical_department_word(word, is_first_word));
+        canonical.push_str(&canonical_department_word(word, is_first_word, is_shouted));
         is_first_word = false;
         word.clear();
     };
@@ -151,7 +157,7 @@ pub fn canonical_department(value: &str) -> String {
     canonical
 }
 
-fn canonical_department_word(word: &str, is_first_word: bool) -> String {
+fn canonical_department_word(word: &str, is_first_word: bool, is_shouted: bool) -> String {
     let lowered = word.to_lowercase();
     if !is_first_word && DEPARTMENT_CONNECTORS.contains(&lowered.as_str()) {
         return lowered;
@@ -161,7 +167,7 @@ fn canonical_department_word(word: &str, is_first_word: bool) -> String {
     }
     let letters = word.chars().filter(|c| c.is_alphabetic()).count();
     let is_all_capitals = letters > 0 && word == word.to_uppercase();
-    if is_all_capitals && letters <= MAX_ACRONYM_LETTERS {
+    if is_all_capitals && !is_shouted && letters <= MAX_ACRONYM_LETTERS {
         return word.to_owned();
     }
     let mut chars = lowered.chars();
@@ -580,8 +586,16 @@ mod tests {
             ("UCI PEDIÁTRICA", "UCI Pediátrica"),
             ("Adm Citas Ccee Mañana", "Adm Citas CCEE Mañana"),
             ("HOSPITALES DE Día", "Hospitales de Día"),
-            // The short-token rule cannot tell a shouted word from an acronym.
-            ("HOSPITALES DE DÍA", "Hospitales de DÍA"),
+            // A string with no lowercase letter is shouted: only the acronyms stay capitals.
+            ("HOSPITALES DE DÍA", "Hospitales de Día"),
+            ("DE LA PLANTA", "De la Planta"),
+            ("UCI NEONATAL", "UCI Neonatal"),
+            ("SALA", "Sala"),
+            ("A LA ESPERA", "A la Espera"),
+            ("ATENCIÓN AL USUARIO", "Atención al Usuario"),
+            ("Atención Al Usuario", "Atención al Usuario"),
+            // In a mixed-case string a short all-caps token is a deliberate acronym.
+            ("Sala ABC", "Sala ABC"),
             ("De La Planta", "De la Planta"),
             ("Atención Y Consulta Por Teléfono", "Atención y Consulta por Teléfono"),
             ("Supervisores-as", "Supervisores-As"),
@@ -600,7 +614,7 @@ mod tests {
 
     #[test]
     fn canonical_department_is_idempotent_and_leaves_a_canonical_writing_byte_identical() {
-        for input in ["QUIROFANOS", "Hospitales de Día", "De la Planta", "uci pediátrica", "CCEE 5ª", "Adm Citas CCEE Mañana", "Supervisores-as", "Ñandú ÁBC"] {
+        for input in ["QUIROFANOS", "HOSPITALES DE DÍA", "DE LA PLANTA", "UCI NEONATAL", "SALA", "A LA ESPERA", "Sala ABC", "Hospitales de Día", "De la Planta", "uci pediátrica", "CCEE 5ª", "Adm Citas CCEE Mañana", "Supervisores-as", "Ñandú ÁBC"] {
             let once = canonical_department(input);
             assert_eq!(canonical_department(&once), once, "{input}");
         }
