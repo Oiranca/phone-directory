@@ -452,7 +452,8 @@ struct ConflictOrigin {
     /// `"existing"` for a stored record, `"import"` for rows of the same file.
     source: &'static str,
     conflict_type: ConflictType,
-    matched_by: ConflictType,
+    /// The i18n key the renderer labels the conflict with.
+    reason_key: &'static str,
 }
 
 fn conflict_entry(import_index: usize, imported: &Value, existing: &Value, origin: &ConflictOrigin, kept: Vec<&'static str>) -> Value {
@@ -463,7 +464,7 @@ fn conflict_entry(import_index: usize, imported: &Value, existing: &Value, origi
         "matchingRecordIndex": origin.index,
         "matchingRecordSource": origin.source,
         "conflictType": origin.conflict_type.as_str(),
-        "conflictReasonKey": if origin.source == "import" && origin.matched_by == ConflictType::ExternalId { IN_FILE_EXTERNAL_ID_REASON } else { origin.matched_by.reason_key() },
+        "conflictReasonKey": origin.reason_key,
         "selectedPolicy": DEFAULT_POLICY.as_str(),
         "differingFields": kept,
         "customFieldsOnlyDiff": differs_only_in_custom_fields(existing, imported),
@@ -473,17 +474,18 @@ fn conflict_entry(import_index: usize, imported: &Value, existing: &Value, origi
 /// How a row joined the card of the file at `slot`: by external id when it is known,
 /// as `MatchIndexes::find` decides before any key, then by name and service when that
 /// key reaches the card, otherwise by the first phone or email key that does.
-fn in_file_join_type(file_cards: &MatchIndexes, stable_keys: &[String], record: &Value, slot: usize) -> Option<ConflictType> {
+fn in_file_join_type(file_cards: &MatchIndexes, stable_keys: &[String], record: &Value, slot: usize) -> ConflictType {
     let by_id = external_id(record).is_some_and(|id| file_cards.by_external_id.contains_key(id) || file_cards.by_merged_source_id.contains_key(id));
     if by_id {
-        return Some(ConflictType::ExternalId);
+        return ConflictType::ExternalId;
     }
     let reaches = |key: &&String| file_cards.by_stable_key.get(*key) == Some(&slot);
     let by_name_and_service = stable_keys.last().filter(|key| key.starts_with(NAME_SERVICE_KEY_PREFIX)).filter(reaches).is_some();
     if by_name_and_service {
-        return Some(ConflictType::NameService);
+        return ConflictType::NameService;
     }
-    stable_keys.iter().find(reaches).map(|key| ConflictType::of_stable_key(key))
+    // The row joined the card, so a key reaches it; a phone match is the total fallback.
+    stable_keys.iter().find(reaches).map_or(ConflictType::Phone, |key| ConflictType::of_stable_key(key))
 }
 
 /// Lists the imported records that match a stored record and differ from it.
@@ -491,10 +493,9 @@ fn in_file_join_type(file_cards: &MatchIndexes, stable_keys: &[String], record: 
 /// A row that joins an earlier row of the same file (by external id, phone,
 /// email, or name, service and department) is a conflict only when it gives a
 /// differing value the joined card keeps; a join with nothing to lose is not.
-/// The rows that match no stored record are
-/// indexed as the merge indexes the cards it creates (a joined row adds the
-/// keys of the merged card, not its own), so a later row reaches the same
-/// card here as in the merge. What every row indexes is the card it reached or
+/// The rows that match no stored record are indexed as the merge indexes the
+/// cards it creates (a joined row adds the keys of the merged card, not its
+/// own), so a later row reaches the same card here as in the merge. What every row indexes is the card it reached or
 /// made as the default merge leaves it (the stored values win), never its own
 /// keys: `None` for a card of the file, the stored record otherwise.
 pub(crate) fn detect_conflicts(stored: &[Value], imported: &[Value]) -> Vec<Value> {
@@ -544,7 +545,7 @@ fn detect_conflicts_reaching(stored: &[Value], imported: &[Value]) -> (Vec<Value
             // As the merge decides: against the card an earlier row changed, or as stored.
             let changes_nothing = merge_changes_nothing(&working[found.record_index], record) || merge_changes_nothing(existing, record);
             if !changes_nothing || !kept.is_empty() {
-                let origin = ConflictOrigin { index: found.record_index, source: "existing", conflict_type: found.conflict_type, matched_by };
+                let origin = ConflictOrigin { index: found.record_index, source: "existing", conflict_type: found.conflict_type, reason_key: matched_by.reason_key() };
                 let mut conflict = conflict_entry(import_index, record, existing, &origin, kept);
                 if let Some(value) = shared_contact_value(matched_by, record, existing) {
                     conflict["matchingFieldValue"] = Value::String(value);
@@ -555,16 +556,16 @@ fn detect_conflicts_reaching(stored: &[Value], imported: &[Value]) -> (Vec<Value
             match file_cards.find(record) {
                 Some(slot) => {
                     let (first_index, joined) = &file_card_rows[slot];
-                    // A row that joins an earlier row of the file by name and
-                    // service, phones or emails loses the fields that differ from
+                    // A row that joins an earlier row of the file by external id,
+                    // name and service, phones or emails loses the fields that differ from
                     // it, so they are named here and the second import, which
                     // meets the stored card, says the same.
-                    if let Some(joined_by) = in_file_join_type(&file_cards, &stable_keys, record, slot) {
-                        let kept = kept_differences(joined, record);
-                        if !kept.is_empty() {
-                            let origin = ConflictOrigin { index: *first_index, source: "import", conflict_type: joined_by, matched_by: joined_by };
-                            conflicts.push(conflict_entry(import_index, record, joined, &origin, kept));
-                        }
+                    let kept = kept_differences(joined, record);
+                    if !kept.is_empty() {
+                        let joined_by = in_file_join_type(&file_cards, &stable_keys, record, slot);
+                        let reason_key = if joined_by == ConflictType::ExternalId { IN_FILE_EXTERNAL_ID_REASON } else { joined_by.reason_key() };
+                        let origin = ConflictOrigin { index: *first_index, source: "import", conflict_type: joined_by, reason_key };
+                        conflicts.push(conflict_entry(import_index, record, joined, &origin, kept));
                     }
                     let merged = merge_record_fields(joined, record, "", "");
                     file_cards.add(&merged, slot);
@@ -1360,6 +1361,18 @@ mod tests {
         assert_eq!(record_count(&outcome), 1);
         assert_eq!(outcome.contacts["records"][0]["notes"], "Primera");
         assert_eq!(Value::Object(outcome.policy_counts), json!({ "skip": 1 }));
+    }
+
+    #[test]
+    fn a_skip_selected_for_an_in_file_conflict_lands_on_the_later_row_through_resolve_policies() {
+        let rows = phone_join_rows();
+        let conflicts = detect_conflicts(&[], &rows);
+
+        let policies = resolve_policies(&conflicts, &[(1, MergePolicy::Skip)]).unwrap();
+        let outcome = merge_imported_records(&dataset(vec![]), &rows, "Marta", NOW, &policies).unwrap();
+
+        assert_eq!(policies, HashMap::from([(1, MergePolicy::Skip)]));
+        assert_eq!((record_count(&outcome), outcome.contacts["records"][0]["notes"].clone()), (1, json!("Primera")));
     }
 
     #[test]
