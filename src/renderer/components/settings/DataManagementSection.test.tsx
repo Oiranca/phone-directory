@@ -943,7 +943,7 @@ describe("DataManagementSection (Configuración data section)", () => {
     expect(screen.queryByRole("button", { name: /Confirmar importación/ })).not.toBeInTheDocument();
   });
 
-  it("shows an error when the import was rejected with nothing applied", async () => {
+  it("shows an error, and closes the preview whose token was consumed, when the import was rejected with nothing applied", async () => {
     window.hospitalDirectory.importCsvDataset = vi.fn().mockRejectedValue("El archivo no contiene filas válidas para importar. Elige otro archivo.");
 
     renderPage();
@@ -958,6 +958,7 @@ describe("DataManagementSection (Configuración data section)", () => {
       await screen.findByText("No se pudo importar el archivo seleccionado. El archivo no contiene filas válidas para importar. Elige otro archivo.")
     ).toBeInTheDocument();
     expect(screen.queryByText("Aviso:")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Confirmar importación/ })).not.toBeInTheDocument();
   });
 
   it("surfaces partial beeper import failure after contacts import succeeds", async () => {

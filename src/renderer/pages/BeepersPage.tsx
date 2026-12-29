@@ -461,8 +461,8 @@ export const BeepersPage = () => {
       setRecords((prev) => prev.filter((r) => r.id !== deleteConfirm.id));
       setDeleteConfirm(null);
       pushToast({ type: "success", message: "Busca eliminado. Se creó una copia de seguridad previa." });
-    } catch {
-      pushToast({ type: "error", message: "Error al eliminar el busca." });
+    } catch (error) {
+      pushToast({ type: "error", message: toCompactToastMessage(error, "Error al eliminar el busca.") });
       setDeleteConfirm(null);
     } finally {
       setIsDeleting(false);

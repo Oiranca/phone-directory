@@ -7,9 +7,12 @@
 - Rows of one file that join by phone, email or external id now report the fields the later row loses, and a repeated external id shows the conflict reason "Repetido en el archivo (mismo código)".
 - The import preview and the merge use the same keys when a department is unified.
 - The source of a card merged in bulk no longer mixes a sheet with the row of another sheet.
-- Departments are written in canonical title case: shouted text is rewritten, while acronyms, roman numerals, connectors and block letters are kept. Accents are never added or removed. Stored cards are unified without a migration of existing data.
+- Departments are written in canonical title case: shouted text is rewritten, while acronyms, roman numerals, connectors and block letters are kept. A stored department gains the accents of the writing the file brings and never loses them; the title-casing itself never adds or removes accents. Stored cards are unified without a migration of existing data.
 - Read-only commands (previews, the duplicate scan, export, the update check) no longer rewrite settings.json.
-- Error toasts show the Spanish reason from the backend, composed with the failure sentence. Retry is offered only when it can succeed.
+- Error toasts show the known Spanish reasons from the backend, composed with the failure sentence; any other backend text falls back to the generic Spanish message. Deleting a busca shows its reason too. Retry is offered only when it can succeed.
+- The CSV preview closes when its confirmation fails, because the confirmation can no longer be repeated.
+- When a busca of an imported file has no holder, the error now appears under the "Asignado a / Titular" field instead of at the top of the form.
+- An import that was applied but could not be fully recorded now shows a warning, not an error, and says to close and reopen the app to see the result.
 - User-facing messages from the Rust side were reworded: each gives its cause and one next step, without technical jargon or raw error kinds.
 
 ## [0.20.0] - 2026-12-24

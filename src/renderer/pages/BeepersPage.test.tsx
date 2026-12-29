@@ -596,6 +596,20 @@ describe("BeepersPage", () => {
     expect(screen.getByText(/Estás seguro de que quieres eliminar el busca/i)).toBeInTheDocument();
   });
 
+  it.each([
+    ["No se encontró el busca. Vuelve a la lista y comprueba que sigue ahí.", "No se encontró el busca. Vuelve a la lista y comprueba que sigue ahí."],
+    ["beepers JSON is too large", "Error al eliminar el busca."]
+  ])("shows a rejection from deleteBeeper only when it is a known Spanish reason: %s", async (rejection, shown) => {
+    setupWindowApi({ deleteBeeper: vi.fn().mockRejectedValue(rejection) });
+    renderPage();
+    await waitFor(() => screen.getByText("B-001"));
+    fireEvent.click(screen.getByRole("button", { name: /eliminar busca B-001/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Eliminar$/i }));
+
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    expect(screen.queryByText("beepers JSON is too large")).not.toBeInTheDocument();
+  });
+
   it("deletes a record after confirm", async () => {
     setupWindowApi({ deleteBeeper: vi.fn().mockResolvedValue(undefined) });
     renderPage();
