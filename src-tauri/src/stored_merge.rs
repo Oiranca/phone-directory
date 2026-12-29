@@ -261,7 +261,7 @@ fn counts(merged: &Merged) -> Value {
 
 /// What merging would do, without writing anything.
 pub fn preview(paths: &ManagedPaths) -> Result<Value, String> {
-    let contacts = crate::contacts_settings::read_configured_contacts(paths).map_err(|_| READ_FAILED.to_owned())?;
+    let contacts = crate::contacts_settings::read_configured_contacts_without_writing(paths).map_err(|_| READ_FAILED.to_owned())?;
     let merged = merge_stored_duplicates(&contacts, "", "")?;
     let mut result = counts(&merged);
     result["differingGroups"] = merged.lossy_groups.iter().map(|group| json!({ "displayName": group.survivor_name, "cardCount": group.card_count, "fields": group.fields })).collect();
@@ -846,5 +846,15 @@ mod tests {
         let workspace = workspace(vec![card("a", "Admisión", "Urgencias", "HJC", &["111"]), other]);
 
         assert_eq!(workspace.preview()["differingGroupCount"], 0);
+    }
+
+    #[test]
+    fn previewing_leaves_stale_settings_untouched() {
+        let workspace = workspace(vec![card("a", "Admisión", "Urgencias", "HJC", &["111"])]);
+        let before = crate::contacts_settings::stale_settings::make_stale(&workspace.paths);
+
+        workspace.preview();
+
+        before.assert_untouched(&workspace.paths);
     }
 }

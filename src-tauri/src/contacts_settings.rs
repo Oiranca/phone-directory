@@ -225,6 +225,18 @@ pub fn read_configured_contacts(paths: &ManagedPaths) -> Result<ContactsDataset,
     read_contacts(&data_file_path)
 }
 
+/// Same settings `read_managed_settings` returns, with a stale managed path rebased in memory
+/// only. For commands that only read: the next write persists the same rebased paths.
+pub fn read_managed_settings_without_writing(paths: &ManagedPaths) -> Result<AppSettings, ContactsSettingsError> {
+    rebase_managed_settings(&read_settings(&paths.settings_file_path)?, paths)
+}
+
+/// `read_configured_contacts` for commands that only read; never rewrites settings.json.
+pub fn read_configured_contacts_without_writing(paths: &ManagedPaths) -> Result<ContactsDataset, ContactsSettingsError> {
+    let (data_file_path, _, _) = configured_paths_without_writing(paths)?;
+    read_contacts(&data_file_path)
+}
+
 pub fn configured_paths(paths: &ManagedPaths) -> Result<(std::path::PathBuf, std::path::PathBuf, AppSettings), ContactsSettingsError> {
     resolve_configured_paths(read_managed_settings(paths)?, paths)
 }
@@ -232,8 +244,7 @@ pub fn configured_paths(paths: &ManagedPaths) -> Result<(std::path::PathBuf, std
 /// Same result as `configured_paths`, but a stale managed path is rebased in memory only: the
 /// settings file is never rewritten, so read-only operations work on a read-only volume.
 pub fn configured_paths_without_writing(paths: &ManagedPaths) -> Result<(std::path::PathBuf, std::path::PathBuf, AppSettings), ContactsSettingsError> {
-    let stored = read_settings(&paths.settings_file_path)?;
-    resolve_configured_paths(rebase_managed_settings(&stored, paths)?, paths)
+    resolve_configured_paths(read_managed_settings_without_writing(paths)?, paths)
 }
 
 fn resolve_configured_paths(settings: AppSettings, paths: &ManagedPaths) -> Result<(std::path::PathBuf, std::path::PathBuf, AppSettings), ContactsSettingsError> {
@@ -796,6 +807,41 @@ fn file_name(path: &Path) -> Result<String, ContactsSettingsError> {
         })
 }
 
+/// Shared by the tests of every read-only command: settings that a load would rewrite.
+#[cfg(test)]
+pub(crate) mod stale_settings {
+    use std::{fs, time::{Duration, SystemTime}};
+
+    use super::{read_settings, rebase_managed_settings, write_settings};
+    use crate::data_paths::ManagedPaths;
+
+    /// What settings.json looked like before the command under test ran.
+    pub(crate) struct Snapshot {
+        bytes: Vec<u8>,
+        modified: SystemTime,
+    }
+
+    impl Snapshot {
+        pub(crate) fn assert_untouched(&self, paths: &ManagedPaths) {
+            assert!(fs::read(&paths.settings_file_path).unwrap() == self.bytes, "settings.json bytes changed");
+            assert_eq!(fs::metadata(&paths.settings_file_path).unwrap().modified().unwrap(), self.modified, "settings.json was rewritten");
+        }
+    }
+
+    /// Drops the managed-path flags, as a settings file from before they existed has none, so
+    /// loading it has to rewrite it; ages the file so any rewrite changes its modification time.
+    pub(crate) fn make_stale(paths: &ManagedPaths) -> Snapshot {
+        let mut settings = read_settings(&paths.settings_file_path).unwrap();
+        settings.as_object_mut().unwrap().remove("managedPaths");
+        write_settings(&paths.settings_file_path, &settings).unwrap();
+        let aged = SystemTime::now() - Duration::from_secs(3600);
+        fs::File::options().write(true).open(&paths.settings_file_path).unwrap().set_modified(aged).unwrap();
+        let stored = read_settings(&paths.settings_file_path).unwrap();
+        assert_ne!(rebase_managed_settings(&stored, paths).unwrap(), stored, "the fixture must need rebasing");
+        Snapshot { bytes: fs::read(&paths.settings_file_path).unwrap(), modified: fs::metadata(&paths.settings_file_path).unwrap().modified().unwrap() }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -809,8 +855,8 @@ mod tests {
     use crate::data_paths::{managed_paths, resolve_portable_data_root};
 
     use super::{
-        bootstrap, bootstrap_with_contacts_reader, default_settings, editable_settings, read_configured_contacts, read_contacts, read_managed_settings,
-        read_settings, rebase_managed_settings, write_contacts, write_settings,
+        bootstrap, bootstrap_with_contacts_reader, default_settings, editable_settings, read_configured_contacts, read_configured_contacts_without_writing,
+        read_contacts, read_managed_settings, read_managed_settings_without_writing, read_settings, rebase_managed_settings, write_contacts, write_settings,
     };
 
     static TEMPORARY_DIRECTORY_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -1153,6 +1199,31 @@ mod tests {
         assert_eq!(loaded, persisted);
         assert_eq!(persisted["dataFilePath"], paths.contacts_file_path.to_string_lossy().as_ref());
         assert_eq!(persisted["backupDirectoryPath"], paths.backup_directory.to_string_lossy().as_ref());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn reading_without_writing_returns_what_loading_would_persist() {
+        let directory = temporary_directory();
+        let paths = managed_paths(&directory.join("win"));
+        let legacy_root = directory.join("old-usb").join("win");
+        let mut legacy_settings = settings();
+        legacy_settings["dataFilePath"] = Value::String(legacy_root.join("data/contacts.json").to_string_lossy().into_owned());
+        legacy_settings["backupDirectoryPath"] = Value::String(legacy_root.join("backups").to_string_lossy().into_owned());
+        legacy_settings.as_object_mut().unwrap().remove("managedPaths");
+        fs::create_dir_all(&paths.data_directory).unwrap();
+        write_settings(&paths.settings_file_path, &legacy_settings).unwrap();
+        write_contacts(&paths.contacts_file_path, &contacts()).unwrap();
+        let stale = crate::contacts_settings::stale_settings::make_stale(&paths);
+
+        let without_writing = read_managed_settings_without_writing(&paths).unwrap();
+        let contacts_without_writing = read_configured_contacts_without_writing(&paths).unwrap();
+        stale.assert_untouched(&paths);
+
+        assert_eq!(without_writing["dataFilePath"], paths.contacts_file_path.to_string_lossy().as_ref());
+        assert_eq!(contacts_without_writing, read_configured_contacts(&paths).unwrap());
+        assert_eq!(without_writing, read_managed_settings(&paths).unwrap());
+        assert_eq!(without_writing, read_settings(&paths.settings_file_path).unwrap());
         fs::remove_dir_all(directory).unwrap();
     }
 

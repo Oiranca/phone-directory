@@ -91,8 +91,8 @@ fn count_at(value: &Value, field: &str) -> u64 {
 /// Merges without writing. A conflict without a selection takes the default
 /// policy, so the preview is the plan of a confirmation with no selections.
 fn plan_import(paths: &ManagedPaths, parsed: &ParsedRows, selections: &[PolicySelection]) -> Result<ImportPlan, String> {
-    let settings = contacts_settings::read_managed_settings(paths).map_err(|error| error.to_string())?;
-    let current = contacts_settings::read_configured_contacts(paths).map_err(|error| error.to_string())?;
+    let settings = contacts_settings::read_managed_settings_without_writing(paths).map_err(|error| error.to_string())?;
+    let current = contacts_settings::read_configured_contacts_without_writing(paths).map_err(|error| error.to_string())?;
     let stored = current["records"].as_array().map_or(&[][..], Vec::as_slice);
     let conflicts = detect_conflicts(stored, &parsed.records);
     let policies = resolve_policies(&conflicts, selections)?;
@@ -159,7 +159,7 @@ pub fn preview_selected_file(
 /// any earlier pending preview in place.
 pub fn preview_csv_file(paths: &ManagedPaths, pending: &PendingTabularImports, source_path: &Path) -> Result<Value, String> {
     let contents = read_tabular_source(source_path)?;
-    let settings = contacts_settings::read_managed_settings(paths).map_err(|error| error.to_string())?;
+    let settings = contacts_settings::read_managed_settings_without_writing(paths).map_err(|error| error.to_string())?;
     let file_name = source_name(source_path);
     let editor = crate::editor_name(&settings);
     let parsed = if is_spreadsheet(source_path) {
@@ -1305,5 +1305,27 @@ mod tests {
         let stored: Value = serde_json::from_slice(&fs::read(&contacts_path).unwrap()).unwrap();
         assert_eq!(stored["records"].as_array().unwrap().len(), 2);
         assert!(read_settings(&workspace.paths.settings_file_path).unwrap().get("lastImportedAt").is_none());
+    }
+
+    #[test]
+    fn previewing_leaves_stale_settings_untouched() {
+        let workspace = workspace();
+        let source = workspace.source("agenda.csv", &[NEW_ROW]);
+        let before = crate::contacts_settings::stale_settings::make_stale(&workspace.paths);
+
+        workspace.preview(&source).unwrap();
+
+        before.assert_untouched(&workspace.paths);
+    }
+
+    #[test]
+    fn resolving_counts_leaves_stale_settings_untouched() {
+        let workspace = workspace();
+        let (_, preview) = workspace.previewed(&[NEW_ROW]);
+        let before = crate::contacts_settings::stale_settings::make_stale(&workspace.paths);
+
+        workspace.counts(&token(&preview), &json!([])).unwrap();
+
+        before.assert_untouched(&workspace.paths);
     }
 }

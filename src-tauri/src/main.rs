@@ -479,8 +479,11 @@ fn record_summary(record: &serde_json::Value) -> serde_json::Value {
 
 #[tauri::command]
 fn detect_duplicates(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    let paths = current_managed_paths(&app)?;
-    let contacts = contacts_settings::read_configured_contacts(&paths).map_err(|error| error.to_string())?;
+    detect_duplicates_at_paths(&current_managed_paths(&app)?)
+}
+
+fn detect_duplicates_at_paths(paths: &ManagedPaths) -> Result<serde_json::Value, String> {
+    let contacts = contacts_settings::read_configured_contacts_without_writing(paths).map_err(|error| error.to_string())?;
     let records = contacts["records"].as_array().ok_or_else(|| "contacts dataset is invalid".to_owned())?;
     Ok(detect_duplicates_in_records(records))
 }
@@ -883,11 +886,11 @@ fn export_dataset(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, St
 }
 
 fn export_dataset_at_paths(paths: &ManagedPaths, path: &Path) -> Result<serde_json::Value, String> {
-    let mut contacts = contacts_settings::read_configured_contacts(&paths).map_err(|error| error.to_string())?;
+    let mut contacts = contacts_settings::read_configured_contacts_without_writing(&paths).map_err(|error| error.to_string())?;
     redact_export_metadata_paths(&mut contacts);
     let exported_at = contact_timestamp();
     let beepers = read_beepers_for_export(&paths)?;
-    let (contacts_path, backup_path, _) = contacts_settings::configured_paths(&paths).map_err(|error| error.to_string())?;
+    let (contacts_path, backup_path, _) = contacts_settings::configured_paths_without_writing(&paths).map_err(|error| error.to_string())?;
     let target = export_target(&paths, &contacts_path, &backup_path, &path)?;
     let output = serde_json::to_vec_pretty(&serde_json::json!({ "format": "hospiagenda-data", "version": "1.0.0", "exportedAt": exported_at, "contacts": contacts, "beepers": beepers }))
         .map_err(|error| error.to_string())?;
@@ -1886,5 +1889,30 @@ mod tests {
 
         fs::remove_dir_all(paths.app_data_root).unwrap();
         fs::remove_dir_all(external).unwrap();
+    }
+
+    #[test]
+    fn exporting_leaves_stale_settings_untouched() {
+        let paths = initialized_paths();
+        let external = std::env::temp_dir().join(format!("hospiagenda-export-{}", SEQUENCE.fetch_add(1, Ordering::Relaxed)));
+        fs::create_dir_all(&external).unwrap();
+        let before = crate::contacts_settings::stale_settings::make_stale(&paths);
+
+        super::export_dataset_at_paths(&paths, &external.join("export.json")).unwrap();
+
+        before.assert_untouched(&paths);
+        fs::remove_dir_all(paths.app_data_root).unwrap();
+        fs::remove_dir_all(external).unwrap();
+    }
+
+    #[test]
+    fn detecting_duplicates_leaves_stale_settings_untouched() {
+        let paths = initialized_paths();
+        let before = crate::contacts_settings::stale_settings::make_stale(&paths);
+
+        super::detect_duplicates_at_paths(&paths).unwrap();
+
+        before.assert_untouched(&paths);
+        fs::remove_dir_all(paths.app_data_root).unwrap();
     }
 }

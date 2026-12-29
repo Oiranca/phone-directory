@@ -318,7 +318,7 @@ pub(crate) fn new_token() -> String {
 }
 
 fn preview_value(parsed: &ParsedJson, token: &str, file_name: &str, paths: &ManagedPaths) -> Value {
-    let current_contacts = contacts_settings::read_configured_contacts(paths).ok().map(|contacts| count_of(&contacts, "records"));
+    let current_contacts = contacts_settings::read_configured_contacts_without_writing(paths).ok().map(|contacts| count_of(&contacts, "records"));
     let current_beepers = beepers::read_dataset(paths).ok().map(|dataset| imported_beeper_total(&dataset));
     let base = |detected: &str| json!({ "importToken": token, "fileName": file_name, "detectedType": detected });
     let mut preview = match parsed.kind {
@@ -1138,5 +1138,16 @@ mod tests {
         ] {
             assert!(message.chars().next().is_some_and(char::is_uppercase), "{message}");
         }
+    }
+
+    #[test]
+    fn previewing_leaves_stale_settings_untouched() {
+        let workspace = workspace();
+        let source = workspace.source("agenda.json", &contacts_with_one_record());
+        let before = crate::contacts_settings::stale_settings::make_stale(&workspace.paths);
+
+        workspace.preview(&source).unwrap();
+
+        before.assert_untouched(&workspace.paths);
     }
 }

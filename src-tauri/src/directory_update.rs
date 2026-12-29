@@ -115,7 +115,7 @@ enum Source {
 
 fn read_source(paths: &ManagedPaths, now_ms: u64) -> Result<Source, String> {
     let (_, backup_directory, settings) =
-        contacts_settings::configured_paths(paths).map_err(|error| error.to_string())?;
+        contacts_settings::configured_paths_without_writing(paths).map_err(|error| error.to_string())?;
     let Some(source) = settings.get("updateSourcePath").and_then(Value::as_str) else {
         return Ok(Source::NotConfigured);
     };
@@ -890,5 +890,16 @@ mod tests {
         for message in [NOT_A_DIRECTORY, CHANGED_WHILE_PREVIEWING, NO_RELEASE, UNREADABLE] {
             assert!(message.chars().next().is_some_and(char::is_uppercase), "{message}");
         }
+    }
+
+    #[test]
+    fn checking_for_a_release_leaves_stale_settings_untouched() {
+        let fixture = fixture(json!({}));
+        fixture.point_at(&fixture.publish("{\"a\":1}"));
+        let before = crate::contacts_settings::stale_settings::make_stale(&fixture.paths);
+
+        assert_eq!(fixture.status(), "available");
+
+        before.assert_untouched(&fixture.paths);
     }
 }
