@@ -4,24 +4,14 @@ import { useToast } from "../feedback/ToastRegion";
 import { ConfirmDialog } from "../feedback/ConfirmDialog";
 import { useAppStore } from "../../store/useAppStore";
 import { DIFFERING_FIELD_LABELS } from "../../utils/differingFieldLabels";
+import { isKnownBackendReason } from "../../utils/backendReasons";
 import { rejectionText } from "../../utils/toastMessage";
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-/** What the backend says in Spanish about a failed merge; any other rejection gets the fallback. */
-const KNOWN_REASONS = [
-  "Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.",
-  "Los contactos guardados no tienen un formato válido.",
-  "No se pudieron leer los contactos guardados. No se ha cambiado nada.",
-  "No se pudo crear la copia de seguridad. No se ha cambiado nada.",
-  "No se pudieron guardar los contactos. La copia de seguridad se hizo justo antes.",
-  "No se pudo acceder a los datos de la aplicación. No se ha cambiado nada.",
-  "Otra operación está guardando contactos. Inténtalo de nuevo."
-];
-
 const reasonOf = (error: unknown, fallback: string) => {
   const reason = rejectionText(error).trim();
-  return KNOWN_REASONS.includes(reason) ? reason : fallback;
+  return isKnownBackendReason(reason) ? reason : fallback;
 };
 
 const previewMessage = (preview: NameMergePreview) => {

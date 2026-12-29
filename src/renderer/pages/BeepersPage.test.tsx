@@ -492,6 +492,27 @@ describe("BeepersPage", () => {
     });
   });
 
+  it.each([
+    ["El titular del busca es obligatorio.", "El titular del busca es obligatorio."],
+    ["beepers JSON is too large", "Error al crear el busca."]
+  ])("shows the reason of a string rejection from addBeeper only when it is a known Spanish one: %s", async (rejection, shown) => {
+    setupWindowApi({ addBeeper: vi.fn().mockRejectedValue(rejection) });
+    renderPage("/beeper/new");
+    await openBuscaForm();
+
+    const form = screen.getByRole("form", { name: /Nuevo busca/i });
+    fireEvent.change(screen.getByLabelText(/número de busca/i), { target: { value: "B-003" } });
+    fireEvent.change(screen.getByLabelText(/asignado a/i), { target: { value: "Marta Ruiz" } });
+    fireEvent.change(form.querySelector("#form-department")!, { target: { value: "Planta 2" } });
+    fireEvent.change(screen.getByLabelText(/turno/i), { target: { value: "noche" } });
+    fireEvent.submit(form);
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(shown);
+    });
+    expect(screen.queryByText("beepers JSON is too large")).not.toBeInTheDocument();
+  });
+
   it("opens edit form pre-populated with record data", async () => {
     renderPage();
     await waitFor(() => screen.getByText("B-001"));

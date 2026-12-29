@@ -694,6 +694,23 @@ describe("SettingsPage", () => {
     });
   });
 
+  it.each([
+    ["El archivo no es un JSON válido.", "El archivo no es un JSON válido."],
+    ["invalid data in settings.json: file is too large", "No se pudo guardar la configuración."]
+  ])("shows the reason of a string rejection from saveSettings only when it is a known Spanish one: %s", async (rejection, shown) => {
+    window.hospitalDirectory.saveSettings = vi.fn().mockRejectedValueOnce(rejection);
+
+    renderPage();
+    expect(await screen.findByText("Configuración básica")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Ruta del archivo de datos"), {
+      target: { value: "/tmp/data/existente.json" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar configuración" }));
+
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    expect(screen.queryByText("invalid data in settings.json: file is too large")).not.toBeInTheDocument();
+  });
+
   it("Browse buttons are re-enabled after path reset returns", async () => {
     // Produce a path-related save error so "Cargar rutas gestionadas" becomes available.
     window.hospitalDirectory.saveSettings = vi.fn().mockRejectedValueOnce(

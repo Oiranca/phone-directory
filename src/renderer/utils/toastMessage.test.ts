@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { KNOWN_BACKEND_REASONS } from "./backendReasons";
 import { toCompactToastMessage } from "./toastMessage";
 
 describe("toCompactToastMessage", () => {
-  it("returns the fallback when the input is not an Error instance", () => {
-    expect(toCompactToastMessage("plain string", "fallback message")).toBe("fallback message");
+  it("returns the fallback when the input is neither an Error nor a string", () => {
     expect(toCompactToastMessage(undefined, "fallback message")).toBe("fallback message");
     expect(toCompactToastMessage(null, "fallback message")).toBe("fallback message");
     expect(toCompactToastMessage({ message: "not an Error" }, "fallback message")).toBe(
@@ -57,5 +57,40 @@ describe("toCompactToastMessage", () => {
     const error = new Error("No se pudo guardar la configuración.");
 
     expect(toCompactToastMessage(error, "fallback")).toBe("No se pudo guardar la configuración.");
+  });
+
+  describe("when the backend rejects with a plain string", () => {
+    it("shows a known Spanish backend reason instead of the fallback", () => {
+      expect(toCompactToastMessage("El titular del busca es obligatorio.", "fallback")).toBe(
+        "El titular del busca es obligatorio."
+      );
+    });
+
+    it("ignores surrounding whitespace when matching a known reason", () => {
+      expect(toCompactToastMessage("  El titular del busca es obligatorio.\n", "fallback")).toBe(
+        "El titular del busca es obligatorio."
+      );
+    });
+
+    it.each([
+      "invalid data in contacts.json: file is too large",
+      "beepers JSON is too large",
+      "verify path failed for contacts.json",
+      "operación: leer archivo; tipo de error: NotFound; código del sistema: 2",
+      "plain string",
+      ""
+    ])("falls back for an unknown or English reason: %j", (reason) => {
+      expect(toCompactToastMessage(reason, "fallback")).toBe("fallback");
+    });
+
+    it("does not show a known reason with extra text around it", () => {
+      expect(toCompactToastMessage("El titular del busca es obligatorio. Ruta afectada: /Users/foo/data", "fallback")).toBe(
+        "fallback"
+      );
+    });
+
+    it.each(KNOWN_BACKEND_REASONS)("shows the known reason as it is: %s", (reason) => {
+      expect(toCompactToastMessage(reason, "fallback")).toBe(reason);
+    });
   });
 });

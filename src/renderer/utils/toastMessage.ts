@@ -1,3 +1,5 @@
+import { isKnownBackendReason } from "./backendReasons";
+
 const DIAGNOSTIC_SUFFIX_PATTERNS = [
   /\s+Ruta afectada:.*$/u,
   /\s+Ruta de origen:.*$/u,
@@ -5,7 +7,14 @@ const DIAGNOSTIC_SUFFIX_PATTERNS = [
   /\s+Archivo afectado:.*$/u
 ];
 
+// Tauri rejects invoke() with a plain string. Only a known Spanish backend reason is shown:
+// any other string can be English or technical.
 export const toCompactToastMessage = (error: unknown, fallback: string) => {
+  if (typeof error === "string") {
+    const reason = error.trim();
+    return isKnownBackendReason(reason) ? reason : fallback;
+  }
+
   if (!(error instanceof Error)) {
     return fallback;
   }
