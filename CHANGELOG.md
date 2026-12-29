@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.20.1] - 2026-12-29
+
+### Fixed
+
+- Rows of one file that join by phone, email or external id now report the fields the later row loses, and a repeated external id shows the conflict reason "Repetido en el archivo (mismo código)".
+- The import preview and the merge use the same keys when a department is unified.
+- The source of a card merged in bulk no longer mixes a sheet with the row of another sheet.
+- Departments are written in canonical title case: shouted text is rewritten, while acronyms, roman numerals, connectors and block letters are kept. Accents are never added or removed. Stored cards are unified without a migration of existing data.
+- Read-only commands (previews, the duplicate scan, export, the update check) no longer rewrite settings.json.
+- Error toasts show the Spanish reason from the backend, composed with the failure sentence. Retry is offered only when it can succeed.
+- User-facing messages from the Rust side were reworded: each gives its cause and one next step, without technical jargon or raw error kinds.
+
 ## [0.20.0] - 2026-12-24
 
 ### Added
