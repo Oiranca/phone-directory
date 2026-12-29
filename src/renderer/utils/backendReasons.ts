@@ -39,7 +39,7 @@ export const BACKEND_REASONS: readonly BackendReason[] = [
     field: "teamDisplayId"
   },
   // Merging contacts with the same name
-  { template: "Los contactos han cambiado desde la vista previa. Vuelve a preparar la fusión.", selfContained: true },
+  { template: "Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.", selfContained: true },
   {
     template: "Los contactos guardados no tienen un formato válido. No se ha cambiado nada. Avisa a informática.",
     selfContained: true

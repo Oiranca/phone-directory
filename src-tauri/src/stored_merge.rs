@@ -20,7 +20,7 @@ use crate::{
     json_import::sha256_hex,
 };
 
-const STALE_CONTACTS: &str = "Los contactos han cambiado desde la vista previa. Vuelve a preparar la fusión.";
+const STALE_CONTACTS: &str = "Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.";
 const READ_FAILED: &str = "No se pudieron leer los contactos guardados. No se ha cambiado nada. Inténtalo de nuevo.";
 const BACKUP_FAILED: &str = "No se pudo crear la copia de seguridad. No se ha cambiado nada. Inténtalo de nuevo.";
 const WRITE_FAILED: &str = "No se pudieron guardar los contactos. Antes se hizo una copia de seguridad. Inténtalo de nuevo.";
@@ -787,7 +787,7 @@ mod tests {
         assert_eq!(
             [STALE_CONTACTS, INVALID_DATASET, READ_FAILED, BACKUP_FAILED, WRITE_FAILED],
             [
-                "Los contactos han cambiado desde la vista previa. Vuelve a preparar la fusión.",
+                "Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.",
                 "Los contactos guardados no tienen un formato válido. No se ha cambiado nada. Avisa a informática.",
                 "No se pudieron leer los contactos guardados. No se ha cambiado nada. Inténtalo de nuevo.",
                 "No se pudo crear la copia de seguridad. No se ha cambiado nada. Inténtalo de nuevo.",

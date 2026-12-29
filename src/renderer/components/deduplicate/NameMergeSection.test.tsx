@@ -133,13 +133,13 @@ describe("NameMergeSection", () => {
   });
 
   it("shows the reason of a stale preview, closes the dialog and refreshes nothing", async () => {
-    confirmNameMerge.mockRejectedValue("Los contactos han cambiado desde la vista previa. Vuelve a preparar la fusión.");
+    confirmNameMerge.mockRejectedValue("Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.");
     renderSection();
 
     const dialog = await openDialog();
     fireEvent.click(within(dialog).getByRole("button", { name: "Unir" }));
 
-    expect(await screen.findByText("Los contactos han cambiado desde la vista previa. Vuelve a preparar la fusión.")).toBeInTheDocument();
+    expect(await screen.findByText("Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.")).toBeInTheDocument();
     expect(onMerged).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
@@ -150,7 +150,7 @@ describe("NameMergeSection", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Unir por nombre, servicio y departamento" }));
 
-    expect(await screen.findByText("No se pudo preparar la fusión. Inténtalo de nuevo.")).toBeInTheDocument();
+    expect(await screen.findByText("No se pudo preparar la unión. Inténtalo de nuevo.")).toBeInTheDocument();
   });
 
   it("mentions the pairs marked as different only when there are some", async () => {
@@ -183,7 +183,7 @@ describe("NameMergeSection", () => {
   });
 
   it.each([
-    "Los contactos han cambiado desde la vista previa. Vuelve a preparar la fusión.",
+    "Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.",
     "Los contactos guardados no tienen un formato válido. No se ha cambiado nada. Avisa a informática.",
     "No se pudieron leer los contactos guardados. No se ha cambiado nada. Inténtalo de nuevo.",
     "No se pudo crear la copia de seguridad. No se ha cambiado nada. Inténtalo de nuevo.",
