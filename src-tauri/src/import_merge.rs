@@ -440,6 +440,10 @@ struct StoredMatch {
     conflict_type: ConflictType,
 }
 
+/// The reason of a row that shares an external id with an earlier row of the same file: the
+/// renderer cannot say the contact already exists in the agenda for it.
+const IN_FILE_EXTERNAL_ID_REASON: &str = "conflict_reason.external_id_in_file";
+
 /// What an imported row collided with, for the conflict entry.
 struct ConflictOrigin {
     /// The matching record's index among the stored records, or the index of
@@ -459,20 +463,20 @@ fn conflict_entry(import_index: usize, imported: &Value, existing: &Value, origi
         "matchingRecordIndex": origin.index,
         "matchingRecordSource": origin.source,
         "conflictType": origin.conflict_type.as_str(),
-        "conflictReasonKey": origin.matched_by.reason_key(),
+        "conflictReasonKey": if origin.source == "import" && origin.matched_by == ConflictType::ExternalId { IN_FILE_EXTERNAL_ID_REASON } else { origin.matched_by.reason_key() },
         "selectedPolicy": DEFAULT_POLICY.as_str(),
         "differingFields": kept,
         "customFieldsOnlyDiff": differs_only_in_custom_fields(existing, imported),
     })
 }
 
-/// How a row joined the card of the file at `slot`: by name and service when that key
-/// reaches it, otherwise by the first phone or email key that does. `None` when the row
-/// joined by external id, which `MatchIndexes::find` decides before any key.
+/// How a row joined the card of the file at `slot`: by external id when it is known,
+/// as `MatchIndexes::find` decides before any key, then by name and service when that
+/// key reaches the card, otherwise by the first phone or email key that does.
 fn in_file_join_type(file_cards: &MatchIndexes, stable_keys: &[String], record: &Value, slot: usize) -> Option<ConflictType> {
     let by_id = external_id(record).is_some_and(|id| file_cards.by_external_id.contains_key(id) || file_cards.by_merged_source_id.contains_key(id));
     if by_id {
-        return None;
+        return Some(ConflictType::ExternalId);
     }
     let reaches = |key: &&String| file_cards.by_stable_key.get(*key) == Some(&slot);
     let by_name_and_service = stable_keys.last().filter(|key| key.starts_with(NAME_SERVICE_KEY_PREFIX)).filter(reaches).is_some();
@@ -484,10 +488,10 @@ fn in_file_join_type(file_cards: &MatchIndexes, stable_keys: &[String], record: 
 
 /// Lists the imported records that match a stored record and differ from it.
 ///
-/// A row that only matches an earlier row of the same file by phone or email
-/// is not a conflict: nothing it collides with exists yet. One that joins an
-/// earlier row by name, service and department is, when it gives a differing
-/// value the joined card keeps. The rows that match no stored record are
+/// A row that joins an earlier row of the same file (by external id, phone,
+/// email, or name, service and department) is a conflict only when it gives a
+/// differing value the joined card keeps; a join with nothing to lose is not.
+/// The rows that match no stored record are
 /// indexed as the merge indexes the cards it creates (a joined row adds the
 /// keys of the merged card, not its own), so a later row reaches the same
 /// card here as in the merge. What every row indexes is the card it reached or
@@ -554,8 +558,7 @@ fn detect_conflicts_reaching(stored: &[Value], imported: &[Value]) -> (Vec<Value
                     // A row that joins an earlier row of the file by name and
                     // service, phones or emails loses the fields that differ from
                     // it, so they are named here and the second import, which
-                    // meets the stored card, says the same. A join by external id
-                    // is not reported.
+                    // meets the stored card, says the same.
                     if let Some(joined_by) = in_file_join_type(&file_cards, &stable_keys, record, slot) {
                         let kept = kept_differences(joined, record);
                         if !kept.is_empty() {
@@ -1315,6 +1318,59 @@ mod tests {
 
         assert_eq!(conflicts.len(), 1);
         assert_eq!((conflicts[0]["conflictType"].clone(), conflicts[0]["differingFields"].clone()), (json!("email-match"), json!(["notes"])));
+    }
+
+    fn row_with_id(id: &str, name: &str, phone: &str, external_id: &str, notes: Option<&str>) -> Value {
+        let row = with(record(id, name, phone), "/externalId", json!(external_id));
+        notes.map_or(row.clone(), |notes| with(row, "/notes", json!(notes)))
+    }
+
+    #[test]
+    fn rows_of_one_file_joined_by_external_id_name_the_fields_the_later_row_loses() {
+        let rows = [row_with_id("cnt_csv_0001", "Ana", "111", "e1", Some("Primera")), row_with_id("cnt_csv_0002", "Ana", "222", "e1", Some("Segunda"))];
+
+        let conflicts = detect_conflicts(&[], &rows);
+
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!((conflicts[0]["recordIndex"].clone(), conflicts[0]["matchingRecordSource"].clone()), (json!(1), json!("import")));
+        assert_eq!((conflicts[0]["conflictType"].clone(), conflicts[0]["differingFields"].clone()), (json!("external-id-match"), json!(["notes"])));
+        assert_eq!(conflicts[0]["conflictReasonKey"], "conflict_reason.external_id_in_file");
+    }
+
+    #[test]
+    fn rows_of_one_file_joined_by_external_id_that_lose_nothing_are_no_conflict() {
+        let identical = [row_with_id("cnt_csv_0001", "Ana", "111", "e1", Some("Nota")), row_with_id("cnt_csv_0002", "Ana", "111", "e1", Some("Nota"))];
+        let gap_only = [row_with_id("cnt_csv_0001", "Ana", "111", "e1", None), row_with_id("cnt_csv_0002", "Ana", "222", "e1", Some("Nota"))];
+
+        assert!(detect_conflicts(&[], &identical).is_empty());
+        assert!(detect_conflicts(&[], &gap_only).is_empty());
+    }
+
+    fn phone_join_rows() -> Vec<Value> {
+        vec![with(record("cnt_csv_0001", "Ana", "111"), "/notes", json!("Primera")), with(record("cnt_csv_0002", "Ana", "111"), "/notes", json!("Segunda"))]
+    }
+
+    #[test]
+    fn skipping_an_in_file_conflict_drops_the_later_row_and_changes_nothing_else() {
+        let rows = phone_join_rows();
+        assert_eq!(detect_conflicts(&[], &rows)[0]["recordIndex"], 1);
+
+        let outcome = merge(vec![], &rows, &[(1, MergePolicy::Skip)]);
+
+        assert_eq!(record_count(&outcome), 1);
+        assert_eq!(outcome.contacts["records"][0]["notes"], "Primera");
+        assert_eq!(Value::Object(outcome.policy_counts), json!({ "skip": 1 }));
+    }
+
+    #[test]
+    fn overwriting_an_in_file_conflict_keeps_one_card_with_the_later_row() {
+        let rows = phone_join_rows();
+
+        let outcome = merge(vec![], &rows, &[(1, MergePolicy::Overwrite)]);
+
+        assert_eq!(record_count(&outcome), 1);
+        assert_eq!(outcome.contacts["records"][0]["notes"], "Segunda");
+        assert_eq!(Value::Object(outcome.policy_counts), json!({ "overwrite": 1 }));
     }
 
     #[test]
