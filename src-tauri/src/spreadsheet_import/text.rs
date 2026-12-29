@@ -121,6 +121,10 @@ const DEPARTMENT_CONNECTORS: [&str; 14] = ["de", "del", "la", "las", "el", "los"
 /// The connectors of one letter. None ends a department, and `A` and `E` are
 /// also block letters (`Planta A`), so they are told apart by their position and case.
 const SINGLE_LETTER_CONNECTORS: [&str; 3] = ["a", "e", "y"];
+/// The nouns of a place a block letter follows (`Planta A`, `Torre B`).
+const DEPARTMENT_PLACE_NOUNS: [&str; 14] = ["planta", "bloque", "edificio", "torre", "ala", "módulo", "modulo", "sala", "escalera", "zona", "fase", "pabellón", "pabellon", "sector"];
+/// The articles that follow a preposition `a`.
+const DEPARTMENT_ARTICLES: [&str; 4] = ["la", "las", "el", "los"];
 /// A short all-capitals token is an acronym, not a shouted word.
 const MAX_ACRONYM_LETTERS: usize = 4;
 
@@ -130,7 +134,8 @@ const MAX_ACRONYM_LETTERS: usize = 4;
 /// own canonical form. A one-letter conjunction ends nothing: last, it is a block
 /// letter (`Planta A`). In the middle of a mixed-case name an uppercase `A` or `E`
 /// is a block letter too (`Planta A Norte`); `Y` always joins. In a shouted name `E`
-/// joins and `A` joins only before another connector (`A la Espera`). A word of only
+/// joins and `A` joins only before another connector (`A la Espera`), except after the
+/// noun of a place (`Bloque E Sur`), where a letter stays a letter. A word of only
 /// I, V and X is a roman numeral and stays in capitals.
 ///
 /// A department with no lowercase letter is shouted: only the acronyms keep
@@ -138,7 +143,8 @@ const MAX_ACRONYM_LETTERS: usize = 4;
 /// deliberate acronym and is kept.
 pub fn canonical_department(value: &str) -> String {
     let collapsed = collapse_js_whitespace(js_trim(value), " ");
-    let is_shouted = !collapsed.chars().any(char::is_lowercase);
+    // The ordinal marks (5ª, 2º) are lowercase letters that say nothing about the case of the words.
+    let is_shouted = !collapsed.chars().any(|c| c.is_lowercase() && !matches!(c, 'ª' | 'º'));
     // The text as words and the separators between them, so a word knows whether it is the first or the last.
     let mut pieces: Vec<(bool, String)> = Vec::new();
     for c in collapsed.chars() {
@@ -149,7 +155,7 @@ pub fn canonical_department(value: &str) -> String {
         }
     }
     let word_count = pieces.iter().filter(|(is_word, _)| *is_word).count();
-    let mut word_index = 0;
+    let mut word_index: usize = 0;
     pieces
         .iter()
         .map(|(is_word, text)| {
@@ -157,8 +163,10 @@ pub fn canonical_department(value: &str) -> String {
                 return text.clone();
             }
             word_index += 1;
-            let next_word = pieces.iter().filter(|(is_word, _)| *is_word).nth(word_index).map(|(_, next)| next.as_str());
-            canonical_department_word(text, WordPosition { is_first: word_index == 1, is_last: word_index == word_count, next_word }, is_shouted)
+            let mut words = pieces.iter().filter(|(is_word, _)| *is_word).map(|(_, word)| word.as_str());
+            let previous_word = word_index.checked_sub(2).and_then(|index| words.clone().nth(index));
+            let next_word = words.nth(word_index);
+            canonical_department_word(text, WordPosition { is_first: word_index == 1, is_last: word_index == word_count, previous_word, next_word }, is_shouted)
         })
         .collect()
 }
@@ -167,6 +175,7 @@ pub fn canonical_department(value: &str) -> String {
 struct WordPosition<'a> {
     is_first: bool,
     is_last: bool,
+    previous_word: Option<&'a str>,
     next_word: Option<&'a str>,
 }
 
@@ -182,6 +191,9 @@ fn is_department_connector(word: &str, lowered: &str, position: WordPosition, is
     match lowered {
         _ if position.is_last => false,
         "y" => true,
+        "a" | "e" if is_shouted && position.previous_word.is_some_and(|previous| DEPARTMENT_PLACE_NOUNS.contains(&previous.to_lowercase().as_str())) => {
+            lowered == "a" && position.next_word.is_some_and(|next| DEPARTMENT_ARTICLES.contains(&next.to_lowercase().as_str()))
+        }
         "a" if is_shouted => position.next_word.is_some_and(|next| DEPARTMENT_CONNECTORS.contains(&next.to_lowercase().as_str())),
         _ => is_shouted || word == lowered,
     }
@@ -644,6 +656,16 @@ mod tests {
             ("Anestesia y Reanimación", "Anestesia y Reanimación"),
             // In a shouted name Y and E join two words, and A does when a connector follows it.
             ("PLANTA A NORTE", "Planta A Norte"),
+            ("SALA 5ª", "Sala 5ª"),
+            ("ÁREA 2º", "Área 2º"),
+            ("AREA 2º", "Area 2º"),
+            ("HAB 5º", "Hab 5º"),
+            ("PLANTA 5ª", "Planta 5ª"),
+            // After a place noun a shouted A or E is a letter of the place, not a conjunction.
+            ("BLOQUE E SUR", "Bloque E Sur"),
+            ("BLOQUE A Y B", "Bloque A y B"),
+            ("TORRE A Y TORRE B", "Torre A y Torre B"),
+            ("PLANTA A DE HOSPITALIZACIÓN", "Planta A de Hospitalización"),
             ("ANESTESIA Y REANIMACIÓN", "Anestesia y Reanimación"),
             ("CIRUGÍA E INVESTIGACIÓN", "Cirugía e Investigación"),
             ("PLANTA A LA ESPERA", "Planta a la Espera"),
@@ -679,7 +701,7 @@ mod tests {
 
     #[test]
     fn canonical_department_is_idempotent_and_leaves_a_canonical_writing_byte_identical() {
-        for input in ["QUIROFANOS", "HOSPITALES DE DÍA", "DE LA PLANTA", "UCI NEONATAL", "SALA", "A LA ESPERA", "Sala ABC", "Planta A", "PLANTA A", "Bloque E", "S.A.", "UNIDAD II", "PLANTA IV", "Planta a", "Planta A Norte", "PLANTA A NORTE", "Edificio E Sur", "Bloque A y B", "ANESTESIA Y REANIMACIÓN", "CIRUGÍA E INVESTIGACIÓN", "PLANTA A LA ESPERA", "USM CANALEJAS", "Hospitales de Día", "De la Planta", "uci pediátrica", "CCEE 5ª", "Adm Citas CCEE Mañana", "Supervisores-as", "Ñandú ÁBC"] {
+        for input in ["QUIROFANOS", "HOSPITALES DE DÍA", "DE LA PLANTA", "UCI NEONATAL", "SALA", "A LA ESPERA", "Sala ABC", "Planta A", "PLANTA A", "Bloque E", "S.A.", "UNIDAD II", "PLANTA IV", "Planta a", "Planta A Norte", "PLANTA A NORTE", "SALA 5ª", "ÁREA 2º", "BLOQUE E SUR", "BLOQUE A Y B", "TORRE A Y TORRE B", "PLANTA A DE HOSPITALIZACIÓN", "Edificio E Sur", "Bloque A y B", "ANESTESIA Y REANIMACIÓN", "CIRUGÍA E INVESTIGACIÓN", "PLANTA A LA ESPERA", "USM CANALEJAS", "Hospitales de Día", "De la Planta", "uci pediátrica", "CCEE 5ª", "Adm Citas CCEE Mañana", "Supervisores-as", "Ñandú ÁBC"] {
             let once = canonical_department(input);
             assert_eq!(canonical_department(&once), once, "{input}");
         }
