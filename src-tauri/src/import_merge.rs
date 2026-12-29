@@ -778,11 +778,7 @@ pub(crate) fn merge_record_fields_labelling(current: &Value, imported: &Value, t
 
     let mut merged = current.clone();
     fill_missing(&mut merged, imported, &["externalId", "notes"]);
-    let had_department = department_text(&merged).is_some();
     fill_missing(&mut merged["organization"], &imported["organization"], &ORGANIZATION_FIELDS);
-    if !had_department {
-        canonicalise_department(&mut merged);
-    }
     if present(imported.get("location")).is_some() {
         if present(merged.get("location")).is_none() {
             merged["location"] = json!({});
