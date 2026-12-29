@@ -1,5 +1,5 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from "react";
-import type { BackupListItem, CsvImportCounts, CsvImportPolicySelection, CsvImportPreviewWithConflicts, JsonImportPreview, MergePolicy } from "../../../shared/types/contact";
+import { isRecoveryBootstrap, type BackupListItem, type CsvImportCounts, type CsvImportPolicySelection, type CsvImportPreviewWithConflicts, type JsonImportPreview, type MergePolicy } from "../../../shared/types/contact";
 import { ConfirmDialog } from "../feedback/ConfirmDialog";
 import { CsvImportPreviewPanel, type CountsError } from "../feedback/CsvImportPreviewPanel";
 import { ImportSteps, type ImportStep } from "../feedback/ImportSteps";
@@ -7,7 +7,8 @@ import { ImportBackupNotice } from "./ImportBackupNotice";
 import { LoadingStatus } from "../feedback/LoadingStatus";
 import { useToast } from "../feedback/ToastRegion";
 import { useAppStore } from "../../store/useAppStore";
-import { rejectionText, toCompactToastMessage } from "../../utils/toastMessage";
+import { findBackendReason, findTechnicalDetail } from "../../utils/backendReasons";
+import { toCompactToastMessage, toFailureToast } from "../../utils/toastMessage";
 import { describeBeeperImport } from "../../utils/beeperImportSummary";
 import { useFocusOnMount } from "../../hooks/useFocusOnMount";
 
@@ -25,9 +26,10 @@ const formatTimestamp = (value: string) => {
 };
 
 // The backend rejects with a Spanish string naming the failing operation, I/O kind and OS code,
-// so a screenshot can diagnose the failure. An Error (English JS text) is never shown.
+// so a screenshot can diagnose the failure. Only that sanitised shape is shown: any other string
+// can be English or carry a file name, and an Error is never shown.
 const withTechnicalDetail = (message: string, error: unknown) => {
-  const detail = typeof error === "string" ? rejectionText(error).trim() : "";
+  const detail = findTechnicalDetail(error);
   return detail ? `${message} Detalle técnico: ${detail}` : message;
 };
 
@@ -190,6 +192,17 @@ export const DataManagementSection = () => {
     }
   };
 
+  // An import that rejected after it was applied leaves the stored contacts newer than the screen.
+  const reloadAppliedData = async () => {
+    try {
+      const payload = await window.hospitalDirectory.getBootstrapData();
+      if (!isRecoveryBootstrap(payload)) initialize(payload);
+      await refreshBackups();
+    } catch {
+      // The toast already says what happened; the next load shows the data.
+    }
+  };
+
   const handleCreateBackup = async () => {
     try {
       setIsCreatingBackup(true);
@@ -300,10 +313,7 @@ export const DataManagementSection = () => {
 
     } catch (error) {
       setCsvPreview(null);
-      pushToast({
-        type: "error",
-        message: toCompactToastMessage(error, "No se pudo completar la importación del archivo seleccionado.")
-      });
+      pushToast(toFailureToast(error, "No se pudo completar la importación del archivo seleccionado."));
     } finally {
       setIsImporting(false);
     }
@@ -324,7 +334,7 @@ export const DataManagementSection = () => {
       if (response.kind === "contacts-import" || response.kind === "combined-import") setShowImportBackupNotice(true);
       pushToast({ type: "success", message: "Importación completada." });
     } catch (error) {
-      pushToast({ type: "error", message: toCompactToastMessage(error, "No se pudo importar el archivo seleccionado.") });
+      pushToast(toFailureToast(error, "No se pudo importar el archivo seleccionado."));
     } finally {
       if (jsonPreviewRef.current?.importToken === preview.importToken) jsonPreviewRef.current = null;
       setIsImporting(false);
@@ -393,10 +403,8 @@ export const DataManagementSection = () => {
         }`
       });
     } catch (error) {
-      pushToast({
-        type: "error",
-        message: toCompactToastMessage(error, "No se pudo importar el archivo seleccionado.")
-      });
+      pushToast(toFailureToast(error, "No se pudo importar el archivo seleccionado."));
+      if (findBackendReason(error)?.reason.applied) await reloadAppliedData();
     } finally {
       if (csvPreviewRef.current?.importToken === preview.importToken) csvPreviewRef.current = null;
       setIsImportingCsv(false);
@@ -491,8 +499,8 @@ export const DataManagementSection = () => {
 
     setIsRecomputingCounts(false);
     if (failed) {
-      const message = toCompactToastMessage(failure, "Inténtalo de nuevo.");
-      setCountsError({ message, retryable: !/ya no es válida/i.test(message) });
+      const known = findBackendReason(failure);
+      setCountsError({ message: known?.text ?? "Inténtalo de nuevo.", retryable: known?.reason.retryable !== false });
       return;
     }
     if (counts) {

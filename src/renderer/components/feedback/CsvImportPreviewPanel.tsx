@@ -623,7 +623,7 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
         <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-red-800">
           <span>No se pudieron recalcular los recuentos.</span>
           <span>{countsError.message}</span>
-          {countsError.retryable ? (
+          {countsError.retryable && (
             <button
               type="button"
               onClick={() => {
@@ -635,8 +635,6 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
             >
               Reintentar
             </button>
-          ) : (
-            <span>Cierra la vista previa y elige el archivo de nuevo.</span>
           )}
         </div>
       )}
@@ -1112,7 +1110,7 @@ export const CsvImportPreviewPanel = ({ preview, isImporting, isMutating, onConf
               <p id="csv-confirm-counts-error-hint" className="text-xs text-red-800">
                 {countsError?.retryable
                   ? "No se pudieron recalcular los recuentos. Pulsa «Reintentar» junto a los recuentos."
-                  : "No se pudieron recalcular los recuentos. Cierra la vista previa y elige el archivo de nuevo."}
+                  : "No se pudieron recalcular los recuentos. Vuelve a seleccionar el archivo."}
               </p>
             )}
             <button

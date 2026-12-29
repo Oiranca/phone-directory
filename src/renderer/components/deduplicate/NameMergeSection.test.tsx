@@ -133,13 +133,13 @@ describe("NameMergeSection", () => {
   });
 
   it("shows the reason of a stale preview, closes the dialog and refreshes nothing", async () => {
-    confirmNameMerge.mockRejectedValue("Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.");
+    confirmNameMerge.mockRejectedValue("Los contactos han cambiado desde la vista previa. Vuelve a preparar la fusión.");
     renderSection();
 
     const dialog = await openDialog();
     fireEvent.click(within(dialog).getByRole("button", { name: "Unir" }));
 
-    expect(await screen.findByText("Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.")).toBeInTheDocument();
+    expect(await screen.findByText("Los contactos han cambiado desde la vista previa. Vuelve a preparar la fusión.")).toBeInTheDocument();
     expect(onMerged).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
@@ -183,11 +183,11 @@ describe("NameMergeSection", () => {
   });
 
   it.each([
-    "Los contactos han cambiado desde la vista previa. Vuelve a preparar la unión.",
-    "Los contactos guardados no tienen un formato válido.",
+    "Los contactos han cambiado desde la vista previa. Vuelve a preparar la fusión.",
+    "Los contactos guardados no tienen un formato válido. No se ha cambiado nada; restaura una copia de seguridad en Configuración.",
     "No se pudieron leer los contactos guardados. No se ha cambiado nada.",
     "No se pudo crear la copia de seguridad. No se ha cambiado nada.",
-    "No se pudieron guardar los contactos. La copia de seguridad se hizo justo antes.",
+    "No se pudieron guardar los contactos. Antes se hizo una copia de seguridad; puedes restaurarla en Configuración.",
     "No se pudo acceder a los datos de la aplicación. No se ha cambiado nada.",
     "Otra operación está guardando contactos. Inténtalo de nuevo."
   ])("shows the backend message \"%s\" as it is", async (message) => {

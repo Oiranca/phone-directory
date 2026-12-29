@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { KNOWN_BACKEND_REASONS } from "./backendReasons";
-import { toCompactToastMessage } from "./toastMessage";
+import { BACKEND_REASONS } from "./backendReasons";
+import { toCompactToastMessage, toFailureToast } from "./toastMessage";
 
 describe("toCompactToastMessage", () => {
   it("returns the fallback when the input is neither an Error nor a string", () => {
@@ -60,15 +60,27 @@ describe("toCompactToastMessage", () => {
   });
 
   describe("when the backend rejects with a plain string", () => {
-    it("shows a known Spanish backend reason instead of the fallback", () => {
-      expect(toCompactToastMessage("El titular del busca es obligatorio.", "fallback")).toBe(
-        "El titular del busca es obligatorio."
+    it("puts the caller's failure sentence before a reason that does not say what failed", () => {
+      expect(toCompactToastMessage("El archivo no es un JSON válido. Elige otro archivo.", "No se pudo importar el archivo.")).toBe(
+        "No se pudo importar el archivo. El archivo no es un JSON válido. Elige otro archivo."
+      );
+    });
+
+    it("shows a self-contained reason alone", () => {
+      expect(toCompactToastMessage("No se pudo crear el busca. Inténtalo de nuevo; si vuelve a pasar, avisa a informática.", "Error al crear el busca.")).toBe(
+        "No se pudo crear el busca. Inténtalo de nuevo; si vuelve a pasar, avisa a informática."
       );
     });
 
     it("ignores surrounding whitespace when matching a known reason", () => {
-      expect(toCompactToastMessage("  El titular del busca es obligatorio.\n", "fallback")).toBe(
-        "El titular del busca es obligatorio."
+      expect(toCompactToastMessage("  Otra operación está guardando contactos. Inténtalo de nuevo.\n", "fallback.")).toBe(
+        "Otra operación está guardando contactos. Inténtalo de nuevo."
+      );
+    });
+
+    it("shows a reason that names a value the backend filled in", () => {
+      expect(toCompactToastMessage('El número de equipo "12" ya está registrado. Usa otro número.', "No se pudo guardar el equipo.")).toBe(
+        'No se pudo guardar el equipo. El número de equipo "12" ya está registrado. Usa otro número.'
       );
     });
 
@@ -78,19 +90,32 @@ describe("toCompactToastMessage", () => {
       "verify path failed for contacts.json",
       "operación: leer archivo; tipo de error: NotFound; código del sistema: 2",
       "plain string",
-      ""
+      "",
+      'El número de equipo "12" ya está registrado.',
+      'El número de equipo "a\nb" ya está registrado. Usa otro número.',
+      "Otra operación está guardando contactos. Inténtalo de nuevo. Ruta afectada: /Users/foo/data"
     ])("falls back for an unknown or English reason: %j", (reason) => {
       expect(toCompactToastMessage(reason, "fallback")).toBe("fallback");
     });
 
-    it("does not show a known reason with extra text around it", () => {
-      expect(toCompactToastMessage("El titular del busca es obligatorio. Ruta afectada: /Users/foo/data", "fallback")).toBe(
-        "fallback"
-      );
+    it.each(BACKEND_REASONS.filter((reason) => !reason.pattern))("shows the known reason: $template", ({ template, selfContained }) => {
+      expect(toCompactToastMessage(template, "Fallo.")).toBe(selfContained ? template : `Fallo. ${template}`);
     });
+  });
+});
 
-    it.each(KNOWN_BACKEND_REASONS)("shows the known reason as it is: %s", (reason) => {
-      expect(toCompactToastMessage(reason, "fallback")).toBe(reason);
+describe("toFailureToast", () => {
+  it("is an error for a rejection that changed nothing", () => {
+    expect(toFailureToast("El archivo no es un JSON válido. Elige otro archivo.", "Fallo.").type).toBe("error");
+    expect(toFailureToast(new Error("x"), "Fallo.").type).toBe("error");
+  });
+
+  it("is a warning when the change was applied although the command failed", () => {
+    expect(
+      toFailureToast("La importación se aplicó, pero no se pudo registrar por completo. Revisa el resultado en Contactos.", "Fallo.")
+    ).toEqual({
+      type: "warning",
+      message: "La importación se aplicó, pero no se pudo registrar por completo. Revisa el resultado en Contactos."
     });
   });
 });

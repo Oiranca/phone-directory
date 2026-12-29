@@ -201,13 +201,13 @@ describe("CsvImportPreviewPanel", () => {
           onConfirm={vi.fn()}
           onPoliciesChange={vi.fn()}
           onClose={vi.fn()}
-          countsError={{ message: "La importación CSV ya no es válida.", retryable: false }}
+          countsError={{ message: "La vista previa caducó o se sustituyó por otra. Vuelve a seleccionar el archivo.", retryable: false }}
         />
       );
 
       expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Confirmar importación/ })).toHaveAccessibleDescription(
-        "No se pudieron recalcular los recuentos. Cierra la vista previa y elige el archivo de nuevo."
+        "No se pudieron recalcular los recuentos. Vuelve a seleccionar el archivo."
       );
     });
   });

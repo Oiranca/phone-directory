@@ -699,7 +699,7 @@ export const useContactForm = (): UseContactFormResult => {
     } catch (error) {
       pushToast({
         type: "error",
-        message: toCompactToastMessage(error, "No se pudo eliminar el contacto. No se realizó ningún cambio.")
+        message: toCompactToastMessage(error, "No se pudo eliminar el contacto. No se ha cambiado nada.")
       });
     } finally {
       setIsSubmitting(false);

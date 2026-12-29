@@ -10,6 +10,7 @@ import { useToast } from "../components/feedback/ToastRegion";
 import { SelectField } from "../components/inputs/SelectField";
 import { useBackdropClose } from "../hooks/useBackdropClose";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
+import { findBackendReason, HOLDER_REQUIRED_REASON } from "../utils/backendReasons";
 import { toCompactToastMessage } from "../utils/toastMessage";
 
 const SHIFT_LABELS: Record<string, string> = {
@@ -77,6 +78,10 @@ const titleCaseWords = (value: string): string => {
     return (/\p{L}/u.test(first) ? first.toLocaleUpperCase("es") : first) + rest.join("");
   });
 };
+
+// The backend asks for a holder on an imported record that has a holder type and no name.
+const isHolderLayout = (record: ImportedBeeperRecord | undefined) =>
+  record !== undefined && record.name === undefined && record.category === undefined && record.holderType !== undefined;
 
 const joinIds = (...ids: Array<string | false | undefined>): string | undefined => {
   const present = ids.filter(Boolean);
@@ -159,6 +164,8 @@ export const BeepersPage = () => {
   const [teamDisplayIdError, setTeamDisplayIdError] = useState("");
 
   const firstFieldRef = useRef<HTMLInputElement>(null);
+  const assignedToRef = useRef<HTMLInputElement>(null);
+  const [assignedToError, setAssignedToError] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const editTriggerRef = useRef<HTMLButtonElement | null>(null);
   const createTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -382,6 +389,7 @@ export const BeepersPage = () => {
       role: record.category ?? ""
     });
     setFormError("");
+    setAssignedToError("");
     setShowForm(true);
   };
 
@@ -392,6 +400,7 @@ export const BeepersPage = () => {
     setEditingId(null);
     setEditingImportedId(null);
     setFormError("");
+    setAssignedToError("");
     if (isCreateRoute) return;
     pendingFocusRef.current = wasEditing ? "edit" : "create";
   };
@@ -400,6 +409,7 @@ export const BeepersPage = () => {
     event.preventDefault();
     if (isSaving) return;
     setFormError("");
+    setAssignedToError("");
     setIsSaving(true);
     try {
       if (editingImportedId) {
@@ -429,12 +439,17 @@ export const BeepersPage = () => {
         pendingFocusRef.current = wasEditing ? "edit" : "create";
       }
     } catch (err) {
-      setFormError(
-        toCompactToastMessage(
-          err,
-          editingId || editingImportedId ? "Error al actualizar el busca." : "Error al crear el busca."
-        )
-      );
+      if (findBackendReason(err)?.text === HOLDER_REQUIRED_REASON) {
+        setAssignedToError(HOLDER_REQUIRED_REASON);
+        assignedToRef.current?.focus();
+      } else {
+        setFormError(
+          toCompactToastMessage(
+            err,
+            editingId || editingImportedId ? "Error al actualizar el busca." : "Error al crear el busca."
+          )
+        );
+      }
     } finally {
       setIsSaving(false);
     }
@@ -511,6 +526,8 @@ export const BeepersPage = () => {
       setIsSavingTeam(false);
     }
   };
+
+  const holderRequired = !editingImportedId || isHolderLayout(importedRecords.find((record) => record.id === editingImportedId));
 
   const formTitle = editingId || editingImportedId
     ? "Editar busca"
@@ -753,16 +770,20 @@ export const BeepersPage = () => {
             </div>
             <div>
               <label htmlFor="form-assigned-to" className="mb-2 block text-sm font-medium text-slate-700">
-                Asignado a / Titular {!editingImportedId && <span aria-hidden="true" className="text-red-600">*</span>}
+                Asignado a / Titular {holderRequired && <span aria-hidden="true" className="text-red-600">*</span>}
               </label>
               <input
+                ref={assignedToRef}
                 id="form-assigned-to"
                 type="text"
-                required={!editingImportedId}
+                required={holderRequired}
+                aria-invalid={assignedToError ? true : undefined}
+                aria-describedby={joinIds(assignedToError && "form-assigned-to-error")}
                 value={formData.assignedTo}
-                onChange={(e) => setField("assignedTo", e.target.value)}
+                onChange={(e) => { setAssignedToError(""); setField("assignedTo", e.target.value); }}
                 className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-hidden ring-scs-blue transition focus-visible:border-scs-blue focus-visible:bg-white focus-visible:ring-2"
               />
+              {assignedToError && <p id="form-assigned-to-error" role="alert" className="mt-2 text-sm font-medium text-red-700">{assignedToError}</p>}
             </div>
             <div>
               <label htmlFor="form-department" className="mb-2 block text-sm font-medium text-slate-700">

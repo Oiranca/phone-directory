@@ -4,14 +4,14 @@ import { useToast } from "../feedback/ToastRegion";
 import { ConfirmDialog } from "../feedback/ConfirmDialog";
 import { useAppStore } from "../../store/useAppStore";
 import { DIFFERING_FIELD_LABELS } from "../../utils/differingFieldLabels";
-import { isKnownBackendReason } from "../../utils/backendReasons";
+import { findBackendReason } from "../../utils/backendReasons";
 import { rejectionText } from "../../utils/toastMessage";
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 const reasonOf = (error: unknown, fallback: string) => {
   const reason = rejectionText(error).trim();
-  return isKnownBackendReason(reason) ? reason : fallback;
+  return findBackendReason(reason)?.text ?? fallback;
 };
 
 const previewMessage = (preview: NameMergePreview) => {

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
@@ -261,6 +261,17 @@ describe("RecordFormPage", () => {
     renderWithRoute(`/contacts/${defaultContacts.records[0].id}/edit`);
     fireEvent.click(await screen.findByRole("button", { name: "Eliminar contacto" }));
     expect(screen.getByText(/Se creará una copia de seguridad antes de eliminar/i)).toBeInTheDocument();
+  });
+
+  it("says nothing was changed when deleting a record fails", async () => {
+    window.hospitalDirectory.deleteRecord = vi.fn().mockRejectedValue("contact write lock failed");
+    renderWithRoute(`/contacts/${defaultContacts.records[0].id}/edit`);
+    fireEvent.click(await screen.findByRole("button", { name: "Eliminar contacto" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Eliminar/ }));
+
+    expect(await screen.findByText("No se pudo eliminar el contacto. No se ha cambiado nada.")).toBeInTheDocument();
+    expect(screen.queryByText(/lock failed/)).not.toBeInTheDocument();
   });
 
   it("updates an existing record from the edit route", async () => {
