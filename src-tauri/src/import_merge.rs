@@ -11,7 +11,7 @@ use crate::{
     import_rows::js_trim,
     json_import::{dedupe_phones, strip_legacy_phone_flags},
     normalized_phone,
-    spreadsheet_import::{normalize_display_name, GENERIC_AGENDA_DISPLAY_NAME},
+    spreadsheet_import::{canonical_department, normalize_display_name, GENERIC_AGENDA_DISPLAY_NAME},
 };
 
 pub(crate) const INVALID_POLICIES: &str = "Las políticas de conflicto no tienen un formato válido.";
@@ -712,6 +712,45 @@ pub(crate) fn fill_missing(target: &mut Value, source: &Value, fields: &[&str]) 
     }
 }
 
+const DEPARTMENT_FIELD: &str = "/organization/department";
+
+fn department_text(record: &Value) -> Option<&str> {
+    record.pointer(DEPARTMENT_FIELD).and_then(Value::as_str).filter(|text| !js_trim(text).is_empty())
+}
+
+/// Writes the department of the record in its canonical writing. True when that changed it.
+pub(crate) fn canonicalise_department(record: &mut Value) -> bool {
+    let Some(canonical) = department_text(record).map(canonical_department) else { return false };
+    let changed = department_text(record) != Some(canonical.as_str());
+    if changed {
+        record["organization"]["department"] = Value::String(canonical);
+    }
+    changed
+}
+
+fn non_ascii_count(text: &str) -> usize {
+    text.chars().filter(|c| !c.is_ascii()).count()
+}
+
+/// Gives a stored department the canonical writing of the imported one when
+/// both name the same department (they differ only in case, accents or spaces),
+/// so one department is not left in two writings. A department that says
+/// something else is left alone, and so is the accents the stored one has when
+/// the imported one lost them. True when the stored department changed.
+fn unify_department(stored: &mut Value, imported: &Value) -> bool {
+    let (Some(kept), Some(incoming)) = (department_text(stored), department_text(imported)) else { return false };
+    if normalize_display_name(kept) != normalize_display_name(incoming) {
+        return false;
+    }
+    let source = if non_ascii_count(kept) > non_ascii_count(incoming) { kept } else { incoming };
+    let canonical = canonical_department(source);
+    let changed = kept != canonical;
+    if changed {
+        stored["organization"]["department"] = Value::String(canonical);
+    }
+    changed
+}
+
 /// Fills the gaps of the stored record from the imported one. Stored values
 /// win, and so do the stored beepers: the file only adds the ones missing.
 pub(crate) fn merge_record_fields(current: &Value, imported: &Value, timestamp: &str, editor: &str) -> Value {
@@ -739,7 +778,11 @@ pub(crate) fn merge_record_fields_labelling(current: &Value, imported: &Value, t
 
     let mut merged = current.clone();
     fill_missing(&mut merged, imported, &["externalId", "notes"]);
+    let had_department = department_text(&merged).is_some();
     fill_missing(&mut merged["organization"], &imported["organization"], &ORGANIZATION_FIELDS);
+    if !had_department {
+        canonicalise_department(&mut merged);
+    }
     if present(imported.get("location")).is_some() {
         if present(merged.get("location")).is_none() {
             merged["location"] = json!({});
@@ -764,6 +807,7 @@ pub(crate) fn merge_record_fields_labelling(current: &Value, imported: &Value, t
 /// without beepers means the source has no beeper column, not that they were removed.
 fn overwritten_record(current: &Value, imported: &Value, timestamp: &str, editor: &str) -> Value {
     let mut record = imported.clone();
+    canonicalise_department(&mut record);
     record["id"] = current["id"].clone();
     record["audit"] = current["audit"].clone();
     if list_at(imported, "/beepers").is_empty() {
@@ -828,6 +872,7 @@ pub(crate) fn merge_imported_records(
         }
         let Some(match_index) = found else {
             let mut created = record.clone();
+            canonicalise_department(&mut created);
             created["id"] = Value::String(crate::record_id(&records)?);
             created["audit"] = json!({ "createdAt": timestamp, "updatedAt": timestamp, "createdBy": editor, "updatedBy": editor });
             indexes.add(&created, records.len());
@@ -843,8 +888,11 @@ pub(crate) fn merge_imported_records(
         let changes_nothing = merge_changes_nothing(&records[match_index], record) || stored.get(match_index).is_some_and(|original| merge_changes_nothing(original, record));
         if selected.is_none() && changes_nothing {
             let beepers = with_missing_entries(list_at(&records[match_index], "/beepers"), list_at(record, "/beepers"), beeper_key, true);
-            if beepers.len() > list_at(&records[match_index], "/beepers").len() {
-                records[match_index]["beepers"] = Value::Array(beepers);
+            let department_unified = unify_department(&mut records[match_index], record);
+            if beepers.len() > list_at(&records[match_index], "/beepers").len() || department_unified {
+                if beepers.len() > list_at(&records[match_index], "/beepers").len() {
+                    records[match_index]["beepers"] = Value::Array(beepers);
+                }
                 touch(&mut records[match_index], timestamp, editor);
                 outcome.updated_count += 1;
             } else {
@@ -860,7 +908,8 @@ pub(crate) fn merge_imported_records(
             MergePolicy::Skip => continue,
             MergePolicy::Overwrite => overwritten_record(&records[match_index], record, timestamp, editor),
             MergePolicy::MergeFields => {
-                let merged = merge_record_fields(&records[match_index], record, timestamp, editor);
+                let mut merged = merge_record_fields(&records[match_index], record, timestamp, editor);
+                unify_department(&mut merged, record);
                 if same_content(&records[match_index], &merged) && same_beepers(&records[match_index], &merged) {
                     continue;
                 }
@@ -2149,6 +2198,99 @@ mod tests {
 
         assert_eq!((outcome.created_count, record_count(&outcome)), (0, 1));
         assert_eq!(phone_numbers(&outcome, 0), ["111", "222"]);
+    }
+
+    fn department_of(outcome: &MergeOutcome, index: usize) -> String {
+        outcome.contacts["records"][index]["organization"]["department"].as_str().unwrap_or_default().to_owned()
+    }
+
+    fn secretariat_in(id: &str, department: &str, phones: &[&str]) -> Value {
+        in_department(card(id, "Secretaría", "SECRETARÍA", phones), department)
+    }
+
+    #[test]
+    fn combining_writes_the_canonical_department_over_a_stored_one_that_differs_only_in_case_and_accents() {
+        let stored = secretariat_in("cnt_old", "QUIROFANOS", &["111"]);
+        let incoming = secretariat_in("cnt_csv_0000", "Quirófanos", &["222"]);
+
+        let outcome = merge(vec![stored], &[incoming], &[]);
+
+        assert_eq!((record_count(&outcome), department_of(&outcome, 0)), (1, "Quirófanos".to_owned()));
+    }
+
+    #[test]
+    fn a_department_that_differs_only_in_case_is_no_conflict_and_is_still_written_canonical() {
+        let stored = secretariat_in("cnt_old", "QUIRÓFANOS", &["111"]);
+        let incoming = secretariat_in("cnt_csv_0000", "Quirófanos", &["111"]);
+
+        assert!(detect_conflicts(std::slice::from_ref(&stored), std::slice::from_ref(&incoming)).is_empty());
+        let outcome = merge(vec![stored], &[incoming], &[]);
+
+        assert_eq!((counts(&outcome), department_of(&outcome, 0)), ((0, 1, 0), "Quirófanos".to_owned()));
+    }
+
+    #[test]
+    fn a_canonical_department_already_stored_leaves_the_row_unchanged() {
+        let stored = secretariat_in("cnt_old", "Quirófanos", &["111"]);
+        let incoming = secretariat_in("cnt_csv_0000", "QUIRÓFANOS", &["111"]);
+
+        let outcome = merge(vec![stored], &[incoming], &[]);
+
+        assert_eq!((counts(&outcome), department_of(&outcome, 0)), ((0, 0, 1), "Quirófanos".to_owned()));
+    }
+
+    #[test]
+    fn the_accented_writing_wins_over_one_that_lost_its_accents() {
+        let stored = secretariat_in("cnt_old", "QUIRÓFANOS", &["111"]);
+        let incoming = secretariat_in("cnt_csv_0000", "Quirofanos", &["222"]);
+
+        assert_eq!(department_of(&merge(vec![stored], &[incoming], &[]), 0), "Quirófanos");
+    }
+
+    #[test]
+    fn a_genuinely_different_department_keeps_the_stored_one_and_still_conflicts() {
+        let stored = with(secretariat_in("cnt_old", "CARDIOLOGÍA", &["111"]), "/externalId", json!("same"));
+        let incoming = with(secretariat_in("cnt_csv_0000", "Neumología", &["111"]), "/externalId", json!("same"));
+
+        assert_eq!(detect_conflicts(std::slice::from_ref(&stored), std::slice::from_ref(&incoming)).len(), 1);
+        assert_eq!(department_of(&merge(vec![stored], &[incoming], &[]), 0), "CARDIOLOGÍA");
+    }
+
+    #[test]
+    fn a_new_card_gets_the_canonical_department() {
+        let outcome = merge(vec![], &[secretariat_in("cnt_csv_0000", "QUIRÓFANOS Y sala", &["111"])], &[]);
+
+        assert_eq!(department_of(&outcome, 0), "Quirófanos y Sala");
+    }
+
+    #[test]
+    fn a_department_filled_into_a_gap_is_canonical() {
+        let stored = secretariat_in("cnt_old", "", &["111"]);
+        let incoming = with(secretariat_in("cnt_csv_0000", "", &["111"]), "/organization/department", json!("ADMISIÓN CENTRAL"));
+        let stored = with(stored, "/externalId", json!("same"));
+        let incoming = with(incoming, "/externalId", json!("same"));
+
+        assert_eq!(department_of(&merge(vec![stored], &[incoming], &[]), 0), "Admisión Central");
+    }
+
+    #[test]
+    fn overwriting_writes_the_canonical_department() {
+        let stored = with(secretariat_in("cnt_old", "QUIROFANOS", &["111"]), "/externalId", json!("same"));
+        let incoming = with(secretariat_in("cnt_csv_0000", "QUIRÓFANOS", &["222"]), "/externalId", json!("same"));
+
+        let outcome = merge(vec![stored], &[incoming], &[(0, MergePolicy::Overwrite)]);
+
+        assert_eq!(department_of(&outcome, 0), "Quirófanos");
+    }
+
+    #[test]
+    fn skipping_leaves_the_stored_department_as_written() {
+        let stored = with(secretariat_in("cnt_old", "QUIROFANOS", &["111"]), "/externalId", json!("same"));
+        let incoming = with(secretariat_in("cnt_csv_0000", "Quirófanos", &["222"]), "/externalId", json!("same"));
+
+        let outcome = merge(vec![stored], &[incoming], &[(0, MergePolicy::Skip)]);
+
+        assert_eq!(department_of(&outcome, 0), "QUIROFANOS");
     }
 
     #[test]

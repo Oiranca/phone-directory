@@ -15,7 +15,7 @@ use crate::{
     audit_log::AuditLog,
     backups,
     data_paths::ManagedPaths,
-    import_merge::{email_key, fill_missing, phone_key, social_key, kept_differences, merge_record_fields_labelling, name_service_key},
+    import_merge::{canonicalise_department, email_key, fill_missing, phone_key, social_key, kept_differences, merge_record_fields_labelling, name_service_key},
     spreadsheet_import::normalize_display_name,
     json_import::sha256_hex,
 };
@@ -226,6 +226,7 @@ fn merge_stored_duplicates(current: &Value, editor: &str, timestamp: &str) -> Re
         if group.iter().any(|&index| records[index]["status"] == "active") {
             survivor["status"] = json!("active");
         }
+        canonicalise_department(&mut survivor);
         tidy_phones(&mut survivor, phones_before);
         merged.removed_count += group.len() - 1;
         merged.added_phone_count += phone_count(&survivor).saturating_sub(phones_before);
@@ -409,6 +410,17 @@ mod tests {
         let records = workspace.records();
         assert_eq!(records.iter().map(|record| record["id"].as_str().unwrap()).collect::<Vec<_>>(), ["a", "b"]);
         assert_eq!(numbers(&records[0]), ["111", "222"]);
+    }
+
+    #[test]
+    fn the_survivor_of_a_merge_has_the_canonical_department() {
+        let workspace = workspace(vec![card("a", "Admisión", "Urgencias", "QUIROFANOS", &["111"]), card("b", "admision", "URGENCIAS", "quirofanos", &["222"])]);
+
+        workspace.preview();
+        workspace.confirm_previewed();
+
+        let records = workspace.records();
+        assert_eq!((records.len(), records[0]["organization"]["department"].clone()), (1, json!("Quirofanos")));
     }
 
     #[test]

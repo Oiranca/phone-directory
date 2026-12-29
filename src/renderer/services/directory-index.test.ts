@@ -102,6 +102,29 @@ describe("DIRECTORY_INDEX_ITEMS departments", () => {
     expect(isInServiceDepartments(recordInDepartment("e", "Telefonos Emergencias"), byLabel("Emergencias"))).toBe(true);
   });
 
+  // The canonical title-case writing the import gives a department (`canonical_department`):
+  // connectors in lowercase, short acronyms in capitals.
+  it("lists a contact under the same service when its department is written canonical", () => {
+    const canonicalWritings: Array<[string, string]> = [
+      ["Direcciones y Subdirecciones", "Direcciones y subdirecciones"],
+      ["Atención al Usuario", "Atención al usuario"],
+      ["Supervisores por Planta", "Supervisores"],
+      ["Supervisores por Servicios", "Supervisores"],
+      ["Supervisores-As", "Supervisores"],
+      ["Adm Citas CCEE Mañana", "Citas"],
+      ["CCEE 5ª", "Consultas externas planta 5"],
+      ["Hospitales de Día", "Hospitales de día"],
+      ["Quirófanos", "Quirófanos"],
+      ["UMI", "UMI"]
+    ];
+
+    for (const [department, label] of canonicalWritings) {
+      const listed = DIRECTORY_INDEX_ITEMS.filter((item) => isInServiceDepartments(recordInDepartment("c", department), item)).map((item) => item.label);
+
+      expect(listed, department).toEqual([label]);
+    }
+  });
+
   it("keeps matching the spellings older imports stored", () => {
     const listed = (department: string) =>
       DIRECTORY_INDEX_ITEMS.filter((item) => isInServiceDepartments(recordInDepartment("l", department), item)).map((item) => item.label);

@@ -43,6 +43,7 @@ describe("matchesDirectoryCenter", () => {
     ["Hospital Juan Carlos I", "hjci"],
     ["Polivalente", "hospital-polivalente"],
     ["Hospital Polivalente", "hospital-polivalente"],
+    ["Unidad de Salud Mental de la Feria", "usm-la-feria"],
     ["Unidad de Salud Mental de La Feria", "usm-la-feria"],
     ["USM Canalejas", "usm-canalejas"]
   ])("lists a centerless %s department record in exactly its own section", (department, sectionId) => {
