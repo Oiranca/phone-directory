@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Map, Value};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::{
     import_rows::js_trim,
@@ -736,17 +737,42 @@ fn non_ascii_count(text: &str) -> usize {
 }
 
 /// The writing a stored department takes when the imported one names the same
-/// department (they differ only in case, accents or spaces): its own canonical
-/// writing, or the imported one's when that keeps accents the stored one lost.
-/// `None` when the stored writing stays. The rewrite is monotonic: a stored
-/// department that is already canonical changes only to gain accents, so
-/// alternating writings of one department never flip it back and forth.
-pub(crate) fn unified_department(stored: &str, imported: &str) -> Option<String> {
+/// department (they differ only in case, accents or spaces), or `None` when the
+/// stored writing stays. The rewrite is monotonic: a stored department that is
+/// already canonical changes only to gain accents, so alternating writings of
+/// one department never flip it back and forth. An imported writing with more
+/// accents replaces the stored one, except a shouted one over a stored one that
+/// is not: that gives only its accents, so a stored acronym is not lost.
+fn unified_department(stored: &str, imported: &str) -> Option<String> {
     if normalize_display_name(stored) != normalize_display_name(imported) {
         return None;
     }
-    let source = if non_ascii_count(imported) > non_ascii_count(stored) { imported } else { stored };
-    Some(canonical_department(source)).filter(|canonical| canonical != stored)
+    let is_shouted = |text: &str| !text.chars().any(|c| c.is_lowercase() && !matches!(c, 'ª' | 'º'));
+    let source = if non_ascii_count(imported) <= non_ascii_count(stored) {
+        stored.to_owned()
+    } else if is_shouted(imported) && !is_shouted(stored) {
+        with_accents_of(stored, imported)
+    } else {
+        imported.to_owned()
+    };
+    Some(canonical_department(&source)).filter(|canonical| canonical != stored)
+}
+
+/// The stored words with the accents the imported words have, in the case of the stored ones.
+/// A word that cannot be matched letter by letter stays as stored.
+fn with_accents_of(stored: &str, imported: &str) -> String {
+    let (stored_words, imported_words): (Vec<&str>, Vec<&str>) = (stored.split_whitespace().collect(), imported.split_whitespace().collect());
+    if stored_words.len() != imported_words.len() {
+        return stored.to_owned();
+    }
+    let word = |kept: &str, incoming: &str| -> String {
+        let (kept_letters, incoming_letters): (Vec<char>, Vec<char>) = (kept.nfc().collect(), incoming.nfc().collect());
+        if non_ascii_count(incoming) <= non_ascii_count(kept) || kept_letters.len() != incoming_letters.len() {
+            return kept.to_owned();
+        }
+        kept_letters.iter().zip(&incoming_letters).map(|(kept, incoming)| if kept.is_uppercase() { incoming.to_uppercase().to_string() } else { incoming.to_lowercase().to_string() }).collect()
+    };
+    stored_words.iter().zip(&imported_words).map(|(kept, incoming)| word(kept, incoming)).collect::<Vec<_>>().join(" ")
 }
 
 /// Writes the unified department into the stored record. True when it changed.
@@ -901,6 +927,10 @@ pub(crate) fn merge_imported_records(
                 }
                 if beepers_added {
                     records[match_index]["beepers"] = Value::Array(beepers);
+                }
+                if department_unified {
+                    // The keys of the stored card changed with its department, as the preview indexes them.
+                    indexes.add(&records[match_index], match_index);
                 }
                 touch(&mut records[match_index], timestamp, editor);
                 outcome.updated_count += 1;
@@ -1205,7 +1235,7 @@ mod tests {
         let phones: Vec<String> = (0..phone_count).map(|_| (1 + random.below(3)).to_string()).collect();
         let phones: Vec<&str> = phones.iter().map(String::as_str).collect();
         let mut card = with(service_card(id, service, &phones), "/displayName", json!(["Admisión", "Citas"][random.below(2)]));
-        card = with(card, "/organization/department", json!(["", "UCI", "Quirófanos", "QUIROFANOS", "quirófanos", "Planta  2", "PLANTA 2"][random.below(7)]));
+        card = with(card, "/organization/department", json!(["", "UCI", "Quirófanos", "QUIROFANOS", "quirófanos", "Quirofanos", "Planta  2", "PLANTA 2", "UVI Pediatrica", "UVI PEDIÁTRICA"][random.below(10)]));
         // Three ids for up to seven cards: ids repeat between the stored cards and inside the file.
         if random.below(4) != 0 {
             card = with(card, "/externalId", json!(format!("e{}", random.below(3))));
@@ -2365,6 +2395,36 @@ mod tests {
         let outcome = merge(vec![row("cnt_old", "Ana", "Planta  2")], &[row("cnt_csv_0000", "Luis", "Planta  2")], &[]);
 
         assert_eq!(outcome.created_count, 0);
+    }
+
+    #[test]
+    fn a_row_that_only_gives_a_stored_card_its_accents_still_leads_a_later_row_to_that_card() {
+        let stored = vec![card("cnt_old", "Ana", "SECRETARÍA", &["111"])];
+        let stored = vec![in_department(stored[0].clone(), "Quirofanos")];
+        let rows = [secretariat_named("cnt_csv_0000", "Ana", "Quirófanos"), secretariat_named("cnt_csv_0001", "Luis", "Quirófanos")];
+
+        let (_, reaching) = detect_conflicts_reaching(&stored, &rows);
+        let outcome = merge(stored, &rows, &[]);
+
+        let merged_reaching: Vec<Option<usize>> = outcome.trace.iter().map(|(reached, _)| *reached).collect();
+        assert_eq!((outcome.created_count, merged_reaching), (0, reaching));
+    }
+
+    fn secretariat_named(id: &str, name: &str, department: &str) -> Value {
+        in_department(card(id, name, "SECRETARÍA", &["111"]), department)
+    }
+
+    #[test]
+    fn a_shouted_writing_gives_a_stored_acronym_card_only_its_accents() {
+        let mut stored = vec![secretariat_in("cnt_old", "UVI Pediatrica", &["111"])];
+        let mut writings = Vec::new();
+        for _ in 0..2 {
+            let (records, counts) = stored_after(stored, &[secretariat_in("cnt_csv_0000", "UVI PEDIÁTRICA", &["111"])]);
+            writings.push((records[0]["organization"]["department"].as_str().unwrap().to_owned(), counts.1));
+            stored = records;
+        }
+
+        assert_eq!(writings, [("UVI Pediátrica".to_owned(), 1), ("UVI Pediátrica".to_owned(), 0)]);
     }
 
     #[test]
