@@ -74,7 +74,7 @@ fn absorb(survivor: &mut Value, discarded: &Value) {
         if !survivor.get(field).is_some_and(Value::is_object) {
             survivor[field] = Value::Object(Map::new());
         }
-        let keys: Vec<&str> = other.keys().map(String::as_str).collect();
+        let keys: Vec<&str> = other.keys().map(String::as_str).filter(|key| field != "source" || fills_source_key(&survivor[field], key)).collect();
         fill_missing(&mut survivor[field], &discarded[field], &keys);
     }
     let mut ids = strings_at(survivor, "mergedSourceIds");
@@ -92,6 +92,13 @@ fn absorb(survivor: &mut Value, discarded: &Value) {
 
 /// The `source` keys that name the row of a sheet, which differ between any two imported cards.
 const SOURCE_ROW_KEYS: [&str; 2] = ["externalId", "sheetRow"];
+
+/// Whether a discarded card's `source` key may fill a gap in the survivor's. The row keys never
+/// do: they name a row of the discarded card. The rest (the sheet) only fills a survivor that is
+/// not tied to a row yet, so the merged source never pairs a sheet with a row of another one.
+fn fills_source_key(survivor_source: &Value, key: &str) -> bool {
+    !SOURCE_ROW_KEYS.contains(&key) && !SOURCE_ROW_KEYS.iter().any(|row_key| survivor_source.get(*row_key).is_some())
+}
 
 fn text_of(value: Option<&Value>) -> String {
     value.and_then(Value::as_str).map(normalize_display_name).unwrap_or_default()
@@ -662,7 +669,7 @@ mod tests {
         assert_eq!(workspace.preview()["differingGroups"][0]["fields"], json!(["person", "source"]));
         workspace.confirm_previewed();
         let survivor = &workspace.records()[0];
-        assert_eq!((survivor["person"].clone(), survivor["source"].clone()), (json!({ "firstName": "Ana", "lastName": "Sosa" }), json!({ "sheetSlug": "uno", "sheetRow": "4" })));
+        assert_eq!((survivor["person"].clone(), survivor["source"].clone()), (json!({ "firstName": "Ana", "lastName": "Sosa" }), json!({ "sheetSlug": "uno" })));
     }
 
     #[test]
@@ -702,6 +709,34 @@ mod tests {
         let workspace = workspace(vec![from("a", "3", "111"), from("b", "9", "222")]);
 
         assert_eq!(workspace.preview()["differingGroupCount"], 0);
+    }
+
+    fn merged_source(sources: [Value; 2]) -> Value {
+        let [first, second] = sources;
+        let workspace = workspace(vec![with(card("a", "Admisión", "Urgencias", "HJC", &["111"]), "/source", first), with(card("b", "Admisión", "Urgencias", "HJC", &["222"]), "/source", second)]);
+        workspace.confirm_previewed();
+        workspace.records()[0]["source"].clone()
+    }
+
+    #[test]
+    fn a_survivor_tied_to_a_row_does_not_gain_the_sheet_of_another_one() {
+        let source = merged_source([json!({ "externalId": "uno-3", "sheetRow": "3" }), json!({ "externalId": "dos-8", "sheetSlug": "dos", "sheetRow": "8" })]);
+
+        assert_eq!(source, json!({ "externalId": "uno-3", "sheetRow": "3" }));
+    }
+
+    #[test]
+    fn a_survivor_never_gains_the_row_of_a_discarded_card() {
+        let source = merged_source([json!({ "externalId": "uno-", "sheetSlug": "uno" }), json!({ "externalId": "dos-8", "sheetSlug": "dos", "sheetRow": "8" })]);
+
+        assert_eq!(source, json!({ "externalId": "uno-", "sheetSlug": "uno" }));
+    }
+
+    #[test]
+    fn a_survivor_without_a_row_still_gains_the_sheet_it_lacks() {
+        let source = merged_source([json!({}), json!({ "externalId": "dos-8", "sheetSlug": "dos", "sheetRow": "8" })]);
+
+        assert_eq!(source, json!({ "sheetSlug": "dos" }));
     }
 
     #[test]
