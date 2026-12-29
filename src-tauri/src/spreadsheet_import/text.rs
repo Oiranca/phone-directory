@@ -115,59 +115,71 @@ pub fn normalize_display_name(value: &str) -> String {
 /// Acronyms a department keeps in capitals whatever case they arrive in. In a
 /// mixed-case department a token of four letters or fewer that is already all
 /// capitals is kept as well; in a shouted one (no lowercase letter) only these stay.
-const DEPARTMENT_ACRONYMS: [&str; 5] = ["UCI", "UMI", "HJC", "HJCI", "CCEE"];
+const DEPARTMENT_ACRONYMS: [&str; 9] = ["UCI", "UMI", "HJC", "HJCI", "CCEE", "USM", "CAE", "HSRG", "HUGCDN"];
 /// Spanish connectors a department writes in lowercase unless they start it.
 const DEPARTMENT_CONNECTORS: [&str; 14] = ["de", "del", "la", "las", "el", "los", "al", "y", "e", "en", "a", "para", "con", "por"];
+/// The connectors of one letter: they join two names, so none ends a department.
+const SINGLE_LETTER_CONNECTORS: [&str; 3] = ["a", "e", "y"];
 /// A short all-capitals token is an acronym, not a shouted word.
 const MAX_ACRONYM_LETTERS: usize = 4;
 
 /// The one writing of a department: title case, with the acronyms in capitals
 /// and the connectors in lowercase. Only letter case changes (and whitespace
 /// collapses); accents and spelling are never touched, and the result is its
-/// own canonical form.
+/// own canonical form. A one-letter conjunction ends nothing: last, it is a block
+/// letter (`Planta A`); a word of only I, V and X is a roman numeral and stays in capitals.
 ///
 /// A department with no lowercase letter is shouted: only the acronyms keep
 /// their capitals. In a mixed-case one a short all-capitals token is a
 /// deliberate acronym and is kept.
 pub fn canonical_department(value: &str) -> String {
     let collapsed = collapse_js_whitespace(js_trim(value), " ");
-    let mut canonical = String::with_capacity(collapsed.len());
-    let mut word = String::new();
-    let mut is_first_word = true;
     let is_shouted = !collapsed.chars().any(char::is_lowercase);
-    let mut flush = |word: &mut String, canonical: &mut String| {
-        if word.is_empty() {
-            return;
-        }
-        canonical.push_str(&canonical_department_word(word, is_first_word, is_shouted));
-        is_first_word = false;
-        word.clear();
-    };
-
+    // The text as words and the separators between them, so a word knows whether it is the first or the last.
+    let mut pieces: Vec<(bool, String)> = Vec::new();
     for c in collapsed.chars() {
-        if c.is_alphanumeric() || is_combining_mark(c) {
-            word.push(c);
-        } else {
-            flush(&mut word, &mut canonical);
-            canonical.push(c);
+        let is_word_char = c.is_alphanumeric() || is_combining_mark(c);
+        match pieces.last_mut() {
+            Some((is_word, text)) if *is_word == is_word_char && is_word_char => text.push(c),
+            _ => pieces.push((is_word_char, c.to_string())),
         }
     }
-    flush(&mut word, &mut canonical);
-
-    canonical
+    let word_count = pieces.iter().filter(|(is_word, _)| *is_word).count();
+    let mut word_index = 0;
+    pieces
+        .iter()
+        .map(|(is_word, text)| {
+            if !is_word {
+                return text.clone();
+            }
+            word_index += 1;
+            canonical_department_word(text, WordPosition { is_first: word_index == 1, is_last: word_index == word_count }, is_shouted)
+        })
+        .collect()
 }
 
-fn canonical_department_word(word: &str, is_first_word: bool, is_shouted: bool) -> String {
+#[derive(Clone, Copy)]
+struct WordPosition {
+    is_first: bool,
+    is_last: bool,
+}
+
+fn canonical_department_word(word: &str, position: WordPosition, is_shouted: bool) -> String {
     let lowered = word.to_lowercase();
-    if !is_first_word && DEPARTMENT_CONNECTORS.contains(&lowered.as_str()) {
+    let is_connector = DEPARTMENT_CONNECTORS.contains(&lowered.as_str()) && !(position.is_last && SINGLE_LETTER_CONNECTORS.contains(&lowered.as_str()));
+    if !position.is_first && is_connector {
         return lowered;
     }
     if let Some(acronym) = DEPARTMENT_ACRONYMS.iter().find(|acronym| acronym.eq_ignore_ascii_case(word)) {
         return (*acronym).to_owned();
     }
+    let is_upper = word == word.to_uppercase();
+    let is_roman_numeral = word.chars().count() <= MAX_ACRONYM_LETTERS && word.chars().all(|c| matches!(c.to_ascii_uppercase(), 'I' | 'V' | 'X'));
+    if is_roman_numeral && (is_shouted || is_upper) {
+        return word.to_uppercase();
+    }
     let letters = word.chars().filter(|c| c.is_alphabetic()).count();
-    let is_all_capitals = letters > 0 && word == word.to_uppercase();
-    if is_all_capitals && !is_shouted && letters <= MAX_ACRONYM_LETTERS {
+    if letters > 0 && is_upper && !is_shouted && letters <= MAX_ACRONYM_LETTERS {
         return word.to_owned();
     }
     let mut chars = lowered.chars();
@@ -594,6 +606,27 @@ mod tests {
             ("A LA ESPERA", "A la Espera"),
             ("ATENCIÓN AL USUARIO", "Atención al Usuario"),
             ("Atención Al Usuario", "Atención al Usuario"),
+            // A one-letter conjunction never ends a name: at the end it is a block letter.
+            ("Planta A", "Planta A"),
+            ("PLANTA A", "Planta A"),
+            ("Edificio A", "Edificio A"),
+            ("Bloque E", "Bloque E"),
+            ("BLOQUE E", "Bloque E"),
+            ("Planta Y", "Planta Y"),
+            ("S.A.", "S.A."),
+            ("Planta a", "Planta A"),
+            ("Urgencias Y Admisión", "Urgencias y Admisión"),
+            // Roman numerals stay capitals, shouted or not; other words made of I, V, X letters do not.
+            ("UCI II", "UCI II"),
+            ("UNIDAD II", "Unidad II"),
+            ("PLANTA IV", "Planta IV"),
+            ("Planta IV", "Planta IV"),
+            ("UCI Ii", "UCI Ii"),
+            ("VÍA XIX", "Vía XIX"),
+            ("Mix Via", "Mix Via"),
+            ("USM CANALEJAS", "USM Canalejas"),
+            ("CAE GÁLDAR", "CAE Gáldar"),
+            ("HSRG HUGCDN", "HSRG HUGCDN"),
             // In a mixed-case string a short all-caps token is a deliberate acronym.
             ("Sala ABC", "Sala ABC"),
             ("De La Planta", "De la Planta"),
@@ -614,7 +647,7 @@ mod tests {
 
     #[test]
     fn canonical_department_is_idempotent_and_leaves_a_canonical_writing_byte_identical() {
-        for input in ["QUIROFANOS", "HOSPITALES DE DÍA", "DE LA PLANTA", "UCI NEONATAL", "SALA", "A LA ESPERA", "Sala ABC", "Hospitales de Día", "De la Planta", "uci pediátrica", "CCEE 5ª", "Adm Citas CCEE Mañana", "Supervisores-as", "Ñandú ÁBC"] {
+        for input in ["QUIROFANOS", "HOSPITALES DE DÍA", "DE LA PLANTA", "UCI NEONATAL", "SALA", "A LA ESPERA", "Sala ABC", "Planta A", "PLANTA A", "Bloque E", "S.A.", "UNIDAD II", "PLANTA IV", "Planta a", "USM CANALEJAS", "Hospitales de Día", "De la Planta", "uci pediátrica", "CCEE 5ª", "Adm Citas CCEE Mañana", "Supervisores-as", "Ñandú ÁBC"] {
             let once = canonical_department(input);
             assert_eq!(canonical_department(&once), once, "{input}");
         }
