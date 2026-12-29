@@ -1046,6 +1046,33 @@ describe("CsvImportPreviewPanel", () => {
       expect(screen.getByText("Mismo nombre y servicio")).toBeInTheDocument();
     });
 
+    it("labels an external-id conflict between two rows of the file as repeated in the file", () => {
+      renderPanel({
+        ...basePreview,
+        fileName: "in-file-id-conflict.csv",
+        totalRowCount: 2,
+        validRowCount: 2,
+        recordCount: 2,
+        mergedRecordCount: 1,
+        updatedCount: 1,
+        conflictCount: 1,
+        conflictedRecords: [
+          {
+            recordIndex: 1,
+            importedRecord: { beepers: [], id: "import-id-2", displayName: "Ana", phones: [{ number: "222", kind: "other" }], emails: [], socials: [] },
+            matchingRecord: { beepers: [], id: "import-id-1", displayName: "Ana", phones: [{ number: "111", kind: "other" }], emails: [], socials: [] },
+            matchingRecordIndex: 0,
+            matchingRecordSource: "import",
+            conflictType: "external-id-match",
+            conflictReasonKey: "conflict_reason.external_id_in_file"
+          }
+        ]
+      });
+
+      expect(screen.getByText("Repetido en el archivo (mismo código)")).toBeInTheDocument();
+      expect(screen.queryByText("Este contacto ya existe en la agenda (mismo código)")).not.toBeInTheDocument();
+    });
+
     it("renders email-match conflict with highlighted email on both sides", () => {
       renderPanel({
         ...basePreview,

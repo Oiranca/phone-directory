@@ -79,6 +79,7 @@ const CONFLICTS_PER_PAGE = 20;
 
 const CONFLICT_REASON_LABELS: Record<string, string> = {
   "conflict_reason.external_id": "Este contacto ya existe en la agenda (mismo código)",
+  "conflict_reason.external_id_in_file": "Repetido en el archivo (mismo código)",
   "conflict_reason.phone_match": "Teléfono coincidente",
   "conflict_reason.email_match": "Correo coincidente",
   "conflict_reason.name_service": "Mismo nombre y servicio"
