@@ -118,7 +118,8 @@ pub fn normalize_display_name(value: &str) -> String {
 const DEPARTMENT_ACRONYMS: [&str; 9] = ["UCI", "UMI", "HJC", "HJCI", "CCEE", "USM", "CAE", "HSRG", "HUGCDN"];
 /// Spanish connectors a department writes in lowercase unless they start it.
 const DEPARTMENT_CONNECTORS: [&str; 14] = ["de", "del", "la", "las", "el", "los", "al", "y", "e", "en", "a", "para", "con", "por"];
-/// The connectors of one letter: they join two names, so none ends a department.
+/// The connectors of one letter. None ends a department, and `A` and `E` are
+/// also block letters (`Planta A`), so they are told apart by their position and case.
 const SINGLE_LETTER_CONNECTORS: [&str; 3] = ["a", "e", "y"];
 /// A short all-capitals token is an acronym, not a shouted word.
 const MAX_ACRONYM_LETTERS: usize = 4;
@@ -127,7 +128,10 @@ const MAX_ACRONYM_LETTERS: usize = 4;
 /// and the connectors in lowercase. Only letter case changes (and whitespace
 /// collapses); accents and spelling are never touched, and the result is its
 /// own canonical form. A one-letter conjunction ends nothing: last, it is a block
-/// letter (`Planta A`); a word of only I, V and X is a roman numeral and stays in capitals.
+/// letter (`Planta A`). In the middle of a mixed-case name an uppercase `A` or `E`
+/// is a block letter too (`Planta A Norte`); `Y` always joins. In a shouted name `E`
+/// joins and `A` joins only before another connector (`A la Espera`). A word of only
+/// I, V and X is a roman numeral and stays in capitals.
 ///
 /// A department with no lowercase letter is shouted: only the acronyms keep
 /// their capitals. In a mixed-case one a short all-capitals token is a
@@ -153,21 +157,39 @@ pub fn canonical_department(value: &str) -> String {
                 return text.clone();
             }
             word_index += 1;
-            canonical_department_word(text, WordPosition { is_first: word_index == 1, is_last: word_index == word_count }, is_shouted)
+            let next_word = pieces.iter().filter(|(is_word, _)| *is_word).nth(word_index).map(|(_, next)| next.as_str());
+            canonical_department_word(text, WordPosition { is_first: word_index == 1, is_last: word_index == word_count, next_word }, is_shouted)
         })
         .collect()
 }
 
 #[derive(Clone, Copy)]
-struct WordPosition {
+struct WordPosition<'a> {
     is_first: bool,
     is_last: bool,
+    next_word: Option<&'a str>,
+}
+
+/// Whether a word of the department is a connector there. The one-letter ones
+/// are also block letters, so their position and case decide.
+fn is_department_connector(word: &str, lowered: &str, position: WordPosition, is_shouted: bool) -> bool {
+    if !DEPARTMENT_CONNECTORS.contains(&lowered) {
+        return false;
+    }
+    if !SINGLE_LETTER_CONNECTORS.contains(&lowered) {
+        return true;
+    }
+    match lowered {
+        _ if position.is_last => false,
+        "y" => true,
+        "a" if is_shouted => position.next_word.is_some_and(|next| DEPARTMENT_CONNECTORS.contains(&next.to_lowercase().as_str())),
+        _ => is_shouted || word == lowered,
+    }
 }
 
 fn canonical_department_word(word: &str, position: WordPosition, is_shouted: bool) -> String {
     let lowered = word.to_lowercase();
-    let is_connector = DEPARTMENT_CONNECTORS.contains(&lowered.as_str()) && !(position.is_last && SINGLE_LETTER_CONNECTORS.contains(&lowered.as_str()));
-    if !position.is_first && is_connector {
+    if !position.is_first && is_department_connector(word, &lowered, position, is_shouted) {
         return lowered;
     }
     if let Some(acronym) = DEPARTMENT_ACRONYMS.iter().find(|acronym| acronym.eq_ignore_ascii_case(word)) {
@@ -615,6 +637,16 @@ mod tests {
             ("Planta Y", "Planta Y"),
             ("S.A.", "S.A."),
             ("Planta a", "Planta A"),
+            // In the middle of a mixed-case name an uppercase block letter stays; a lowercase conjunction stays lowercase.
+            ("Planta A Norte", "Planta A Norte"),
+            ("Edificio E Sur", "Edificio E Sur"),
+            ("Bloque A y B", "Bloque A y B"),
+            ("Anestesia y Reanimación", "Anestesia y Reanimación"),
+            // In a shouted name Y and E join two words, and A does when a connector follows it.
+            ("PLANTA A NORTE", "Planta A Norte"),
+            ("ANESTESIA Y REANIMACIÓN", "Anestesia y Reanimación"),
+            ("CIRUGÍA E INVESTIGACIÓN", "Cirugía e Investigación"),
+            ("PLANTA A LA ESPERA", "Planta a la Espera"),
             ("Urgencias Y Admisión", "Urgencias y Admisión"),
             // Roman numerals stay capitals, shouted or not; other words made of I, V, X letters do not.
             ("UCI II", "UCI II"),
@@ -647,7 +679,7 @@ mod tests {
 
     #[test]
     fn canonical_department_is_idempotent_and_leaves_a_canonical_writing_byte_identical() {
-        for input in ["QUIROFANOS", "HOSPITALES DE DÍA", "DE LA PLANTA", "UCI NEONATAL", "SALA", "A LA ESPERA", "Sala ABC", "Planta A", "PLANTA A", "Bloque E", "S.A.", "UNIDAD II", "PLANTA IV", "Planta a", "USM CANALEJAS", "Hospitales de Día", "De la Planta", "uci pediátrica", "CCEE 5ª", "Adm Citas CCEE Mañana", "Supervisores-as", "Ñandú ÁBC"] {
+        for input in ["QUIROFANOS", "HOSPITALES DE DÍA", "DE LA PLANTA", "UCI NEONATAL", "SALA", "A LA ESPERA", "Sala ABC", "Planta A", "PLANTA A", "Bloque E", "S.A.", "UNIDAD II", "PLANTA IV", "Planta a", "Planta A Norte", "PLANTA A NORTE", "Edificio E Sur", "Bloque A y B", "ANESTESIA Y REANIMACIÓN", "CIRUGÍA E INVESTIGACIÓN", "PLANTA A LA ESPERA", "USM CANALEJAS", "Hospitales de Día", "De la Planta", "uci pediátrica", "CCEE 5ª", "Adm Citas CCEE Mañana", "Supervisores-as", "Ñandú ÁBC"] {
             let once = canonical_department(input);
             assert_eq!(canonical_department(&once), once, "{input}");
         }
