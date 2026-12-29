@@ -48,7 +48,7 @@ pub fn update(paths: &ManagedPaths, id: &str, record: &Value) -> Result<Value, S
     validate_editable_record(record)?;
     let mut dataset = read_dataset(paths)?;
     let records = array_mut(&mut dataset, "records")?;
-    let index = record_index(records, id, "No se encontró el busca solicitado.")?;
+    let index = record_index(records, id, "No se encontró el busca. Vuelve a la lista y comprueba que sigue ahí.")?;
     ensure_unique_device_number(records, required_string(record, "deviceNumber")?, Some(id))?;
     let mut next = editable_record(record)?;
     next.insert("id".to_owned(), Value::String(id.to_owned()));
@@ -62,7 +62,7 @@ pub fn delete(paths: &ManagedPaths, id: &str) -> Result<(), String> {
     validate_id(id)?;
     let mut dataset = read_dataset(paths)?;
     let records = array_mut(&mut dataset, "records")?;
-    record_index(records, id, "No se encontró el busca solicitado.")?;
+    record_index(records, id, "No se encontró el busca. Vuelve a la lista y comprueba que sigue ahí.")?;
     crate::backups::create_beepers_delete_backup(paths).map_err(|error| error.to_string())?;
     records.retain(|record| record["id"] != id);
     array_mut(&mut dataset, "teamMemberships")?.retain(|membership| membership["beeperId"] != id);
@@ -77,7 +77,7 @@ pub fn update_imported(paths: &ManagedPaths, id: &str, changes: &Value) -> Resul
     let index = record_index(
         imported,
         id,
-        "No se encontró el busca importado solicitado.",
+        "No se encontró el busca importado. Vuelve a la lista y comprueba que sigue ahí.",
     )?;
     let current = imported[index]
         .as_object()
@@ -91,7 +91,7 @@ pub fn update_imported(paths: &ManagedPaths, id: &str, changes: &Value) -> Resul
         || current.contains_key("category")
         || !current.contains_key("holderType");
     if !named_layout && !changes.contains_key("assignedTo") {
-        return Err("El titular del busca es obligatorio.".to_owned());
+        return Err("El titular del busca es obligatorio. Escribe quién lo tiene asignado.".to_owned());
     }
     let mut next = current;
     for field in ["deviceNumber", "department"] {
@@ -130,7 +130,7 @@ pub fn update_team(paths: &ManagedPaths, id: &str, team: &Value) -> Result<Value
     validate_editable_team(team)?;
     let mut dataset = read_dataset(paths)?;
     let teams = array_mut(&mut dataset, "teams")?;
-    let index = record_index(teams, id, "No se encontró el equipo solicitado.")?;
+    let index = record_index(teams, id, "No se encontró el equipo. Vuelve a la lista y comprueba que sigue ahí.")?;
     ensure_unique_team_display_id(teams, required_string(team, "displayId")?, Some(id))?;
     let mut next = editable_team(team)?;
     next.insert("id".to_owned(), Value::String(id.to_owned()));
@@ -144,7 +144,7 @@ pub fn delete_team(paths: &ManagedPaths, id: &str) -> Result<(), String> {
     validate_id(id)?;
     let mut dataset = read_dataset(paths)?;
     let teams = array_mut(&mut dataset, "teams")?;
-    record_index(teams, id, "No se encontró el equipo solicitado.")?;
+    record_index(teams, id, "No se encontró el equipo. Vuelve a la lista y comprueba que sigue ahí.")?;
     crate::backups::create_beepers_delete_backup(paths).map_err(|error| error.to_string())?;
     teams.retain(|team| team["id"] != id);
     array_mut(&mut dataset, "teamMemberships")?.retain(|membership| membership["teamId"] != id);
@@ -162,14 +162,14 @@ pub fn set_team_members(
             .iter()
             .any(|id| id.trim().is_empty() || utf16_len(id) > 255)
     {
-        return Err("Los miembros del equipo no son válidos.".to_owned());
+        return Err("Los miembros del equipo no son válidos. Revisa los buscas elegidos e inténtalo de nuevo.".to_owned());
     }
     let mut dataset = read_dataset(paths)?;
     if !array(&dataset, "teams")?
         .iter()
         .any(|team| team["id"] == team_id)
     {
-        return Err("No se encontró el equipo solicitado.".to_owned());
+        return Err("No se encontró el equipo. Vuelve a la lista y comprueba que sigue ahí.".to_owned());
     }
     let available: std::collections::HashSet<&str> = array(&dataset, "records")?
         .iter()
@@ -179,7 +179,7 @@ pub fn set_team_members(
     let mut members = Vec::new();
     for beeper_id in beeper_ids {
         if !available.contains(beeper_id.as_str()) {
-            return Err("No se encontró el busca solicitado.".to_owned());
+            return Err("No se encontró el busca. Vuelve a la lista y comprueba que sigue ahí.".to_owned());
         }
         if !members
             .iter()
@@ -758,7 +758,7 @@ fn ensure_unique_device_number(
                 == normalize_display_id(number)
     }) {
         Err(format!(
-            "El número de busca \"{number}\" ya está registrado."
+            "El número de busca \"{number}\" ya está registrado. Usa otro número."
         ))
     } else {
         Ok(())
@@ -775,7 +775,7 @@ fn ensure_unique_team_display_id(
                 == normalize_display_id(display_id)
     }) {
         Err(format!(
-            "El número de equipo \"{display_id}\" ya está registrado."
+            "El número de equipo \"{display_id}\" ya está registrado. Usa otro número."
         ))
     } else {
         Ok(())
@@ -793,7 +793,7 @@ fn next_id(prefix: &str, records: &[Value]) -> Result<String, String> {
             return Ok(id);
         }
     }
-    Err("No se pudo generar un ID único para el busca después de 1000 intentos.".to_owned())
+    Err("No se pudo crear el busca. Inténtalo de nuevo; si vuelve a pasar, avisa a informática.".to_owned())
 }
 fn replace_optional_string(object: &mut Map<String, Value>, field: &str, value: Option<&Value>) {
     match value.and_then(Value::as_str) {
@@ -1192,11 +1192,11 @@ mod tests {
         let invalid_length = "é".repeat(256);
         assert_eq!(
             set_team_members(&paths, team["id"].as_str().unwrap(), &[valid_length]).unwrap_err(),
-            "No se encontró el busca solicitado."
+            "No se encontró el busca. Vuelve a la lista y comprueba que sigue ahí."
         );
         assert_eq!(
             set_team_members(&paths, team["id"].as_str().unwrap(), &[invalid_length]).unwrap_err(),
-            "Los miembros del equipo no son válidos."
+            "Los miembros del equipo no son válidos. Revisa los buscas elegidos e inténtalo de nuevo."
         );
         fs::remove_dir_all(paths.app_data_root).unwrap();
     }

@@ -33,13 +33,13 @@ pub(crate) const BEEPERS_BACKUP_PREFIX: &str = "beepers-before-import-";
 const SETTINGS_BACKUP_PREFIX: &str = "settings-before-import-";
 const COMBINED_FORMAT: &str = "hospiagenda-data";
 const COMBINED_VERSION: &str = "1.0.0";
-pub(crate) const INVALID_STRUCTURE: &str = "El archivo JSON no es un archivo combinado, una agenda, un archivo de buscas ni una configuración válida de HospiAgenda.";
-const SOURCE_ACCESS: &str = "No se pudo acceder al archivo seleccionado.";
-const STALE_IMPORT: &str = "La importación JSON ya no es válida. Vuelve a seleccionar el archivo.";
-const SOURCE_CHANGED: &str = "El archivo seleccionado cambió después de la vista previa. Vuelve a seleccionarlo.";
-const INVALID_JSON: &str = "El archivo no es un JSON válido.";
-const ROLLBACK_FAILED: &str = "No se pudo importar el archivo combinado ni restaurar los buscas anteriores. Revisa los buscas y restaura la última copia de seguridad.";
-const TOO_MANY_FIELDS: &str = "El archivo JSON contiene demasiados campos para procesarlo de forma segura.";
+pub(crate) const INVALID_STRUCTURE: &str = "El archivo JSON no contiene contactos, buscas ni configuración de HospiAgenda. Elige otro archivo.";
+const SOURCE_ACCESS: &str = "No se pudo acceder al archivo seleccionado. Elige el archivo de nuevo y comprueba que no esté abierto en otro programa.";
+const STALE_IMPORT: &str = "La vista previa caducó o se sustituyó por otra. Vuelve a seleccionar el archivo.";
+const SOURCE_CHANGED: &str = "El archivo seleccionado cambió después de la vista previa. Vuelve a seleccionar el archivo.";
+const INVALID_JSON: &str = "El archivo no es un JSON válido. Elige otro archivo.";
+const ROLLBACK_FAILED: &str = "No se pudo importar el archivo y los buscas pueden haber quedado incompletos. Restaura la última copia de seguridad en Configuración.";
+const TOO_MANY_FIELDS: &str = "El archivo JSON contiene demasiados campos para procesarlo de forma segura. Elige otro archivo.";
 
 fn too_large() -> String {
     format!("El archivo JSON supera el tamaño máximo permitido de {} MB.", MAX_JSON_FILE_SIZE_BYTES / (1024 * 1024))

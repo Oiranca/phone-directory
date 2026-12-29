@@ -21,10 +21,10 @@ use crate::{
     EditCount,
 };
 
-const NOT_A_DIRECTORY: &str = "El archivo publicado no contiene un directorio y no se puede aplicar.";
-const CHANGED_WHILE_PREVIEWING: &str = "El archivo publicado cambió mientras se preparaba la actualización. Vuelve a intentarlo.";
-const NO_RELEASE: &str = "No hay ninguna actualización del directorio pendiente.";
-const UNREADABLE: &str = "No se pudo leer el archivo de actualizaciones. Comprueba la carpeta compartida y vuelve a intentarlo.";
+const NOT_A_DIRECTORY: &str = "El archivo publicado no contiene un directorio y no se puede aplicar. No se ha cambiado nada.";
+const CHANGED_WHILE_PREVIEWING: &str = "El archivo publicado cambió mientras se preparaba la actualización. Inténtalo de nuevo.";
+const NO_RELEASE: &str = "No hay ninguna actualización del directorio pendiente. No se ha cambiado nada.";
+const UNREADABLE: &str = "No se pudo leer el archivo de actualizaciones. Comprueba la carpeta compartida e inténtalo de nuevo.";
 /// A deferral never lasts longer than one check interval, whatever was stored.
 const MAX_DEFERRAL_MS: u64 = 12 * 60 * 60 * 1000;
 

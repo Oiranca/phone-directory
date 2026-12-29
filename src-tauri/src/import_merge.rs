@@ -15,8 +15,8 @@ use crate::{
     spreadsheet_import::{canonical_department, is_shouted, normalize_display_name, GENERIC_AGENDA_DISPLAY_NAME},
 };
 
-pub(crate) const INVALID_POLICIES: &str = "Las políticas de conflicto no tienen un formato válido.";
-const STALE_POLICIES: &str = "Hay políticas de conflicto para filas que ya no tienen conflicto. Vuelve a preparar la importación.";
+pub(crate) const INVALID_POLICIES: &str = "Los conflictos no tienen un formato válido. Vuelve a preparar la importación.";
+const STALE_POLICIES: &str = "Hay decisiones de conflicto para filas que ya no tienen conflicto. Vuelve a preparar la importación.";
 /// One selection per conflicting row at most, and an import has at most this many rows.
 const MAX_POLICY_SELECTIONS: usize = 5000;
 

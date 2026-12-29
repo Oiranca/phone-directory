@@ -25,10 +25,10 @@ use crate::{
 };
 
 const PENDING_IMPORT_TTL: Duration = Duration::from_secs(5 * 60);
-const STALE_IMPORT: &str = "La importación ya no es válida. Vuelve a seleccionar el archivo.";
-const SOURCE_CHANGED: &str = "El archivo seleccionado cambió después de la vista previa. Vuelve a seleccionarlo.";
-const NOTHING_TO_IMPORT: &str = "El archivo no contiene filas válidas para importar.";
-const IMPORT_APPLIED_NOT_RECORDED: &str = "La importación se aplicó, pero no se pudo registrar por completo. Recarga los datos para ver el resultado.";
+const STALE_IMPORT: &str = "La vista previa caducó o se sustituyó por otra. Vuelve a seleccionar el archivo.";
+const SOURCE_CHANGED: &str = "El archivo seleccionado cambió después de la vista previa. Vuelve a seleccionar el archivo.";
+const NOTHING_TO_IMPORT: &str = "El archivo no contiene filas válidas para importar. Elige otro archivo.";
+const IMPORT_APPLIED_NOT_RECORDED: &str = "La importación se aplicó, pero no se pudo registrar por completo. Revisa el resultado en Contactos.";
 const STATE_UNAVAILABLE: &str = "pending import state is unavailable";
 const BEEPERS_NOT_SAVED: &str = "No se pudieron guardar los buscas importados.";
 const MAX_IMPORTED_BEEPER_CELLS: u64 = 5000;
@@ -1100,7 +1100,7 @@ mod tests {
 
         assert!(workspace.preview(&broken).unwrap_err().contains("no pertenecen a la plantilla oficial"));
         assert_eq!(workspace.preview(&oversized).unwrap_err(), "El CSV supera el tamaño máximo permitido de 5 MB. Divide el archivo antes de importarlo.");
-        assert_eq!(workspace.preview(&workspace.directory.join("missing.csv")).unwrap_err(), "No se pudo acceder al archivo seleccionado.");
+        assert_eq!(workspace.preview(&workspace.directory.join("missing.csv")).unwrap_err(), "No se pudo acceder al archivo seleccionado. Elige el archivo de nuevo y comprueba que no esté abierto en otro programa.");
 
         workspace.assert_untouched(&before);
         assert!(workspace.confirm(&token(&preview), &json!([])).is_ok());
@@ -1136,7 +1136,7 @@ mod tests {
         let workspace = workspace();
         let (_, preview) = workspace.previewed(&[NEW_ROW]);
 
-        let message = "La importación ya no es válida. Vuelve a seleccionar el archivo.";
+        let message = "La vista previa caducó o se sustituyó por otra. Vuelve a seleccionar el archivo.";
         assert_eq!(workspace.confirm("not-the-token", &json!([])).unwrap_err(), message);
         assert_eq!(workspace.counts("not-the-token", &json!([])).unwrap_err(), message);
         cancel_import(&workspace.pending, "not-the-token");

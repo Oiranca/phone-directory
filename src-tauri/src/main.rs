@@ -670,7 +670,7 @@ async fn pick_and_import_dataset(
     let Some(selected) = selected else {
         return Ok(serde_json::json!({ "kind": "cancelled" }));
     };
-    let source_path = selected.into_path().map_err(|_| "No se pudo acceder al archivo seleccionado.".to_owned())?;
+    let source_path = selected.into_path().map_err(|_| "No se pudo acceder al archivo seleccionado. Elige el archivo de nuevo y comprueba que no esté abierto en otro programa.".to_owned())?;
     tabular_import::preview_selected_file(&current_managed_paths(&app)?, &pending, &pending_tabular, &source_path)
 }
 
@@ -688,7 +688,7 @@ async fn preview_csv_import(
     let Some(selected) = selected else {
         return Ok(None);
     };
-    let source_path = selected.into_path().map_err(|_| "No se pudo acceder al archivo seleccionado.".to_owned())?;
+    let source_path = selected.into_path().map_err(|_| "No se pudo acceder al archivo seleccionado. Elige el archivo de nuevo y comprueba que no esté abierto en otro programa.".to_owned())?;
     tabular_import::preview_csv_file(&current_managed_paths(&app)?, &pending, &source_path).map(Some)
 }
 
