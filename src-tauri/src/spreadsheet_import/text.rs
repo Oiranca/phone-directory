@@ -112,6 +112,66 @@ pub fn normalize_display_name(value: &str) -> String {
     collapse_js_whitespace(&strip_diacritics_nfkd(js_trim(value)).to_lowercase(), " ")
 }
 
+/// Acronyms a department keeps in capitals whatever case they arrive in. A
+/// token of four letters or fewer that is already all capitals is kept as well.
+const DEPARTMENT_ACRONYMS: [&str; 5] = ["UCI", "UMI", "HJC", "HJCI", "CCEE"];
+/// Spanish connectors a department writes in lowercase unless they start it.
+const DEPARTMENT_CONNECTORS: [&str; 13] = ["de", "del", "la", "las", "el", "los", "y", "e", "en", "a", "para", "con", "por"];
+/// A short all-capitals token is an acronym, not a shouted word.
+const MAX_ACRONYM_LETTERS: usize = 4;
+
+/// The one writing of a department: title case, with the acronyms in capitals
+/// and the connectors in lowercase. Only letter case changes (and whitespace
+/// collapses); accents and spelling are never touched, and the result is its
+/// own canonical form.
+pub fn canonical_department(value: &str) -> String {
+    let collapsed = collapse_js_whitespace(js_trim(value), " ");
+    let mut canonical = String::with_capacity(collapsed.len());
+    let mut word = String::new();
+    let mut is_first_word = true;
+    let mut flush = |word: &mut String, canonical: &mut String| {
+        if word.is_empty() {
+            return;
+        }
+        canonical.push_str(&canonical_department_word(word, is_first_word));
+        is_first_word = false;
+        word.clear();
+    };
+
+    for c in collapsed.chars() {
+        if c.is_alphanumeric() || is_combining_mark(c) {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut canonical);
+            canonical.push(c);
+        }
+    }
+    flush(&mut word, &mut canonical);
+
+    canonical
+}
+
+fn canonical_department_word(word: &str, is_first_word: bool) -> String {
+    let lowered = word.to_lowercase();
+    if !is_first_word && DEPARTMENT_CONNECTORS.contains(&lowered.as_str()) {
+        return lowered;
+    }
+    if let Some(acronym) = DEPARTMENT_ACRONYMS.iter().find(|acronym| acronym.eq_ignore_ascii_case(word)) {
+        return (*acronym).to_owned();
+    }
+    let letters = word.chars().filter(|c| c.is_alphabetic()).count();
+    let is_all_capitals = letters > 0 && word == word.to_uppercase();
+    if is_all_capitals && letters <= MAX_ACRONYM_LETTERS {
+        return word.to_owned();
+    }
+    let mut chars = lowered.chars();
+    let Some(first) = chars.next() else { return String::new() };
+    // A letter whose capital does not lowercase back to it stays as written.
+    let capital: String = first.to_uppercase().collect();
+    let first = if capital.to_lowercase() == first.to_string() { capital } else { first.to_string() };
+    format!("{first}{}", chars.as_str())
+}
+
 pub fn dedupe_keep_order(values: Vec<String>) -> Vec<String> {
     let mut unique: Vec<String> = Vec::with_capacity(values.len());
 
@@ -506,6 +566,55 @@ mod tests {
             .collect();
 
         assert_eq!(differing, NONE);
+    }
+
+    #[test]
+    fn canonical_department_writes_title_case_and_keeps_acronyms_and_connectors() {
+        for (input, expected) in [
+            ("QUIROFANOS", "Quirofanos"),
+            ("QuiroFanos", "Quirofanos"),
+            ("quirófanos", "Quirófanos"),
+            ("PLANTAS HOSPITALIZACIÓN", "Plantas Hospitalización"),
+            ("uci", "UCI"),
+            ("Hjci", "HJCI"),
+            ("UCI PEDIÁTRICA", "UCI Pediátrica"),
+            ("Adm Citas Ccee Mañana", "Adm Citas CCEE Mañana"),
+            ("HOSPITALES DE Día", "Hospitales de Día"),
+            // The short-token rule cannot tell a shouted word from an acronym.
+            ("HOSPITALES DE DÍA", "Hospitales de DÍA"),
+            ("De La Planta", "De la Planta"),
+            ("Atención Y Consulta Por Teléfono", "Atención y Consulta por Teléfono"),
+            ("Supervisores-as", "Supervisores-As"),
+            ("CCEE 5ª", "CCEE 5ª"),
+        ] {
+            assert_eq!(canonical_department(input), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn canonical_department_collapses_whitespace_and_leaves_empty_empty() {
+        assert_eq!(canonical_department("  Plantas \t  Hospitalización "), "Plantas Hospitalización");
+        assert_eq!(canonical_department(""), "");
+        assert_eq!(canonical_department("   "), "");
+    }
+
+    #[test]
+    fn canonical_department_is_idempotent_and_leaves_a_canonical_writing_byte_identical() {
+        for input in ["QUIROFANOS", "Hospitales de Día", "De la Planta", "uci pediátrica", "CCEE 5ª", "Adm Citas CCEE Mañana", "Supervisores-as", "Ñandú ÁBC"] {
+            let once = canonical_department(input);
+            assert_eq!(canonical_department(&once), once, "{input}");
+        }
+        for canonical in ["Quirófanos", "Hospitales de Día", "UCI", "Direcciones y Subdirecciones"] {
+            assert_eq!(canonical_department(canonical), canonical);
+        }
+    }
+
+    #[test]
+    fn canonical_department_only_changes_letter_case_and_spaces() {
+        for input in ["QUIRÓFANOS Y  sala 5ª", "Urgencias Pediátricas", "ÁREA del Niño"] {
+            let strip = |text: &str| text.to_lowercase().split_whitespace().collect::<String>();
+            assert_eq!(strip(&canonical_department(input)), strip(input));
+        }
     }
 
     #[test]
