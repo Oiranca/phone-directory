@@ -1104,7 +1104,7 @@ mod tests {
 
         let error = fixture.workspace.confirm(&fixture.token).unwrap_err();
 
-        assert!(!error.contains("ni restaurar los buscas anteriores"), "{error}");
+        assert_ne!(error, ROLLBACK_FAILED);
         fixture.assert_nothing_changed();
         assert_eq!(fixture.workspace.backup_contents(BEEPERS_BACKUP_PREFIX).len(), 1);
     }
