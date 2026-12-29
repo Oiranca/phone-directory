@@ -128,6 +128,12 @@ const DEPARTMENT_ARTICLES: [&str; 4] = ["la", "las", "el", "los"];
 /// A short all-capitals token is an acronym, not a shouted word.
 const MAX_ACRONYM_LETTERS: usize = 4;
 
+/// A text with no lowercase letter. The ordinal marks (5ª, 2º) are lowercase
+/// letters that say nothing about the case of the words, so they do not count.
+pub fn is_shouted(text: &str) -> bool {
+    !text.chars().any(|c| c.is_lowercase() && !matches!(c, 'ª' | 'º'))
+}
+
 /// The one writing of a department: title case, with the acronyms in capitals
 /// and the connectors in lowercase. Only letter case changes (and whitespace
 /// collapses); accents and spelling are never touched, and the result is its
@@ -141,12 +147,6 @@ const MAX_ACRONYM_LETTERS: usize = 4;
 /// A department with no lowercase letter is shouted: only the acronyms keep
 /// their capitals. In a mixed-case one a short all-capitals token is a
 /// deliberate acronym and is kept.
-/// A text with no lowercase letter. The ordinal marks (5ª, 2º) are lowercase
-/// letters that say nothing about the case of the words, so they do not count.
-pub fn is_shouted(text: &str) -> bool {
-    !text.chars().any(|c| c.is_lowercase() && !matches!(c, 'ª' | 'º'))
-}
-
 pub fn canonical_department(value: &str) -> String {
     let collapsed = collapse_js_whitespace(js_trim(value), " ");
     let is_shouted = is_shouted(&collapsed);
