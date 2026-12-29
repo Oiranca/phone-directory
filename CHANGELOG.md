@@ -15,6 +15,15 @@
 - An import that was applied but could not be fully recorded now shows a warning, not an error, and says to close and reopen the app to see the result.
 - User-facing messages from the Rust side were reworded: each gives its cause and one next step, without technical jargon or raw error kinds.
 
+### Security
+
+- Dev tooling updated (eslint 10.17, typescript-eslint 8.78, rimraf 6.1.6), so the build no longer pulls vulnerable minimatch, glob and semver. The 6 moderate npm advisories are cleared and `pnpm audit` is clean.
+- zbus updated to 5.19.1 (RUSTSEC-2026-0724). The crate is only in the lockfile and is not compiled on any target.
+
+### Changed
+
+- Rust lockfile: field-offset 0.3.8 (the previous version was yanked) and chrono 0.4.46.
+
 ## [0.20.0] - 2026-12-24
 
 ### Added
